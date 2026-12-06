@@ -27,6 +27,8 @@ export interface ExcelMapping {
   ivaMode?: "auto" | "si" | "no";
   /** Filas que la persona quitó antes en este proveedor (código|nombre): se quitan solas */
   excluded?: string[];
+  /** Lo que ha visto la IA sobre el IVA (se usa solo si los totales no lo aclaran) */
+  aiPricesWithIva?: boolean;
 }
 
 export interface Sheet {
@@ -309,10 +311,13 @@ export function decideIva(matrix: string[][], m: ExcelMapping, lines: ParsedLine
 }
 
 /** IVA que se usa al final: lo elegido por la persona o, en «auto», lo que decide la app */
-export function effectiveIva(matrix: string[][], m: ExcelMapping, lines: ParsedLine[]): { pricesWithIva: boolean; reason: IvaReason | "user_si" | "user_no" } {
+export function effectiveIva(matrix: string[][], m: ExcelMapping, lines: ParsedLine[]): { pricesWithIva: boolean; reason: IvaReason | "user_si" | "user_no" | "ia_con" | "ia_sin" } {
   if (m.ivaMode === "si") return { pricesWithIva: false, reason: "user_si" };
   if (m.ivaMode === "no") return { pricesWithIva: true, reason: "user_no" };
-  return decideIva(matrix, m, lines);
+  const decided = decideIva(matrix, m, lines);
+  // Sin totales con los que comparar, vale más lo que ha leído la IA en el documento
+  if (decided.reason === "iva_def" && m.aiPricesWithIva != null) return { pricesWithIva: m.aiPricesWithIva, reason: m.aiPricesWithIva ? "ia_con" : "ia_sin" };
+  return decided;
 }
 
 /**

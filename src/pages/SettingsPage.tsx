@@ -5,6 +5,7 @@ import { t } from "../lib/i18n";
 import { exportAllToExcel } from "../lib/export";
 import Icon from "../components/Icon";
 import { setWorkerName, useWorkerName } from "../lib/worker";
+import { aiSettingOn, setAiSetting } from "../lib/ai";
 
 export default function SettingsPage() {
   const { config, session } = useCloud();
@@ -14,6 +15,7 @@ export default function SettingsPage() {
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const worker = useWorkerName();
+  const [ai, setAi] = useState(aiSettingOn());
 
   async function login(e: React.FormEvent) {
     e.preventDefault();
@@ -86,6 +88,31 @@ export default function SettingsPage() {
           </div>
         )}
         {message && <p className="text-sm font-semibold text-red-700">{message}</p>}
+      </div>
+
+      <div className="card space-y-3">
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="flex items-center gap-2 text-lg font-bold">
+            <Icon name="sparkle" className="text-violet-600" /> {t("Leer albaranes con IA")}
+          </h2>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={ai}
+            aria-label={t("Leer albaranes con IA")}
+            className={`relative h-8 w-14 shrink-0 rounded-full transition ${ai ? "bg-[var(--brand)]" : "bg-slate-300"}`}
+            onClick={() => {
+              setAiSetting(!ai);
+              setAi(!ai);
+            }}
+          >
+            <span className={`absolute top-1 h-6 w-6 rounded-full bg-white shadow transition-all ${ai ? "left-7" : "left-1"}`} />
+          </button>
+        </div>
+        <p className="text-sm text-slate-600">
+          {t("Solo con proveedores nuevos, fotos y PDF escaneados: se envían unas filas del albarán (o la foto) a la IA (Claude) para reconocer los productos. Lo aprendido se recuerda en todos los móviles.")}
+        </p>
+        {!session && <p className="text-xs text-slate-500">{t("Necesita la base de datos compartida (sesión iniciada).")}</p>}
       </div>
 
       <div className="card space-y-3">

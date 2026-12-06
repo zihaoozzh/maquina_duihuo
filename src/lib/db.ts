@@ -79,6 +79,8 @@ export interface SavedMapping {
   supplier: string;
   mapping: import("./excelMapping").ExcelMapping;
   updatedAt: number;
+  /** La persona pidió olvidarlo (se guarda así para que los demás móviles también lo olviden) */
+  forgotten?: boolean;
   /** 1 = falta subirlo a la base de datos compartida */
   dirty?: number;
 }

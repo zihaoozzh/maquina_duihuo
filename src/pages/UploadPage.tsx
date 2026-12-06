@@ -9,41 +9,31 @@ import { t } from "../lib/i18n";
 import Icon from "../components/Icon";
 import WeixinHelp from "../components/WeixinHelp";
 import ColumnMapper, { type MapperMeta } from "../components/ColumnMapper";
-import { guessMapping, lineKey, toRows, type ExcelMapping, type Sheet } from "../lib/excelMapping";
-import { findSavedMapping, saveMapping } from "../lib/mappings";
+import { lineKey, type ExcelMapping } from "../lib/excelMapping";
+import { forgetMapping, mappingKeys, saveMapping } from "../lib/mappings";
+import { prepareAiDocument, prepareExcel, type ExcelRead } from "../lib/importer";
+import { aiAvailable, aiConsentGiven, askAiDocument, setAiConsent } from "../lib/ai";
 import type { ParsedLine } from "../lib/parse";
 import { takeSharedFile } from "../lib/shared";
 
 type Step =
   | { kind: "pick" }
-  | { kind: "reading"; progress: number }
+  | { kind: "reading"; progress: number; ai?: boolean }
+  | { kind: "consent" }
   | { kind: "map"; excel: ExcelRead }
   | { kind: "review" };
 
-/** Excel leído, listo para elegir columnas */
-interface ExcelRead {
-  sheets: Sheet[];
-  mapping: ExcelMapping;
-  /** Lo detectado automáticamente */
-  auto: ExcelMapping;
-  remembered: boolean;
-  meta: MapperMeta;
-  footerTotals: number[];
+/** Excel: se usa lo recordado del proveedor; si es nuevo, la IA propone las columnas. */
+async function readExcel(file: File, useAi: boolean): Promise<ExcelRead> {
+  const { readSheets } = await import("../lib/excel");
+  return prepareExcel(readSheets(await file.arrayBuffer()), { useAi });
 }
 
-/** Excel: se propone qué columna es cada dato (o se usa lo recordado de este proveedor). */
-async function readExcel(file: File): Promise<ExcelRead> {
-  const { readSheets } = await import("../lib/excel");
-  const sheets = readSheets(await file.arrayBuffer());
-  if (sheets.length === 0) throw new Error("No se ha encontrado ninguna línea de producto.");
-  // La hoja con más líneas de producto
-  const parsed = sheets.map((s) => ({ s, doc: parseDocument(toRows(s.matrix)) })).sort((a, b) => b.doc.lines.length - a.doc.lines.length)[0];
-  const { s: sheet, doc } = parsed;
-  const meta = { supplier: doc.supplier, number: doc.number, date: doc.date || new Date().toISOString().slice(0, 10) };
-  const guess = guessMapping(sheet);
-  const saved = await findSavedMapping(sheet.matrix, guess.headerRow, doc.supplier);
-  const mapping = saved ? { ...saved.mapping, sheet: sheets.some((x) => x.name === saved.mapping.sheet) ? saved.mapping.sheet : sheet.name } : guess;
-  return { sheets, mapping, auto: guess, remembered: !!saved, meta: saved && !meta.supplier ? { ...meta, supplier: saved.supplier } : meta, footerTotals: doc.footerTotals };
+/** PDF con texto leído sin IA (null si es escaneado: no tiene texto) */
+async function readTextPdf(file: File): Promise<ParsedDocument | null> {
+  const { readPdf } = await import("../lib/pdf");
+  const pdf = await readPdf((await file.arrayBuffer()).slice(0));
+  return pdf.scanned ? null : parseDocument(pdf.rows);
 }
 
 function kindOf(file: File): DocSource {
@@ -115,7 +105,33 @@ export default function UploadPage() {
   const [meta, setMeta] = useState({ supplier: "", number: "", date: "" });
   const [saving, setSaving] = useState(false);
   /** Excel importado con columnas elegidas: su IVA y el mapeo para recordarlo al guardar */
-  const [excelChoice, setExcelChoice] = useState<{ mapping: ExcelMapping; matrix: string[][]; original: ParsedLine[] } | null>(null);
+  const [excelChoice, setExcelChoice] = useState<{ mapping: ExcelMapping; matrix: string[][]; original: ParsedLine[]; fromDocument?: boolean } | null>(null);
+  /** Respuesta al aviso de la IA (la primera vez) */
+  const consentRef = useRef<((ok: boolean) => void) | null>(null);
+
+  /** ¿Se puede usar la IA? La primera vez se pregunta (aviso de privacidad). */
+  async function allowAi(): Promise<boolean> {
+    if (!aiAvailable()) return false;
+    if (aiConsentGiven()) return true;
+    const ok = await new Promise<boolean>((resolve) => {
+      consentRef.current = resolve;
+      setStep({ kind: "consent" });
+    });
+    setAiConsent(ok);
+    setStep({ kind: "reading", progress: 0 });
+    return ok;
+  }
+
+  /** PDF escaneado o foto leídos con IA: misma pantalla que un Excel. false si la IA no ha podido. */
+  async function tryAiDocument(file: File, kind: "pdf" | "photo"): Promise<boolean> {
+    if (!(await allowAi())) return false;
+    setStep({ kind: "reading", progress: 0, ai: true });
+    const doc = await askAiDocument(file, kind);
+    if (!doc) return false;
+    setNotice("");
+    setStep({ kind: "map", excel: await prepareAiDocument(doc) });
+    return true;
+  }
 
   const check = useMemo(
     () => checkTotals(lines.map(fromEditable), footer.totals, footer.adjustments),
@@ -134,11 +150,20 @@ export default function UploadPage() {
     setExcelChoice(null);
     setStep({ kind: "reading", progress: 0 });
     try {
-      if (kindOf(picked[0]) === "excel") {
+      const kind = kindOf(picked[0]);
+      if (kind === "excel") {
         setNotice("");
-        setStep({ kind: "map", excel: await readExcel(picked[0]) });
+        setStep({ kind: "map", excel: await readExcel(picked[0], await allowAi()) });
         return;
       }
+      if (kind === "photo" && (await tryAiDocument(picked[0], "photo"))) return;
+      if (kind === "pdf") {
+        // PDF con texto que cuadra con sus totales: se lee como siempre (sin gastar IA)
+        const quick = await readTextPdf(picked[0]).catch(() => null);
+        const good = quick && quick.lines.length > 0 && checkTotals(quick.lines, quick.footerTotals, quick.adjustments)?.kind !== "mismatch";
+        if (!good && (await tryAiDocument(picked[0], "pdf"))) return;
+      }
+      setStep({ kind: "reading", progress: 0 });
       const { doc, notice } = await readFiles(picked, (progress) => setStep({ kind: "reading", progress }));
       setNotice(notice);
       setFooter({ totals: doc.footerTotals, adjustments: doc.adjustments });
@@ -178,10 +203,10 @@ export default function UploadPage() {
   const fileMeta = () => ({ fileName: files.map((f) => f.name).join(", "), source: kindOf(files[0]) === "photo" ? ("manual" as const) : kindOf(files[0]) });
 
   /** Excel con las columnas elegidas: se guarda directamente (y se recuerdan las columnas) */
-  async function importExcel(mapping: ExcelMapping, parsed: ParsedLine[], m: MapperMeta, matrix: string[][]) {
+  async function importExcel(mapping: ExcelMapping, parsed: ParsedLine[], m: MapperMeta, matrix: string[][], fromDocument?: boolean) {
     setSaving(true);
     try {
-      await saveMapping(matrix, mapping, m.supplier);
+      await saveMapping(matrix, mapping, m.supplier, fromDocument);
       const id = await saveDocument(
         { ...m, ...fileMeta(), ...(mapping.pricesWithIva ? { pricesWithIva: true } : {}), ivaRate: mapping.ivaRate },
         parsed.map(({ warnings: _w, ...l }) => (void _w, l)),
@@ -206,7 +231,7 @@ export default function UploadPage() {
         const kept = new Set(clean.map((l) => lineKey(l)));
         const removed = excelChoice.original.map((l) => lineKey(l)).filter((k) => !kept.has(k));
         const excluded = [...new Set([...(excelChoice.mapping.excluded ?? []), ...removed])];
-        await saveMapping(excelChoice.matrix, { ...excelChoice.mapping, excluded }, meta.supplier);
+        await saveMapping(excelChoice.matrix, { ...excelChoice.mapping, excluded }, meta.supplier, excelChoice.fromDocument);
       }
       const id = await saveDocument({ ...meta, ...fileMeta(), ...(pricesWithIva ? { pricesWithIva: true } : {}), ...(ivaRate != null ? { ivaRate } : {}) }, clean, files[0]);
       navigate(`/albaranes/${id}`, { replace: true });
@@ -222,7 +247,8 @@ export default function UploadPage() {
     return (
       <div className="card flex flex-col items-center gap-4 py-12 text-center">
         <span className="h-10 w-10 animate-spin rounded-full border-4 border-blue-100 border-t-[var(--brand)]" />
-        <p className="text-lg font-semibold text-slate-700">{t("Leyendo documento…")}</p>
+        <p className="text-lg font-semibold text-slate-700">{step.ai ? t("Leyendo con IA…") : t("Leyendo documento…")}</p>
+        {step.ai && <p className="-mt-2 text-sm text-slate-500">{t("Suele tardar entre 10 y 40 segundos")}</p>}
         {step.progress > 0 && (
           <div className="w-full max-w-xs">
             <div className="h-2 overflow-hidden rounded-full bg-slate-100">
@@ -231,6 +257,43 @@ export default function UploadPage() {
             <p className="mt-1 text-sm text-slate-500">{Math.round(step.progress * 100)}%</p>
           </div>
         )}
+      </div>
+    );
+  }
+
+  if (step.kind === "consent") {
+    const answer = (ok: boolean) => {
+      consentRef.current?.(ok);
+      consentRef.current = null;
+    };
+    return (
+      <div className="card space-y-4">
+        <div className="flex items-center gap-3">
+          <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-violet-50 text-violet-700">
+            <Icon name="sparkle" className="h-6 w-6" />
+          </span>
+          <h2 className="text-lg font-bold">{t("Leer albaranes con IA")}</h2>
+        </div>
+        <p className="text-slate-700">{t("Cuando llega un proveedor nuevo, o una foto o PDF escaneado, la app puede usar una IA (Claude) para reconocer los productos, el IVA y las columnas.")}</p>
+        <ul className="space-y-1 text-sm text-slate-600">
+          <li className="flex gap-2">
+            <Icon name="check" className="mt-0.5 h-4 w-4 text-emerald-600" /> {t("Se envían unas filas del albarán (o la foto) a la IA solo para leerlo.")}
+          </li>
+          <li className="flex gap-2">
+            <Icon name="check" className="mt-0.5 h-4 w-4 text-emerald-600" /> {t("Lo aprendido de cada proveedor se recuerda en todos los móviles: la próxima vez no hace falta la IA.")}
+          </li>
+          <li className="flex gap-2">
+            <Icon name="check" className="mt-0.5 h-4 w-4 text-emerald-600" /> {t("Se puede apagar cuando quieras en Ajustes.")}
+          </li>
+        </ul>
+        <div className="grid gap-2">
+          <button type="button" className="btn-primary" onClick={() => answer(true)}>
+            <Icon name="sparkle" /> {t("Usar la IA")}
+          </button>
+          <button type="button" className="btn-secondary" onClick={() => answer(false)}>
+            {t("No usar la IA")}
+          </button>
+        </div>
       </div>
     );
   }
@@ -250,14 +313,17 @@ export default function UploadPage() {
           fileName={files[0]?.name ?? ""}
           initial={excel.mapping}
           auto={excel.auto}
-          remembered={excel.remembered}
+          source={excel.source}
+          fromDocument={excel.fromDocument}
+          absurd={excel.absurd ?? 0}
           meta={excel.meta}
           footerTotals={excel.footerTotals}
           saving={saving}
           onCancel={() => setStep({ kind: "pick" })}
-          onImport={(mp, parsed, m) => void importExcel(mp, parsed, m, matrixOf(mp))}
+          onForget={(mp, m) => void forgetMapping(mappingKeys(matrixOf(mp), mp, m.supplier, excel.fromDocument))}
+          onImport={(mp, parsed, m) => void importExcel(mp, parsed, m, matrixOf(mp), excel.fromDocument)}
           onReview={(mp, parsed, m) => {
-            setExcelChoice({ mapping: mp, matrix: matrixOf(mp), original: parsed });
+            setExcelChoice({ mapping: mp, matrix: matrixOf(mp), original: parsed, fromDocument: excel.fromDocument });
             setFooter({ totals: excel.footerTotals, adjustments: 0 });
             setLines(parsed.length ? parsed.map(toEditable) : [emptyLine()]);
             setMeta(m);

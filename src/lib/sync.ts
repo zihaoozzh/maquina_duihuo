@@ -284,7 +284,7 @@ async function pushMappings(sb: SupabaseClient) {
   if (dirty.length === 0) return;
   check(
     await sb.from("meta").upsert(
-      dirty.map((m) => ({ key: MAPPING_PREFIX + m.key, value: { supplier: m.supplier, mapping: m.mapping, updatedAt: m.updatedAt } })),
+      dirty.map((m) => ({ key: MAPPING_PREFIX + m.key, value: { supplier: m.supplier, mapping: m.mapping, updatedAt: m.updatedAt, ...(m.forgotten ? { forgotten: true } : {}) } })),
       { onConflict: "shop_id,key" },
     ),
   );
@@ -307,7 +307,7 @@ async function pullMappings(sb: SupabaseClient) {
       const local = await db.mappings.get(key);
       // Gana el más reciente; lo cambiado aquí y sin subir no se pisa
       if (local && (local.dirty || local.updatedAt >= r.value.updatedAt)) continue;
-      await db.mappings.put({ key, supplier: r.value.supplier, mapping: r.value.mapping, updatedAt: r.value.updatedAt, dirty: 0 });
+      await db.mappings.put({ key, supplier: r.value.supplier, mapping: r.value.mapping, updatedAt: r.value.updatedAt, ...(r.value.forgotten ? { forgotten: true } : {}), dirty: 0 });
     }
   });
 }

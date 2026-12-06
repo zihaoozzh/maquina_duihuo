@@ -1,27 +1,58 @@
 /**
  * Recordar las columnas de cada proveedor: la próxima vez que llegue un Excel con los mismos
  * títulos (o del mismo proveedor), sale ya bien y basta con pulsar «Importar».
- * Se guarda en el móvil y se comparte con los demás móviles de la tienda (tabla meta de Supabase).
+ * Se guarda en el móvil y se comparte con los demás móviles de la tienda (tabla meta de Supabase),
+ * así que un proveedor que ya ha importado una persona no es «nuevo» para las demás.
  */
 import { db, notifyLocalChange, type SavedMapping } from "./db";
 import { headerFingerprint, supplierKey, type ExcelMapping } from "./excelMapping";
+
+const usable = (m: SavedMapping | undefined) => (m && !m.forgotten ? m : undefined);
+
+/** Clave para lo recordado de un proveedor en PDF y fotos (IVA y filas quitadas; no hay columnas) */
+export const docKey = (supplier: string) => {
+  const sk = supplierKey(supplier);
+  return sk ? `doc:${sk}` : "";
+};
 
 /** Busca un mapeo recordado: primero por los títulos del Excel, si no por el proveedor. */
 export async function findSavedMapping(matrix: string[][], headerRow: number, supplier: string): Promise<SavedMapping | undefined> {
   const fp = headerFingerprint(matrix, headerRow);
   if (fp) {
-    const byHeader = await db.mappings.get(fp);
+    const byHeader = usable(await db.mappings.get(fp));
     if (byHeader) return byHeader;
   }
   const sk = supplierKey(supplier);
-  return sk ? db.mappings.get(sk) : undefined;
+  return sk ? usable(await db.mappings.get(sk)) : undefined;
 }
 
-/** Guarda el mapeo usado, con las dos claves (títulos y proveedor). */
-export async function saveMapping(matrix: string[][], mapping: ExcelMapping, supplier: string): Promise<void> {
-  const keys = [headerFingerprint(matrix, mapping.headerRow), supplierKey(supplier)].filter(Boolean);
+/** Lo recordado de un proveedor para PDF y fotos */
+export async function findSavedDocChoice(supplier: string): Promise<SavedMapping | undefined> {
+  const key = docKey(supplier);
+  return key ? usable(await db.mappings.get(key)) : undefined;
+}
+
+/** Claves con las que se guarda: títulos y proveedor (Excel) o solo el proveedor (PDF y fotos) */
+export const mappingKeys = (matrix: string[][], mapping: ExcelMapping, supplier: string, fromDocument = false) =>
+  (fromDocument ? [docKey(supplier)] : [headerFingerprint(matrix, mapping.headerRow), supplierKey(supplier)]).filter(Boolean);
+
+/** Guarda el mapeo usado (al pulsar «Importar», nunca antes). */
+export async function saveMapping(matrix: string[][], mapping: ExcelMapping, supplier: string, fromDocument = false): Promise<void> {
+  const keys = mappingKeys(matrix, mapping, supplier, fromDocument);
   if (keys.length === 0) return;
   const now = Date.now();
   await db.mappings.bulkPut(keys.map((key) => ({ key, supplier, mapping, updatedAt: now, dirty: 1 })));
+  notifyLocalChange();
+}
+
+/** «Olvidar lo recordado de este proveedor»: en este móvil y en los demás. */
+export async function forgetMapping(keys: string[]): Promise<void> {
+  const now = Date.now();
+  await db.transaction("rw", db.mappings, async () => {
+    for (const key of keys) {
+      const cur = await db.mappings.get(key);
+      if (cur) await db.mappings.put({ ...cur, forgotten: true, updatedAt: now, dirty: 1 });
+    }
+  });
   notifyLocalChange();
 }
