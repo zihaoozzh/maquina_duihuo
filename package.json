@@ -11,7 +11,8 @@
     "typecheck": "tsc -b",
     "bench:generate": "node scripts/scanner-bench/generate.mjs",
     "bench": "node scripts/scanner-bench/run.mjs",
-    "bench:e2e": "node scripts/scanner-bench/e2e.mjs"
+    "bench:e2e": "node scripts/scanner-bench/e2e.mjs",
+    "lint": "oxlint src"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.0",
@@ -23,6 +24,7 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.5",
+    "tesseract.js": "^7.0.0",
     "xlsx": "^0.18.5"
   },
   "devDependencies": {
@@ -33,10 +35,10 @@
     "@vitejs/plugin-react": "^6.3.0",
     "bwip-js": "^4.11.4",
     "fake-indexeddb": "^6.2.8",
+    "oxlint": "^1.96.0",
     "playwright": "^1.65.1",
     "sharp": "^0.35.5",
     "tailwindcss": "^4.3.5",
-    "tesseract.js": "^7.0.0",
     "typescript": "^7.0.2",
     "vite": "^8.3.8",
     "vite-plugin-pwa": "^2.0.0",
