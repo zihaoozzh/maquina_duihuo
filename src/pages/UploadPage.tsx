@@ -1,13 +1,50 @@
-import { useMemo, useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import LinesEditor, { emptyLine, fromEditable, toEditable, type EditableLine } from "../components/LinesEditor";
 import { parseDocument, type ParsedDocument } from "../lib/parse";
 import { formatEur } from "../lib/num";
 import { checkTotals, type TotalsCheck } from "../lib/totals";
 import { saveDocument, type DocSource } from "../lib/db";
 import { t } from "../lib/i18n";
+import Icon from "../components/Icon";
+import WeixinHelp from "../components/WeixinHelp";
+import ColumnMapper, { type MapperMeta } from "../components/ColumnMapper";
+import { guessMapping, lineKey, toRows, type ExcelMapping, type Sheet } from "../lib/excelMapping";
+import { findSavedMapping, saveMapping } from "../lib/mappings";
+import type { ParsedLine } from "../lib/parse";
+import { takeSharedFile } from "../lib/shared";
 
-type Step = { kind: "pick" } | { kind: "reading" } | { kind: "review" };
+type Step =
+  | { kind: "pick" }
+  | { kind: "reading"; progress: number }
+  | { kind: "map"; excel: ExcelRead }
+  | { kind: "review" };
+
+/** Excel leído, listo para elegir columnas */
+interface ExcelRead {
+  sheets: Sheet[];
+  mapping: ExcelMapping;
+  /** Lo detectado automáticamente */
+  auto: ExcelMapping;
+  remembered: boolean;
+  meta: MapperMeta;
+  footerTotals: number[];
+}
+
+/** Excel: se propone qué columna es cada dato (o se usa lo recordado de este proveedor). */
+async function readExcel(file: File): Promise<ExcelRead> {
+  const { readSheets } = await import("../lib/excel");
+  const sheets = readSheets(await file.arrayBuffer());
+  if (sheets.length === 0) throw new Error("No se ha encontrado ninguna línea de producto.");
+  // La hoja con más líneas de producto
+  const parsed = sheets.map((s) => ({ s, doc: parseDocument(toRows(s.matrix)) })).sort((a, b) => b.doc.lines.length - a.doc.lines.length)[0];
+  const { s: sheet, doc } = parsed;
+  const meta = { supplier: doc.supplier, number: doc.number, date: doc.date || new Date().toISOString().slice(0, 10) };
+  const guess = guessMapping(sheet);
+  const saved = await findSavedMapping(sheet.matrix, guess.headerRow, doc.supplier);
+  const mapping = saved ? { ...saved.mapping, sheet: sheets.some((x) => x.name === saved.mapping.sheet) ? saved.mapping.sheet : sheet.name } : guess;
+  return { sheets, mapping, auto: guess, remembered: !!saved, meta: saved && !meta.supplier ? { ...meta, supplier: saved.supplier } : meta, footerTotals: doc.footerTotals };
+}
 
 function kindOf(file: File): DocSource {
   const name = file.name.toLowerCase();
@@ -24,13 +61,23 @@ interface ReadResult {
   notice: string;
 }
 
-const MANUAL = "No se puede leer automáticamente (foto o PDF escaneado). Añade las líneas a mano.";
+const OCR_FAILED = "No se ha podido leer la foto. Añade las líneas a mano.";
 
-/** Lectura automática (sin IA): PDF con texto o Excel. Fotos y escaneados → a mano. */
-async function readFiles(files: File[]): Promise<ReadResult> {
+/** Fotos y PDF escaneados: OCR (lee las letras de la imagen). Todas las líneas quedan para revisar. */
+async function readWithOcr(images: (Blob | HTMLCanvasElement)[], onProgress: (f: number) => void): Promise<ParsedDocument> {
+  const { ocrImages, OCR_WARNING } = await import("../lib/ocr");
+  const doc = parseDocument(await ocrImages(images, onProgress));
+  return { ...doc, lines: doc.lines.map((l) => ({ ...l, warnings: [OCR_WARNING, ...l.warnings.filter((w) => w !== OCR_WARNING)] })) };
+}
+
+/** Lectura automática (sin IA): PDF con texto o Excel; fotos y escaneados con OCR. */
+async function readFiles(files: File[], onProgress: (f: number) => void): Promise<ReadResult> {
   const file = files[0];
   const kind = kindOf(file);
-  if (kind === "photo") return { doc: EMPTY, notice: t(MANUAL) };
+  if (kind === "photo") {
+    const doc = await readWithOcr([file], onProgress).catch((e) => (console.error(e), EMPTY));
+    return { doc, notice: doc.lines.length ? t("Leído de una foto: revisa bien cada línea antes de guardar.") : t(OCR_FAILED) };
+  }
   const data = await file.arrayBuffer();
   let doc: ParsedDocument;
   if (kind === "excel") {
@@ -39,8 +86,14 @@ async function readFiles(files: File[]): Promise<ReadResult> {
     doc = readSpreadsheet(data).map((s) => parseDocument(s.rows)).sort((a, b) => b.lines.length - a.lines.length)[0] ?? EMPTY;
   } else {
     const { readPdf } = await import("../lib/pdf");
-    const pdf = await readPdf(data);
-    if (pdf.scanned) return { doc: EMPTY, notice: t(MANUAL) };
+    const pdf = await readPdf(data.slice(0)); // copia: el lector de PDF se queda con el original
+    if (pdf.scanned) {
+      const { renderPdfPages } = await import("../lib/pdf");
+      const doc = await renderPdfPages(data)
+        .then((pages) => readWithOcr(pages, onProgress))
+        .catch((e) => (console.error(e), EMPTY));
+      return { doc, notice: doc.lines.length ? t("Leído de una foto: revisa bien cada línea antes de guardar.") : t(OCR_FAILED) };
+    }
     doc = parseDocument(pdf.rows);
   }
   const dropped = doc.dropped > 0 ? `${t("Filas sin código de barras descartadas (revísalas en el documento)")}: ${doc.dropped}` : "";
@@ -51,6 +104,9 @@ export default function UploadPage() {
   const navigate = useNavigate();
   const fileRef = useRef<HTMLInputElement>(null);
   const cameraRef = useRef<HTMLInputElement>(null);
+  const galleryRef = useRef<HTMLInputElement>(null);
+  const [params, setParams] = useSearchParams();
+  const [dragging, setDragging] = useState(false);
   const [step, setStep] = useState<Step>({ kind: "pick" });
   const [files, setFiles] = useState<File[]>([]);
   const [notice, setNotice] = useState("");
@@ -58,6 +114,8 @@ export default function UploadPage() {
   const [lines, setLines] = useState<EditableLine[]>([]);
   const [meta, setMeta] = useState({ supplier: "", number: "", date: "" });
   const [saving, setSaving] = useState(false);
+  /** Excel importado con columnas elegidas: su IVA y el mapeo para recordarlo al guardar */
+  const [excelChoice, setExcelChoice] = useState<{ mapping: ExcelMapping; matrix: string[][]; original: ParsedLine[] } | null>(null);
 
   const check = useMemo(
     () => checkTotals(lines.map(fromEditable), footer.totals, footer.adjustments),
@@ -65,15 +123,23 @@ export default function UploadPage() {
   );
 
   // Si la suma cuadra tal cual con el total del documento, los precios ya llevan IVA
-  const pricesWithIva = check?.kind === "final" && !check.withIva;
+  // (en un Excel lo dice la persona al elegir las columnas)
+  const pricesWithIva = excelChoice ? excelChoice.mapping.pricesWithIva : check?.kind === "final" && !check.withIva;
+  const ivaRate = excelChoice?.mapping.ivaRate;
 
-  async function onFiles(list: FileList | null | undefined) {
+  async function onFiles(list: FileList | File[] | null | undefined) {
     const picked = list ? Array.from(list) : [];
     if (picked.length === 0) return;
     setFiles(picked);
-    setStep({ kind: "reading" });
+    setExcelChoice(null);
+    setStep({ kind: "reading", progress: 0 });
     try {
-      const { doc, notice } = await readFiles(picked);
+      if (kindOf(picked[0]) === "excel") {
+        setNotice("");
+        setStep({ kind: "map", excel: await readExcel(picked[0]) });
+        return;
+      }
+      const { doc, notice } = await readFiles(picked, (progress) => setStep({ kind: "reading", progress }));
       setNotice(notice);
       setFooter({ totals: doc.footerTotals, adjustments: doc.adjustments });
       setLines(doc.lines.length ? doc.lines.map(toEditable) : [emptyLine()]);
@@ -86,13 +152,67 @@ export default function UploadPage() {
     }
   }
 
+  // Archivo compartido desde otra app (Weixin → 用其他应用打开 → 对货): se lee sin más pasos
+  const shared = params.get("compartido") === "1";
+  useEffect(() => {
+    if (!shared) return;
+    setParams({}, { replace: true });
+    void takeSharedFile().then((file) => {
+      if (file) void onFiles([file]);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shared]);
+
+  // También se puede pegar un archivo copiado (ordenador o tableta)
+  useEffect(() => {
+    if (step.kind !== "pick") return;
+    const onPaste = (e: ClipboardEvent) => {
+      const files = e.clipboardData?.files;
+      if (files?.length) void onFiles(files);
+    };
+    window.addEventListener("paste", onPaste);
+    return () => window.removeEventListener("paste", onPaste);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step.kind]);
+
+  const fileMeta = () => ({ fileName: files.map((f) => f.name).join(", "), source: kindOf(files[0]) === "photo" ? ("manual" as const) : kindOf(files[0]) });
+
+  /** Excel con las columnas elegidas: se guarda directamente (y se recuerdan las columnas) */
+  async function importExcel(mapping: ExcelMapping, parsed: ParsedLine[], m: MapperMeta, matrix: string[][]) {
+    setSaving(true);
+    try {
+      await saveMapping(matrix, mapping, m.supplier);
+      const id = await saveDocument(
+        { ...m, ...fileMeta(), ...(mapping.pricesWithIva ? { pricesWithIva: true } : {}), ivaRate: mapping.ivaRate },
+        parsed.map(({ warnings: _w, ...l }) => (void _w, l)),
+        files[0],
+      );
+      navigate(`/albaranes/${id}`, { replace: true });
+    } catch (e) {
+      console.error(e);
+      setNotice(`${t("No se pudo guardar. Inténtalo de nuevo.")} ${e instanceof Error ? e.message : ""}`);
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function save() {
     const clean = lines.map(fromEditable).filter((l) => l.description || l.ean || l.ref);
     if (clean.length === 0 || files.length === 0) return;
     setSaving(true);
     try {
-      const id = await saveDocument({ ...meta, fileName: files.map((f) => f.name).join(", "), source: kindOf(files[0]) === "photo" ? "manual" : kindOf(files[0]), ...(pricesWithIva ? { pricesWithIva: true } : {}) }, clean);
+      if (excelChoice) {
+        // Las filas que se han quitado a mano se recuerdan: la próxima vez de este proveedor se quitan solas
+        const kept = new Set(clean.map((l) => lineKey(l)));
+        const removed = excelChoice.original.map((l) => lineKey(l)).filter((k) => !kept.has(k));
+        const excluded = [...new Set([...(excelChoice.mapping.excluded ?? []), ...removed])];
+        await saveMapping(excelChoice.matrix, { ...excelChoice.mapping, excluded }, meta.supplier);
+      }
+      const id = await saveDocument({ ...meta, ...fileMeta(), ...(pricesWithIva ? { pricesWithIva: true } : {}), ...(ivaRate != null ? { ivaRate } : {}) }, clean, files[0]);
       navigate(`/albaranes/${id}`, { replace: true });
+    } catch (e) {
+      console.error(e);
+      setNotice(`${t("No se pudo guardar. Inténtalo de nuevo.")} ${e instanceof Error ? e.message : ""}`);
     } finally {
       setSaving(false);
     }
@@ -100,7 +220,51 @@ export default function UploadPage() {
 
   if (step.kind === "reading") {
     return (
-      <div className="card py-12 text-center text-lg font-semibold text-slate-600">{t("Leyendo documento…")}</div>
+      <div className="card flex flex-col items-center gap-4 py-12 text-center">
+        <span className="h-10 w-10 animate-spin rounded-full border-4 border-blue-100 border-t-[var(--brand)]" />
+        <p className="text-lg font-semibold text-slate-700">{t("Leyendo documento…")}</p>
+        {step.progress > 0 && (
+          <div className="w-full max-w-xs">
+            <div className="h-2 overflow-hidden rounded-full bg-slate-100">
+              <div className="h-full rounded-full bg-[var(--brand)] transition-all" style={{ width: `${Math.round(step.progress * 100)}%` }} />
+            </div>
+            <p className="mt-1 text-sm text-slate-500">{Math.round(step.progress * 100)}%</p>
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  if (step.kind === "map") {
+    const { excel } = step;
+    const matrixOf = (mp: ExcelMapping) => (excel.sheets.find((s) => s.name === mp.sheet) ?? excel.sheets[0]).matrix;
+    return (
+      <>
+        {notice && (
+          <p className="card mb-4 flex gap-2 bg-red-50 font-semibold text-red-700 ring-red-200">
+            <Icon name="alert" className="mt-0.5" /> {notice}
+          </p>
+        )}
+        <ColumnMapper
+          sheets={excel.sheets}
+          fileName={files[0]?.name ?? ""}
+          initial={excel.mapping}
+          auto={excel.auto}
+          remembered={excel.remembered}
+          meta={excel.meta}
+          footerTotals={excel.footerTotals}
+          saving={saving}
+          onCancel={() => setStep({ kind: "pick" })}
+          onImport={(mp, parsed, m) => void importExcel(mp, parsed, m, matrixOf(mp))}
+          onReview={(mp, parsed, m) => {
+            setExcelChoice({ mapping: mp, matrix: matrixOf(mp), original: parsed });
+            setFooter({ totals: excel.footerTotals, adjustments: 0 });
+            setLines(parsed.length ? parsed.map(toEditable) : [emptyLine()]);
+            setMeta(m);
+            setStep({ kind: "review" });
+          }}
+        />
+      </>
     );
   }
 
@@ -108,18 +272,51 @@ export default function UploadPage() {
     return (
       <div className="space-y-4">
         <div className="card space-y-3 text-center">
-          <p className="text-slate-600">{t("PDF, Excel o foto del albarán o factura")}</p>
-          <button type="button" className="btn-primary w-full py-5 text-lg" onClick={() => fileRef.current?.click()}>
-            📄 {t("Elegir archivo")}
+          <button
+            type="button"
+            className={`flex w-full flex-col items-center gap-3 rounded-2xl border-2 border-dashed px-4 py-10 transition active:scale-[0.99] ${dragging ? "border-[var(--brand)] bg-blue-100" : "border-blue-200 bg-blue-50/50"}`}
+            onClick={() => fileRef.current?.click()}
+            onDragOver={(e) => {
+              e.preventDefault();
+              setDragging(true);
+            }}
+            onDragLeave={() => setDragging(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragging(false);
+              void onFiles(e.dataTransfer.files);
+            }}
+          >
+            <span className="grid h-14 w-14 place-items-center rounded-2xl bg-[var(--brand)] text-white shadow-md">
+              <Icon name="file" className="h-7 w-7" />
+            </span>
+            <span className="text-lg font-bold">{t("Elegir archivo")}</span>
+            <span className="text-sm text-slate-500">{t("PDF o Excel del albarán o factura")}</span>
           </button>
-          <button type="button" className="btn-secondary w-full" onClick={() => cameraRef.current?.click()}>
-            📷 {t("Hacer foto")}
-          </button>
+          <div className="grid grid-cols-2 gap-2">
+            <button type="button" className="btn-secondary" onClick={() => cameraRef.current?.click()}>
+              <Icon name="camera" /> {t("Hacer foto")}
+            </button>
+            <button type="button" className="btn-secondary" onClick={() => galleryRef.current?.click()}>
+              <Icon name="upload" /> {t("Foto del móvil")}
+            </button>
+          </div>
+          {/* Solo documentos: así el iPhone abre directamente «Archivos» (sin el menú de fotos) */}
           <input
             ref={fileRef}
             type="file"
             className="hidden"
-            accept="application/pdf,.pdf,.xlsx,.xls,.xlsm,.ods,.csv,image/*"
+            accept="application/pdf,.pdf,.xlsx,.xls,.xlsm,.ods,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv"
+            onChange={(e) => {
+              onFiles(e.target.files);
+              e.target.value = "";
+            }}
+          />
+          <input
+            ref={galleryRef}
+            type="file"
+            className="hidden"
+            accept="image/*"
             onChange={(e) => {
               onFiles(e.target.files);
               e.target.value = "";
@@ -137,7 +334,12 @@ export default function UploadPage() {
             }}
           />
         </div>
-        {notice && <p className="card text-amber-700">{notice}</p>}
+        {notice && (
+          <p className="card flex gap-2 bg-amber-50 text-amber-800 ring-amber-200">
+            <Icon name="alert" className="mt-0.5" /> {notice}
+          </p>
+        )}
+        <WeixinHelp onPick={() => fileRef.current?.click()} />
       </div>
     );
   }
@@ -145,10 +347,13 @@ export default function UploadPage() {
   return (
     <div className="space-y-4">
       <div className="card space-y-3">
-        <h2 className="font-bold">{t("Datos del documento")}</h2>
-        <p className="truncate text-xs text-slate-500">
-          {files.map((f) => f.name).join(", ")}
-        </p>
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="font-bold">{t("Datos del documento")}</h2>
+          <span className="chip max-w-[55%] truncate bg-slate-100 text-slate-600">
+            <Icon name="file" className="h-3.5 w-3.5" />
+            <span className="truncate">{files.map((f) => f.name).join(", ")}</span>
+          </span>
+        </div>
         <div>
           <label className="label">{t("Proveedor")}</label>
           <input className="input" value={meta.supplier} onChange={(e) => setMeta({ ...meta, supplier: e.target.value })} />
@@ -164,18 +369,23 @@ export default function UploadPage() {
           </div>
         </div>
       </div>
-      {notice && <p className="card text-amber-700">{notice}</p>}
+      {notice && (
+        <p className="card flex gap-2 bg-amber-50 text-amber-800 ring-amber-200">
+          <Icon name="alert" className="mt-0.5" /> {notice}
+        </p>
+      )}
       {check && <TotalsNotice check={check} />}
-      <p className="text-sm font-semibold text-slate-600">
-        {t("Revisa las líneas antes de guardar")} · {t("Toca una celda para corregirla")}
-      </p>
-      <LinesEditor lines={lines} onChange={setLines} pricesWithIva={pricesWithIva} />
-      <div className="sticky bottom-16 -mx-4 flex gap-2 bg-[var(--bg)]/95 px-4 py-3 backdrop-blur">
+      <div className="px-1">
+        <h2 className="font-bold">{t("Revisa las líneas antes de guardar")}</h2>
+        <p className="text-sm text-slate-500">{t("Toca una celda para corregirla")}</p>
+      </div>
+      <LinesEditor lines={lines} onChange={setLines} pricesWithIva={pricesWithIva} ivaRate={ivaRate} />
+      <div className="sticky bottom-[calc(4.6rem+env(safe-area-inset-bottom))] -mx-4 flex gap-2 bg-[var(--bg)]/90 px-4 py-3 backdrop-blur-md">
         <button type="button" className="btn-secondary flex-1" onClick={() => setStep({ kind: "pick" })}>
           {t("Cancelar")}
         </button>
         <button type="button" className="btn-primary flex-[2]" disabled={saving} onClick={save}>
-          ✓ {t("Guardar albarán")}
+          <Icon name="check" /> {t("Guardar albarán")}
         </button>
       </div>
     </div>
@@ -185,8 +395,10 @@ export default function UploadPage() {
 function TotalsNotice({ check }: { check: TotalsCheck }) {
   if (check.kind === "mismatch") {
     return (
-      <div className="card space-y-1 border-amber-300 bg-amber-50 text-amber-900">
-        <p className="font-semibold">⚠ {t("El importe calculado no coincide con el importe final del documento")}</p>
+      <div className="card space-y-1 bg-amber-50 text-amber-900 ring-amber-200">
+        <p className="flex gap-2 font-semibold">
+          <Icon name="alert" className="mt-0.5" /> {t("El importe calculado no coincide con el importe final del documento")}
+        </p>
         <p className="text-sm">
           {t("Importe final del documento")}: <b>{formatEur(check.final)}</b>
         </p>
@@ -205,5 +417,9 @@ function TotalsNotice({ check }: { check: TotalsCheck }) {
       : check.withIva
         ? `${t("Cuadra con el importe final")} ${formatEur(check.final)} (${check.recargo ? t("precios sin IVA + IVA 21% + recargo de equivalencia 5,2%") : t("precios sin IVA + IVA 21%")})`
         : `${t("Cuadra con el importe final")} ${formatEur(check.final)} (${t("los precios ya llevan IVA")})`;
-  return <p className="card font-semibold text-emerald-700">✓ {text}</p>;
+  return (
+    <p className="card flex gap-2 bg-emerald-50 font-semibold text-emerald-800 ring-emerald-200">
+      <Icon name="check" className="mt-0.5" /> {text}
+    </p>
+  );
 }

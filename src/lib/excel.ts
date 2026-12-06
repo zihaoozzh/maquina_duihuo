@@ -27,6 +27,12 @@ export function readSpreadsheet(data: ArrayBuffer): { name: string; rows: Row[] 
   }));
 }
 
+/** Todas las hojas como matriz de texto (para elegir columnas al importar un albarán). */
+export function readSheets(data: ArrayBuffer): { name: string; matrix: string[][] }[] {
+  const wb = XLSX.read(data, { type: "array" });
+  return wb.SheetNames.map((name) => ({ name, matrix: sheetMatrix(wb.Sheets[name]) })).filter((s) => s.matrix.length > 0);
+}
+
 /** Matriz de texto de la primera hoja con datos. */
 export function readMatrix(data: ArrayBuffer): string[][] {
   const wb = XLSX.read(data, { type: "array" });

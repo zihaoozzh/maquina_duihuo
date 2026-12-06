@@ -539,7 +539,12 @@ const DOC_TITLE_RE = /^(factura|albaran|albarán|pedido|presupuesto|duplicado|or
 
 /** Proveedor: primera celda con forma de empresa (S.L., S.A.…); si no hay, la primera que no sea el título. */
 export function findSupplier(rows: Row[]): string {
-  const cells = rows.slice(0, 25).flat().map((c) => c.text.trim()).filter((t) => /[a-zA-Z]{3,}/.test(t));
+  // "Proveedor: ACME S.L." → "ACME S.L." (la etiqueta no forma parte del nombre)
+  const cells = rows
+    .slice(0, 25)
+    .flat()
+    .map((c) => c.text.trim().replace(/^(proveedor|supplier|vendedor|emisor)\s*:\s*/i, ""))
+    .filter((t) => /[a-zA-Z]{3,}/.test(t));
   // Albarán que solo trae el bloque del cliente ("Cliente ID: …"): el proveedor no consta
   if (!cells.some((t) => COMPANY_RE.test(t) && t.length <= 80 && !/^[\d\s]+$/.test(t)) && cells.some((t) => /^cliente\b/i.test(t))) return "";
   const company = cells.find((t) => COMPANY_RE.test(t) && t.length <= 80 && !/^[\d\s]+$/.test(t));

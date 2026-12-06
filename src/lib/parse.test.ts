@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { guessNumbers, parseDocument, parseRows, stripCjk, DOUBTFUL, type Row } from "./parse";
+import { guessNumbers, parseDocument, parseRows, stripCjk, DOUBTFUL, findSupplier, type Row } from "./parse";
 import { parseDiscount, parseNumber } from "./num";
 import { barcodeKey, isGtinChecksumValid } from "./ean";
 
@@ -243,5 +243,11 @@ describe("Pie con importes de un solo decimal (Excel)", () => {
       row(["10.44", 0], ["12.6", 2]),
     ];
     expect(parseDocument(rows).footerTotals).toEqual(expect.arrayContaining([10.44, 12.6]));
+  });
+});
+
+describe("proveedor", () => {
+  it("quita la etiqueta «Proveedor:» del nombre", () => {
+    expect(findSupplier([[{ text: "Proveedor: Distribuciones Ejemplo S.L.", x0: 0, x1: 1 }]])).toBe("Distribuciones Ejemplo S.L.");
   });
 });
