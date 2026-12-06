@@ -1,7 +1,8 @@
-import { parseNumber, formatEur, round, withIva } from "../lib/num";
+import { parseNumber, formatEur, round, withIva, ivaLabel } from "../lib/num";
 import { t } from "../lib/i18n";
 import { DOUBTFUL } from "../lib/parse";
 import { looksLikeBarcode, cleanBarcode } from "../lib/ean";
+import Icon from "./Icon";
 
 export interface EditableLine {
   /** Solo al editar un albarán ya guardado: id de la línea existente */
@@ -60,9 +61,10 @@ interface Props {
   onChange: (lines: EditableLine[]) => void;
   /** Los precios ya llevan IVA: no se suma el 21 % */
   pricesWithIva?: boolean;
+  ivaRate?: number;
 }
 
-export default function LinesEditor({ lines, onChange, pricesWithIva }: Props) {
+export default function LinesEditor({ lines, onChange, pricesWithIva, ivaRate }: Props) {
   const update = (i: number, patch: Partial<EditableLine>) =>
     onChange(lines.map((l, j) => (j === i ? { ...l, ...patch, warnings: [] } : l)));
   const remove = (i: number) => onChange(lines.filter((_, j) => j !== i));
@@ -73,17 +75,17 @@ export default function LinesEditor({ lines, onChange, pricesWithIva }: Props) {
         const eanBad = l.ean !== "" && !looksLikeBarcode(l.ean);
         const doubtful = l.warnings.includes(DOUBTFUL);
         return (
-          <div key={i} className={`card space-y-2 p-3 ${doubtful ? "bg-amber-50 ring-2 ring-amber-400" : l.warnings.length ? "ring-2 ring-amber-300" : ""}`}>
+          <div key={i} className={`card space-y-2 p-3 ${doubtful ? "bg-amber-50 ring-2 ring-amber-400" : l.warnings.length ? "ring-2 ring-amber-200" : ""}`}>
             <div className="flex items-start gap-2">
-              <span className="mt-2 w-6 shrink-0 text-right text-xs font-bold text-slate-400">{i + 1}</span>
+              <span className="mt-2 grid h-6 w-6 shrink-0 place-items-center rounded-full bg-slate-100 text-xs font-bold text-slate-500">{i + 1}</span>
               <input
                 className="input font-semibold"
                 value={l.description}
                 placeholder={t("Descripción")}
                 onChange={(e) => update(i, { description: e.target.value })}
               />
-              <button type="button" className="mt-1 shrink-0 rounded-lg px-2 py-1.5 text-red-600" onClick={() => remove(i)} aria-label={t("Quitar")}>
-                ✕
+              <button type="button" className="mt-0.5 grid h-10 w-10 shrink-0 place-items-center rounded-xl text-slate-400 hover:bg-red-50 hover:text-red-600" onClick={() => remove(i)} aria-label={t("Quitar")}>
+                <Icon name="trash" />
               </button>
             </div>
             <div className="grid grid-cols-2 gap-2 pl-8">
@@ -96,16 +98,20 @@ export default function LinesEditor({ lines, onChange, pricesWithIva }: Props) {
               <Field label={t("Dto %")} value={l.discount} onChange={(v) => update(i, { discount: v })} inputMode="decimal" />
               <Field label={t("Importe")} value={l.total} onChange={(v) => update(i, { total: v })} inputMode="decimal" />
             </div>
-            <p className="pl-8 text-sm">
-              {t("Precio unitario con IVA")}{pricesWithIva ? "" : " (21%)"}: <b className="text-blue-700">{formatEur(withIva(parseNumber(l.price), pricesWithIva))}</b>
+            <p className="pl-8 text-sm text-slate-600">
+              {t("Precio unitario con IVA")}{pricesWithIva ? "" : ` (${ivaLabel(ivaRate)})`}: <b className="text-blue-700">{formatEur(withIva(parseNumber(l.price), pricesWithIva, ivaRate))}</b>
             </p>
-            {l.warnings.length > 0 && <p className="pl-8 text-sm font-semibold text-amber-700">⚠ {l.warnings.map(t).join(" · ")}</p>}
+            {l.warnings.length > 0 && (
+              <p className="ml-8 flex gap-1.5 rounded-lg bg-amber-50 px-2 py-1.5 text-sm font-semibold text-amber-800">
+                <Icon name="alert" className="mt-0.5 h-4 w-4" /> {l.warnings.map(t).join(" · ")}
+              </p>
+            )}
           </div>
         );
       })}
       <div className="flex items-center justify-between">
         <button type="button" className="btn-secondary" onClick={() => onChange([...lines, emptyLine()])}>
-          + {t("Añadir línea")}
+          <Icon name="plus" /> {t("Añadir línea")}
         </button>
         <span className="text-sm text-slate-600">
           {lines.length} {t("líneas")} · {t("Total")}: <b>{formatEur(lines.reduce((s, l) => s + (fromEditable(l).total ?? 0), 0))}</b>
@@ -125,7 +131,7 @@ function Field(props: {
 }) {
   return (
     <label className="block">
-      <span className="text-[11px] font-semibold text-slate-500">{props.label}</span>
+      <span className="text-[11px] font-medium text-slate-400">{props.label}</span>
       <input
         className={`input px-2 py-1.5 text-sm ${props.mono ? "font-mono" : ""} ${props.bad ? "border-amber-500 bg-amber-50" : ""}`}
         value={props.value}

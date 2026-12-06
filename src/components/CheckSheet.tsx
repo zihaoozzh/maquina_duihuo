@@ -3,17 +3,19 @@ import { useEffect, useRef, useState } from "react";
 import type { DocLine } from "../lib/db";
 import { formatEur, formatQty, parseNumber, withIva } from "../lib/num";
 import { t } from "../lib/i18n";
+import Icon from "./Icon";
 
 interface Props {
   line: DocLine;
   /** Los precios del albarán ya llevan IVA: no se suma el 21 % */
   pricesWithIva?: boolean;
+  ivaRate?: number;
   onConfirm: (received: number) => void;
   onUncheck: () => void;
   onClose: () => void;
 }
 
-export default function CheckSheet({ line, pricesWithIva, onConfirm, onUncheck, onClose }: Props) {
+export default function CheckSheet({ line, pricesWithIva, ivaRate, onConfirm, onUncheck, onClose }: Props) {
   const initial = line.checkedAt ? line.received : (line.qty ?? 1);
   const [value, setValue] = useState(String(initial).replace(".", ","));
   const inputRef = useRef<HTMLInputElement>(null);
@@ -36,6 +38,7 @@ export default function CheckSheet({ line, pricesWithIva, onConfirm, onUncheck, 
           if (valid) onConfirm(n);
         }}
       >
+        <div className="mx-auto -mt-2 h-1.5 w-10 rounded-full bg-slate-200" />
         <div>
           <div className="text-xl font-bold">{line.description || "—"}</div>
           <div className="font-mono text-sm text-slate-500">
@@ -47,7 +50,7 @@ export default function CheckSheet({ line, pricesWithIva, onConfirm, onUncheck, 
             <div className="text-xs font-semibold text-slate-500">{t("Precio")}</div>
             <div className="text-2xl font-bold text-blue-700">{formatEur(line.price)}</div>
             <div className="text-xs text-slate-500">
-              {t("Precio unitario con IVA")}: <b>{formatEur(withIva(line.price, pricesWithIva))}</b>
+              {t("Precio unitario con IVA")}: <b>{formatEur(withIva(line.price, pricesWithIva, ivaRate))}</b>
             </div>
             {line.discount ? (
               <div className="text-xs text-slate-500">
@@ -90,7 +93,7 @@ export default function CheckSheet({ line, pricesWithIva, onConfirm, onUncheck, 
             {t("Cancelar")}
           </button>
           <button type="submit" className="btn-primary flex-[2] py-4 text-lg" disabled={!valid}>
-            ✓ {t("Aceptar")}
+            <Icon name="check" /> {t("Aceptar")}
           </button>
         </div>
         {line.checkedAt ? (

@@ -7,13 +7,22 @@ cantidades y precios**, y luego se escanea el producto con el móvil para ver su
 
 - **Subir albarán**: PDF con texto o Excel/CSV, leídos al instante y sin conexión con reglas que
   detectan las columnas, comprueban que cantidad × precio = importe y descartan filas de IBAN o
-  cuenta bancaria. Fotos y PDF escaneados no se leen solos: las líneas se escriben a mano.
+  cuenta bancaria. Fotos y PDF escaneados se leen con OCR (tesseract.js, en el propio móvil; la primera
+  vez descarga el idioma, así que necesita conexión): todas sus líneas salen marcadas para revisar.
+- **Desde Weixin (Android)**: con la app instalada, en Weixin se abre el archivo → «⋯» → «用其他应用打开» → 对货,
+  y el albarán se lee solo (Web Share Target: `share_target` en `vite.config.ts` + `public/share-target.js`).
+  En iPhone Apple no lo permite a las web-apps: se guarda en Archivos y se elige en 对货 (la pantalla lo explica con dibujos).
+- **Importar Excel eligiendo columnas**: tras elegir el Excel se ve una vista previa y se decide UNA vez qué columna es
+  cada dato (código, descripción, cantidad, precio, importe, dto.), si los precios llevan IVA y el % de IVA. Las columnas
+  se recuerdan por proveedor (por los títulos del Excel o por su nombre) y se comparten entre móviles (tabla `meta`,
+  claves `mapping:…`). Ver `src/lib/excelMapping.ts` y `src/components/ColumnMapper.tsx`.
+- **Archivo original**: se guarda con el albarán y se sube a Supabase Storage; se abre con «Ver documento original».
 - **Editar** un albarán ya guardado (datos y líneas).
 - **Revisar antes de guardar**: cada línea se puede corregir; las dudosas salen en amarillo.
 - **Escanear**: con la cámara (o escribiendo el código) se ve el PVP y el stock de la caja,
   el último coste y todas las veces que el producto aparece en albaranes.
 - **Comprobar mercancía (对货)**: dentro de un albarán, al escanear un producto sale con su precio,
-  se escribe cuántas han llegado y queda «✓ 已对» (con 缺/多 si no coincide).
+  se escribe cuántas han llegado y queda «✓ 已对» (con 缺/多 si no coincide) y el nombre de quien lo comprobó.
 - **Productos de la caja**: se importa el Excel exportado de **Bohao Market**.
 - Español / 中文.
 
@@ -32,6 +41,19 @@ cantidades y precios**, y luego se escanea el producto con el móvil para ver su
    al compilar), no hay que escribirlas.
 5. Segundo móvil: abre la app y entra con la misma cuenta.
 
+> **Al actualizar la app**: si hay migraciones nuevas en `supabase/migrations/`, aplícalas en el SQL Editor
+> **antes** de publicar la versión nueva. Si no, la sincronización falla (la app intenta guardar columnas que
+> todavía no existen). Ahora mismo hay dos nuevas: `20261206000000_precios_con_iva_y_limpieza.sql` (columna `prices_with_iva`) y
+> `20261207000000_quien_comprueba_y_archivos.sql` (columna `checked_by`, columna `file_path` y el bucket privado
+> `albaranes` de Storage para los archivos originales) y `20261208000000_iva_por_albaran.sql` (columna `iva_rate`).
+
+**Limpieza de lo borrado**: lo que se borra en la app queda marcado (`deleted = true`) para que los demás móviles
+se enteren. Para borrarlo de verdad pasados 90 días: SQL Editor → `select public.purge_deleted();` (o prográmalo con
+pg_cron, ver la migración).
+
+**Copia de seguridad**: ⚙ Ajustes → *Descargar copia (Excel)* guarda en un Excel todos los albaranes, líneas y
+productos. Cada albarán también se puede exportar desde su pantalla (con lo recibido en 对货).
+
 **Una cuenta = una tienda.** Todas las tiendas comparten el mismo proyecto de Supabase, pero cada cuenta solo ve
 sus datos (columna `shop_id` = id de la cuenta, con políticas RLS). Para dar de alta una tienda nueva: **Authentication
 → Users → Add user** (el registro público sigue desactivado). Si en un móvil entra otra cuenta, los datos locales de la
@@ -46,6 +68,7 @@ sesión de la cuenta de su tienda (políticas RLS por `shop_id`).
 npm install
 npm run dev      # http://localhost:5173/maquina_duihuo/
 npm test         # pruebas del lector de albaranes
+npm run lint     # revisor automático de código (oxlint)
 npm run build
 ```
 
@@ -56,5 +79,16 @@ Para que un proveedor nuevo se lea bien, lo mejor es añadir una prueba con sus 
 
 ## Publicación
 
+Las pruebas (`npm test`, `typecheck` y `lint`) se ejecutan en cada pull request (`.github/workflows/ci.yml`).
 Cada push a `main` publica la app en GitHub Pages
 (`Settings → Pages → Source: GitHub Actions`). Dirección: `https://zihaoozzh.github.io/maquina_duihuo/`.
+
+## Pendiente: actualizar la librería de Excel (`xlsx`)
+
+La versión de npm (`0.18.5`) tiene fallos de seguridad conocidos y sus autores ya no publican en npm.
+Para cambiarla por la oficial (mira antes en https://cdn.sheetjs.com si hay una versión más nueva):
+
+```bash
+npm install https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz
+npm test && npm run build
+```

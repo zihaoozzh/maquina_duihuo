@@ -1,6 +1,7 @@
 import { lazy, Suspense } from "react";
 import { Route, Routes } from "react-router-dom";
 import Layout from "./components/Layout";
+import ErrorBoundary from "./components/ErrorBoundary";
 import HomePage from "./pages/HomePage";
 import { useLang } from "./lib/i18n";
 
@@ -15,6 +16,7 @@ export default function App() {
   useLang(); // volver a pintar al cambiar de idioma
   return (
     <Layout>
+      <ErrorBoundary>
       <Suspense fallback={<div className="p-8 text-center text-slate-500">…</div>}>
         <Routes>
           <Route path="/" element={<HomePage />} />
@@ -27,6 +29,7 @@ export default function App() {
           <Route path="*" element={<HomePage />} />
         </Routes>
       </Suspense>
+      </ErrorBoundary>
     </Layout>
   );
 }

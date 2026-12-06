@@ -2,6 +2,7 @@ import { useState } from "react";
 import Scanner from "../components/Scanner";
 import ProductInfo from "../components/ProductInfo";
 import { t } from "../lib/i18n";
+import Icon from "../components/Icon";
 
 export default function ScanPage() {
   const [code, setCode] = useState("");
@@ -24,8 +25,8 @@ export default function ScanPage() {
           value={typed}
           onChange={(e) => setTyped(e.target.value)}
         />
-        <button className="btn-secondary shrink-0 whitespace-nowrap" type="submit">
-          {t("Buscar")}
+        <button className="btn-primary shrink-0 whitespace-nowrap" type="submit">
+          <Icon name="search" /> {t("Buscar")}
         </button>
       </form>
       {code && <ProductInfo code={code} />}

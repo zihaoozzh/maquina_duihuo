@@ -51,6 +51,9 @@ export default function CatalogPage() {
       setMessage(`${t("Productos importados")}: ${products.length}`);
       setFile(null);
       setMatrix([]);
+    } catch (e) {
+      console.error(e);
+      setMessage(`${t("No se pudo guardar. Inténtalo de nuevo.")} ${e instanceof Error ? e.message : ""}`);
     } finally {
       setBusy(false);
     }

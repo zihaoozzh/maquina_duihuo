@@ -2,6 +2,9 @@ import { useState } from "react";
 import { signIn, signOut, useCloud } from "../lib/cloud";
 import { syncNow, useSyncState } from "../lib/sync";
 import { t } from "../lib/i18n";
+import { exportAllToExcel } from "../lib/export";
+import Icon from "../components/Icon";
+import { setWorkerName, useWorkerName } from "../lib/worker";
 
 export default function SettingsPage() {
   const { config, session } = useCloud();
@@ -10,6 +13,7 @@ export default function SettingsPage() {
   const [password, setPassword] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const worker = useWorkerName();
 
   async function login(e: React.FormEvent) {
     e.preventDefault();
@@ -27,8 +31,17 @@ export default function SettingsPage() {
 
   return (
     <div className="space-y-4">
+      <div className="card space-y-2">
+        <label className="label flex items-center gap-1.5">
+          <Icon name="user" className="h-4 w-4" /> {t("Tu nombre (para saber quién comprueba la mercancía)")}
+        </label>
+        <input className="input" defaultValue={worker} onBlur={(e) => setWorkerName(e.target.value)} />
+      </div>
+
       <div className="card space-y-3">
-        <h2 className="text-lg font-bold">{t("Base de datos compartida")}</h2>
+        <h2 className="flex items-center gap-2 text-lg font-bold">
+          <Icon name="cloud" className="text-[var(--brand)]" /> {t("Base de datos compartida")}
+        </h2>
         <p className="text-sm text-slate-600">
           {t("Con ella todos los móviles de la tienda ven los mismos albaranes.")}
         </p>
@@ -55,8 +68,8 @@ export default function SettingsPage() {
 
         {session && (
           <div className="space-y-3">
-            <p className="text-sm">
-              ✓ {t("Conectado como")} <b>{session.user.email}</b>
+            <p className="flex items-center gap-2 rounded-xl bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
+              <Icon name="check" className="h-4 w-4" /> {t("Conectado como")} <b className="truncate">{session.user.email}</b>
             </p>
             <p className="text-sm">
               {t("Sincronización")}:{" "}
@@ -65,7 +78,7 @@ export default function SettingsPage() {
               </b>
             </p>
             <button type="button" className="btn-secondary w-full" onClick={() => syncNow()}>
-              ⟳ {t("Sincronizar ahora")}
+              <Icon name="refresh" /> {t("Sincronizar ahora")}
             </button>
             <button type="button" className="w-full text-sm text-slate-500 underline" onClick={() => signOut()}>
               {t("Cerrar sesión")}
@@ -73,6 +86,32 @@ export default function SettingsPage() {
           </div>
         )}
         {message && <p className="text-sm font-semibold text-red-700">{message}</p>}
+      </div>
+
+      <div className="card space-y-3">
+        <h2 className="flex items-center gap-2 text-lg font-bold">
+          <Icon name="download" className="text-[var(--brand)]" /> {t("Copia de seguridad")}
+        </h2>
+        <p className="text-sm text-slate-600">{t("Descarga en un Excel todos los albaranes, sus líneas y los productos de la caja.")}</p>
+        <button
+          type="button"
+          className="btn-secondary w-full"
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            setMessage("");
+            try {
+              await exportAllToExcel();
+            } catch (e) {
+              console.error(e);
+              setMessage(`${t("No se pudo exportar.")} ${e instanceof Error ? e.message : ""}`);
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          <Icon name="download" /> {t("Descargar copia (Excel)")}
+        </button>
       </div>
     </div>
   );
