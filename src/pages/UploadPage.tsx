@@ -12,14 +12,13 @@ import ColumnMapper, { type MapperMeta } from "../components/ColumnMapper";
 import { lineKey, type ExcelMapping } from "../lib/excelMapping";
 import { forgetMapping, mappingKeys, saveMapping } from "../lib/mappings";
 import { prepareAiDocument, prepareExcel, type ExcelRead } from "../lib/importer";
-import { aiAvailable, aiConsentGiven, askAiDocument, setAiConsent } from "../lib/ai";
+import { aiAvailable, askAiDocument } from "../lib/ai";
 import type { ParsedLine } from "../lib/parse";
 import { takeSharedFile } from "../lib/shared";
 
 type Step =
   | { kind: "pick" }
   | { kind: "reading"; progress: number; ai?: boolean }
-  | { kind: "consent" }
   | { kind: "map"; excel: ExcelRead }
   | { kind: "review" };
 
@@ -106,20 +105,9 @@ export default function UploadPage() {
   const [saving, setSaving] = useState(false);
   /** Excel importado con columnas elegidas: su IVA y el mapeo para recordarlo al guardar */
   const [excelChoice, setExcelChoice] = useState<{ mapping: ExcelMapping; matrix: string[][]; original: ParsedLine[]; fromDocument?: boolean } | null>(null);
-  /** Respuesta al aviso de la IA (la primera vez) */
-  const consentRef = useRef<((ok: boolean) => void) | null>(null);
-
-  /** ¿Se puede usar la IA? La primera vez se pregunta (aviso de privacidad). */
+  /** ¿Se puede usar la IA? (activada en Ajustes, con sesión e internet) */
   async function allowAi(): Promise<boolean> {
-    if (!aiAvailable()) return false;
-    if (aiConsentGiven()) return true;
-    const ok = await new Promise<boolean>((resolve) => {
-      consentRef.current = resolve;
-      setStep({ kind: "consent" });
-    });
-    setAiConsent(ok);
-    setStep({ kind: "reading", progress: 0 });
-    return ok;
+    return aiAvailable();
   }
 
   /** PDF escaneado o foto leídos con IA: misma pantalla que un Excel. false si la IA no ha podido. */
@@ -257,43 +245,6 @@ export default function UploadPage() {
             <p className="mt-1 text-sm text-slate-500">{Math.round(step.progress * 100)}%</p>
           </div>
         )}
-      </div>
-    );
-  }
-
-  if (step.kind === "consent") {
-    const answer = (ok: boolean) => {
-      consentRef.current?.(ok);
-      consentRef.current = null;
-    };
-    return (
-      <div className="card space-y-4">
-        <div className="flex items-center gap-3">
-          <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-violet-50 text-violet-700">
-            <Icon name="sparkle" className="h-6 w-6" />
-          </span>
-          <h2 className="text-lg font-bold">{t("Leer albaranes con IA")}</h2>
-        </div>
-        <p className="text-slate-700">{t("Cuando llega un proveedor nuevo, o una foto o PDF escaneado, la app puede usar una IA (Claude) para reconocer los productos, el IVA y las columnas.")}</p>
-        <ul className="space-y-1 text-sm text-slate-600">
-          <li className="flex gap-2">
-            <Icon name="check" className="mt-0.5 h-4 w-4 text-emerald-600" /> {t("Se envían unas filas del albarán (o la foto) a la IA solo para leerlo.")}
-          </li>
-          <li className="flex gap-2">
-            <Icon name="check" className="mt-0.5 h-4 w-4 text-emerald-600" /> {t("Lo aprendido de cada proveedor se recuerda en todos los móviles: la próxima vez no hace falta la IA.")}
-          </li>
-          <li className="flex gap-2">
-            <Icon name="check" className="mt-0.5 h-4 w-4 text-emerald-600" /> {t("Se puede apagar cuando quieras en Ajustes.")}
-          </li>
-        </ul>
-        <div className="grid gap-2">
-          <button type="button" className="btn-primary" onClick={() => answer(true)}>
-            <Icon name="sparkle" /> {t("Usar la IA")}
-          </button>
-          <button type="button" className="btn-secondary" onClick={() => answer(false)}>
-            {t("No usar la IA")}
-          </button>
-        </div>
       </div>
     );
   }

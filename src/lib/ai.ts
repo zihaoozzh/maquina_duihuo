@@ -15,7 +15,6 @@ import { columnCount, type ExcelMapping, type MapField, type Sheet } from "./exc
 import { parseNumber } from "./num";
 
 const SETTING = "ia-activada";
-const CONSENT = "ia-aviso-aceptado";
 /** Filas que se mandan de un Excel (títulos + unas pocas líneas + algo del pie) */
 const HEAD_ROWS = 40;
 const TAIL_ROWS = 8;
@@ -40,12 +39,6 @@ const write = (k: string, v: string) => {
 /** Interruptor de Ajustes (activado salvo que la persona lo apague) */
 export const aiSettingOn = () => read(SETTING) !== "0";
 export const setAiSetting = (on: boolean) => write(SETTING, on ? "1" : "0");
-/** La persona ya ha visto el aviso de privacidad y ha aceptado */
-export const aiConsentGiven = () => read(CONSENT) === "1";
-export const setAiConsent = (ok: boolean) => {
-  write(CONSENT, "1");
-  if (!ok) setAiSetting(false);
-};
 /** Se puede usar la IA ahora mismo (activada, con sesión de la tienda y con internet) */
 export const aiAvailable = () => aiSettingOn() && isReady() && (typeof navigator === "undefined" || navigator.onLine !== false);
 
