@@ -1,6 +1,6 @@
 /**
  * Conexión con la base de datos compartida (Supabase).
- * La dirección y la clave pública se guardan en el móvil (Ajustes). La sesión es la
+ * La dirección y la clave pública vienen integradas en la app. La sesión es la
  * cuenta de la tienda (email + contraseña), así nadie más puede leer los datos.
  */
 import { createClient, type SupabaseClient, type Session } from "@supabase/supabase-js";
@@ -11,27 +11,20 @@ export interface CloudConfig {
   anonKey: string;
 }
 
-const CONFIG_KEY = "cloud-config";
-
 // Proyecto de Supabase de la app. La URL y la clave publicable son públicas por diseño:
 // los datos solo se leen con la sesión de cada tienda (políticas RLS por shop_id).
-const DEFAULT_CONFIG: CloudConfig = {
+const config: CloudConfig = {
   url: import.meta.env.VITE_SUPABASE_URL ?? "https://trlzbqpxcvrhbkpuaxdg.supabase.co",
   anonKey: import.meta.env.VITE_SUPABASE_ANON_KEY ?? "sb_publishable_zK633GwVVmnujAuIe5dRsQ_B2BFNEBc",
 };
 
-function loadConfig(): CloudConfig {
-  try {
-    const raw = localStorage.getItem(CONFIG_KEY);
-    if (!raw) return DEFAULT_CONFIG;
-    const c = JSON.parse(raw);
-    return typeof c?.url === "string" && typeof c?.anonKey === "string" ? c : DEFAULT_CONFIG;
-  } catch {
-    return DEFAULT_CONFIG;
-  }
+// Versiones antiguas guardaban aquí otra dirección de base de datos (ya no se puede cambiar
+// desde la app): se borra para que ningún móvil se quede apuntando a otra sin saberlo.
+try {
+  localStorage.removeItem("cloud-config");
+} catch {
+  /* ignorar */
 }
-
-const config = loadConfig();
 let client: SupabaseClient | null = null;
 let session: Session | null = null;
 

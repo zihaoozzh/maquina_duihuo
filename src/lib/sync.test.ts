@@ -23,7 +23,8 @@ class Query {
   in(c: string, vals: unknown[]) { this.filters.push((r) => vals.includes(r[c])); return this; }
   eq(c: string, v: unknown) { this.filters.push((r) => r[c] === v); return this; }
   neq(c: string, v: unknown) { this.filters.push((r) => r[c] !== v); return this; }
-  gt(c: string, v: string) { this.filters.push((r) => String(r[c]) > v); return this; }
+  like(c: string, pattern: string) { const p = pattern.replace(/%$/, ""); this.filters.push((r) => String(r[c]).startsWith(p)); return this; }
+  gt(c: string, v: string) {  this.filters.push((r) => String(r[c]) > v); return this; }
   order(c: string) { this.orders.push(c); return this; }
   range(a: number, b: number) { this.rangeArg = [a, b]; return this; }
   maybeSingle() { this.single = true; return this; }
@@ -49,7 +50,15 @@ class Query {
     return Promise.resolve({ data: this.run(), error: null }).then(ok, bad);
   }
 }
-const fakeClient = { from: (t: string) => new Query(t) };
+const storage = new Map<string, Blob>();
+const fakeClient = {
+  from: (t: string) => new Query(t),
+  storage: {
+    from: (bucket: string) => ({
+      upload: async (path: string, blob: Blob) => (storage.set(`${bucket}/${path}`, blob), { data: { path }, error: null }),
+    }),
+  },
+};
 
 let currentUser: string | null = "user-a";
 vi.mock("./cloud", () => ({ getClient: () => fakeClient, isReady: () => true, getUserId: () => currentUser, subscribeCloud: () => () => {} }));
@@ -59,7 +68,7 @@ const { syncNow, ensureAccount } = await import("./sync");
 
 /** Simula "otro móvil": borra la base de datos local */
 async function otherPhone() {
-  await Promise.all([db.docs.clear(), db.lines.clear(), db.catalog.clear(), db.meta.clear(), db.tombstones.clear()]);
+  await Promise.all([db.docs.clear(), db.lines.clear(), db.catalog.clear(), db.meta.clear(), db.tombstones.clear(), db.files.clear(), db.mappings.clear()]);
 }
 
 const line = (ean: string, qty: number, price: number) => ({ ean, ref: "", description: `P${ean}`, qty, price, discount: null, total: qty * price });
@@ -67,6 +76,7 @@ const line = (ean: string, qty: number, price: number) => ({ ean, ref: "", descr
 describe("sincronización", () => {
   beforeEach(async () => {
     for (const k of Object.keys(tables)) delete tables[k];
+    storage.clear();
     await otherPhone();
   });
 
@@ -130,10 +140,77 @@ describe("sincronización", () => {
     T("lines").get(l.id)!.received = 9;
     T("lines").get(l.id)!.updated_at = new Date((clock += 1000)).toISOString();
     // …y aquí también, sin haber sincronizado
-    await db.lines.update(l.id, { received: 1, dirty: 1, rev: 42 });
+    await db.lines.update(l.id, { received: 1, checkDirty: 1, dirty: 1, rev: 42 });
     await syncNow();
     expect(T("lines").get(l.id)).toMatchObject({ received: 1 });
     expect(await db.lines.get(l.id)).toMatchObject({ received: 1, dirty: 0 });
+  });
+
+  it("editar un albarán en un móvil no pisa el recuento hecho en otro", async () => {
+    const id = await saveDocument({ supplier: "P", number: "", date: "", fileName: "", source: "manual" }, [
+      line("96385074", 5, 1),
+      line("8410076472519", 2, 3),
+    ]);
+    await syncNow();
+    const [a, b] = await db.lines.where("docId").equals(id).sortBy("pos");
+    // Otro móvil comprueba las dos líneas y lo sube…
+    for (const l of [a, b]) Object.assign(T("lines").get(l.id)!, { received: 4, checked_at: 123 });
+    // …y aquí, sin haberlo recibido, se cambia solo la descripción de la primera
+    await updateDocument(id, { supplier: "P", number: "", date: "" }, [
+      { id: a.id, ean: "96385074", ref: "", description: "Otro nombre", qty: 5, price: 1, discount: null, total: 5 },
+      { id: b.id, ean: "8410076472519", ref: "", description: b.description, qty: 2, price: 3, discount: null, total: 6 },
+    ]);
+    expect((await db.lines.get(b.id))?.dirty).toBe(0); // la que no cambió no se vuelve a subir
+    await syncNow();
+    expect(T("lines").get(a.id)).toMatchObject({ description: "Otro nombre", received: 4, checked_at: 123 });
+    expect(T("lines").get(b.id)).toMatchObject({ received: 4, checked_at: 123 });
+  });
+
+  it("«los precios ya llevan IVA» llega al otro móvil", async () => {
+    const id = await saveDocument({ supplier: "P", number: "", date: "", fileName: "", source: "pdf", pricesWithIva: true }, [line("96385074", 1, 1.21)]);
+    await syncNow();
+    expect(T("docs").get(id)).toMatchObject({ prices_with_iva: true });
+    await otherPhone();
+    await syncNow();
+    expect(await db.docs.get(id)).toMatchObject({ pricesWithIva: true });
+  });
+
+  it("el archivo original se sube a la nube y se borra del móvil", async () => {
+    const file = Object.assign(new Blob(["%PDF-1.4"], { type: "application/pdf" }), { name: "Albarán 12.pdf" });
+    const id = await saveDocument({ supplier: "P", number: "", date: "", fileName: "Albarán 12.pdf", source: "pdf" }, [line("96385074", 1, 1)], file);
+    expect(await db.files.get(id)).toBeTruthy();
+    await syncNow();
+    const path = `user-a/${id}/Albaran_12.pdf`;
+    expect(storage.has(`albaranes/${path}`)).toBe(true);
+    expect(T("docs").get(id)).toMatchObject({ file_path: path });
+    expect(await db.files.get(id)).toBeUndefined();
+    expect(await db.docs.get(id)).toMatchObject({ filePath: path });
+  });
+
+  it("quién comprobó la línea llega al otro móvil", async () => {
+    await saveDocument({ supplier: "P", number: "", date: "", fileName: "", source: "manual" }, [line("96385074", 5, 1)]);
+    await syncNow();
+    const [l] = await db.lines.toArray();
+    await checkLine(l.id, 5, " Ana ");
+    await syncNow();
+    expect(T("lines").get(l.id)).toMatchObject({ checked_by: "Ana", received: 5 });
+    await otherPhone();
+    await syncNow();
+    expect(await db.lines.get(l.id)).toMatchObject({ checkedBy: "Ana" });
+  });
+
+  it("las columnas recordadas de un proveedor llegan al otro móvil", async () => {
+    const { saveMapping, findSavedMapping } = await import("./mappings");
+    const matrix = [["Código", "Artículo", "Uds", "Precio"], ["8410076472519", "Galletas", "2", "1,5"]];
+    const mapping = { sheet: "A", headerRow: 0, columns: { ean: 0, description: 1, qty: 2, price: 3 }, pricesWithIva: true, ivaRate: 10 };
+    await saveMapping(matrix, mapping, "Distribuciones Ejemplo S.L.");
+    await syncNow();
+    expect(await db.mappings.where("dirty").equals(1).count()).toBe(0);
+    await otherPhone();
+    await syncNow();
+    expect((await findSavedMapping(matrix, 0, ""))?.mapping).toEqual(mapping);
+    // Otro Excel del mismo proveedor con títulos distintos: se encuentra por el nombre
+    expect((await findSavedMapping([["X", "Y"]], 0, "DISTRIBUCIONES EJEMPLO SL"))?.mapping).toEqual(mapping);
   });
 
   it("el catálogo de Bohao importado en un móvil llega al otro", async () => {

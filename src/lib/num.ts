@@ -89,6 +89,9 @@ export const IVA = 0.21;
 /** Recargo de equivalencia que va con el IVA general (comercios minoristas). */
 export const RECARGO = 0.052;
 
-/** Añade el IVA a un precio sin IVA. */
-export const withIva = (n: number | null | undefined, alreadyIncluded = false): number | null =>
-  n == null ? null : alreadyIncluded ? n : Math.round(n * (1 + IVA) * 100) / 100;
+/** Añade el IVA (21 % si no se dice otro) a un precio sin IVA. */
+export const withIva = (n: number | null | undefined, alreadyIncluded = false, ratePct: number | null = null): number | null =>
+  n == null ? null : alreadyIncluded ? n : Math.round(n * (1 + (ratePct ?? IVA * 100) / 100) * 100) / 100;
+
+/** Texto del IVA para las etiquetas: "21%", "10%"… */
+export const ivaLabel = (ratePct?: number | null) => `${(ratePct ?? IVA * 100).toLocaleString("es-ES")}%`;
