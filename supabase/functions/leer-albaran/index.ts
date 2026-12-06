@@ -1,0 +1,205 @@
+/**
+ * Función en Supabase («Edge Function») que lee albaranes con IA (Claude, de Anthropic).
+ *
+ * La app del móvil NUNCA tiene la clave de la IA: la llama a esta función, que comprueba que
+ * quien llama es una tienda con la sesión iniciada, cuenta las llamadas del día (para controlar
+ * el gasto) y es la única que habla con la IA, con la clave guardada como secreto.
+ *
+ * Dos usos:
+ * - «excel»: recibe los títulos y unas pocas filas de un Excel y dice qué columna es cada dato.
+ * - «documento»: recibe un PDF o una foto y devuelve las líneas de producto.
+ *
+ * Secretos (Supabase → Edge Functions → Secrets):
+ * - ANTHROPIC_API_KEY (obligatorio)
+ * - IA_LIMITE_DIA (opcional, llamadas por tienda y día; 150 si no se pone)
+ */
+import Anthropic from "npm:@anthropic-ai/sdk";
+import { createClient } from "npm:@supabase/supabase-js@2";
+
+const MODEL = "claude-opus-5-5";
+/** Tamaño máximo de lo que manda el móvil (un PDF o una foto en base64) */
+const MAX_BODY = 14 * 1024 * 1024;
+const MAX_EXCEL_ROWS = 60;
+const MAX_EXCEL_COLS = 30;
+
+const CORS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+
+const json = (body: unknown, status = 200) =>
+  new Response(JSON.stringify(body), { status, headers: { ...CORS, "Content-Type": "application/json" } });
+
+const nullable = (type: string) => ({ anyOf: [{ type }, { type: "null" }] });
+
+const EXCEL_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["header_row", "columns", "prices_include_iva", "iva_rate", "supplier", "number", "date"],
+  properties: {
+    header_row: { type: "integer", description: "Fila de los títulos de las columnas (0 = primera). -1 si no hay títulos." },
+    columns: {
+      type: "object",
+      additionalProperties: false,
+      required: ["ean", "ref", "description", "qty", "price", "discount", "total"],
+      properties: {
+        ean: { ...nullable("integer"), description: "Columna del código de barras EAN (8-14 cifras)" },
+        ref: { ...nullable("integer"), description: "Columna de la referencia o código interno del proveedor" },
+        description: { ...nullable("integer"), description: "Columna del nombre del producto (en español si hay varios idiomas)" },
+        qty: { ...nullable("integer"), description: "Columna de las UNIDADES totales (no cajas ni unidades por caja)" },
+        price: { ...nullable("integer"), description: "Columna del precio de UNA unidad" },
+        discount: { ...nullable("integer"), description: "Columna del descuento en %" },
+        total: { ...nullable("integer"), description: "Columna del importe de la línea (cantidad × precio)" },
+      },
+    },
+    prices_include_iva: { ...nullable("boolean"), description: "true si el precio unitario ya lleva IVA, false si no, null si no se sabe" },
+    iva_rate: { ...nullable("number"), description: "% de IVA del documento (21, 10 o 4) o null" },
+    supplier: { type: "string", description: "Nombre del proveedor o cadena vacía" },
+    number: { type: "string", description: "Número de albarán o factura o cadena vacía" },
+    date: { type: "string", description: "Fecha AAAA-MM-DD o cadena vacía" },
+  },
+};
+
+const LINE_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["ean", "ref", "description", "qty", "price", "discount", "total"],
+  properties: {
+    ean: { type: "string", description: "Código de barras tal cual, o cadena vacía" },
+    ref: { type: "string", description: "Referencia del proveedor, o cadena vacía" },
+    description: { type: "string" },
+    qty: { ...nullable("number"), description: "Unidades totales" },
+    price: { ...nullable("number"), description: "Precio de una unidad" },
+    discount: { ...nullable("number"), description: "Descuento en %" },
+    total: { ...nullable("number"), description: "Importe de la línea" },
+  },
+};
+
+const DOC_SCHEMA = {
+  type: "object",
+  additionalProperties: false,
+  required: ["supplier", "number", "date", "prices_include_iva", "iva_rate", "total_without_iva", "total_with_iva", "lines"],
+  properties: {
+    supplier: { type: "string" },
+    number: { type: "string" },
+    date: { type: "string", description: "AAAA-MM-DD o cadena vacía" },
+    prices_include_iva: nullable("boolean"),
+    iva_rate: nullable("number"),
+    total_without_iva: { ...nullable("number"), description: "Base imponible del documento" },
+    total_with_iva: { ...nullable("number"), description: "Total final a pagar" },
+    lines: { type: "array", items: LINE_SCHEMA },
+  },
+};
+
+const EXCEL_PROMPT = `Eres un experto en albaranes y facturas de proveedores de una tienda en España (a menudo proveedores chinos, con títulos en español, chino o mezclados).
+Te paso las primeras filas de una hoja de Excel como JSON: una lista de filas, cada fila una lista de celdas (columna 0 = A).
+Di qué columna (número, empezando en 0) contiene cada dato de las líneas de producto y en qué fila están los títulos.
+Reglas:
+- La cantidad son las unidades totales que llegan. Ignora columnas de cajas, bultos, paquetes o unidades por caja (箱, 每箱, caja, pack, bulto) salvo que no haya otra.
+- Si hay nombre en español y en chino, la descripción es la columna en español.
+- El precio es el de una unidad. Si el título dice "con IVA" o "含税", el precio ya lleva IVA.
+- Si un dato no existe, pon null. No inventes columnas.
+Mira también las filas de cabecera y pie para el proveedor, el número, la fecha y si los precios llevan IVA.`;
+
+const DOC_PROMPT = `Eres un experto en albaranes y facturas de proveedores de una tienda en España.
+Extrae TODAS las líneas de producto del documento, en orden, sin saltarte ninguna y sin inventar.
+Reglas:
+- Copia el código de barras (EAN) exactamente como aparece; si no hay, cadena vacía.
+- La cantidad son las unidades totales (si pone cajas × unidades por caja, multiplica).
+- El precio es el de una unidad, tal como aparece en el documento.
+- No incluyas como líneas los totales, portes, descuentos generales, IVA ni recargo.
+- Indica la base imponible y el total final del documento si aparecen, y si los precios de las líneas ya llevan IVA.`;
+
+function sanitizeRows(rows: unknown): string[][] | null {
+  if (!Array.isArray(rows)) return null;
+  return rows.slice(0, MAX_EXCEL_ROWS).map((r) => (Array.isArray(r) ? r.slice(0, MAX_EXCEL_COLS).map((c) => String(c ?? "").slice(0, 80)) : []));
+}
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
+  if (req.method !== "POST") return json({ error: "Método no permitido" }, 405);
+
+  const apiKey = Deno.env.get("ANTHROPIC_API_KEY");
+  if (!apiKey) return json({ error: "Falta configurar la clave de la IA" }, 503);
+
+  // 1. Solo una tienda con la sesión iniciada
+  const auth = req.headers.get("Authorization") ?? "";
+  if (!auth.startsWith("Bearer ")) return json({ error: "Sin sesión" }, 401);
+  const sb = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_ANON_KEY")!, {
+    global: { headers: { Authorization: auth } },
+  });
+  const { data: user, error: userError } = await sb.auth.getUser(auth.slice(7));
+  if (userError || !user?.user) return json({ error: "Sesión no válida" }, 401);
+
+  // 2. Tamaño
+  const length = Number(req.headers.get("content-length") ?? "0");
+  if (length > MAX_BODY) return json({ error: "Archivo demasiado grande" }, 413);
+  const text = await req.text();
+  if (text.length > MAX_BODY) return json({ error: "Archivo demasiado grande" }, 413);
+  let body: { kind?: string; rows?: unknown; media_type?: string; data?: string };
+  try {
+    body = JSON.parse(text);
+  } catch {
+    return json({ error: "Petición no válida" }, 400);
+  }
+
+  // 3. Preparar lo que se manda a la IA
+  let content: Anthropic.Beta.BetaContentBlockParam[];
+  let schema: Record<string, unknown>;
+  let effort: "low" | "medium";
+  if (body.kind === "excel") {
+    const rows = sanitizeRows(body.rows);
+    if (!rows || rows.length === 0) return json({ error: "Sin filas" }, 400);
+    content = [{ type: "text", text: `${EXCEL_PROMPT}\n\nFilas:\n${JSON.stringify(rows)}` }];
+    schema = EXCEL_SCHEMA;
+    effort = "low";
+  } else if (body.kind === "documento" && typeof body.data === "string") {
+    const mt = body.media_type ?? "";
+    if (mt === "application/pdf") {
+      content = [{ type: "document", source: { type: "base64", media_type: "application/pdf", data: body.data } }];
+    } else if (mt === "image/jpeg" || mt === "image/png" || mt === "image/webp" || mt === "image/gif") {
+      content = [{ type: "image", source: { type: "base64", media_type: mt, data: body.data } }];
+    } else {
+      return json({ error: "Tipo de archivo no admitido" }, 415);
+    }
+    content.push({ type: "text", text: DOC_PROMPT });
+    schema = DOC_SCHEMA;
+    effort = "medium";
+  } else {
+    return json({ error: "Petición no válida" }, 400);
+  }
+
+  // 4. Límite de llamadas por tienda y día (se cuenta en la base de datos)
+  const limit = Number(Deno.env.get("IA_LIMITE_DIA") ?? "150");
+  const { data: count, error: countError } = await sb.rpc("ia_contar_llamada", { limite: limit });
+  if (countError) {
+    const over = countError.message.includes("limite");
+    return json({ error: over ? "Se ha llegado al límite de lecturas con IA de hoy" : "No se pudo contar la llamada" }, over ? 429 : 500);
+  }
+
+  // 5. Llamar a la IA
+  const client = new Anthropic({ apiKey });
+  try {
+    const response = await client.beta.messages
+      .stream({
+        model: MODEL,
+        max_tokens: 32000,
+        betas: ["server-side-fallback-2026-07-01"],
+        fallbacks: "default",
+        output_config: { effort, format: { type: "json_schema", schema } },
+        messages: [{ role: "user", content }],
+      })
+      .finalMessage();
+    if (response.stop_reason === "refusal") return json({ error: "La IA no ha querido leer este documento" }, 422);
+    if (response.stop_reason === "max_tokens") return json({ error: "Documento demasiado largo para la IA" }, 422);
+    const out = response.content.find((b) => b.type === "text");
+    if (!out || out.type !== "text") return json({ error: "La IA no ha respondido" }, 502);
+    return json({ result: JSON.parse(out.text), usage: response.usage, calls_today: count });
+  } catch (e) {
+    if (e instanceof Anthropic.RateLimitError) return json({ error: "La IA está ocupada, inténtalo en un momento" }, 429);
+    if (e instanceof Anthropic.APIError) return json({ error: `Error de la IA (${e.status})` }, 502);
+    console.error(e);
+    return json({ error: "Error leyendo con IA" }, 500);
+  }
+});
