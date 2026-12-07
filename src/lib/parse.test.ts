@@ -245,3 +245,82 @@ describe("Pie con importes de un solo decimal (Excel)", () => {
     expect(parseDocument(rows).footerTotals).toEqual(expect.arrayContaining([10.44, 12.6]));
   });
 });
+
+describe("PDF con varios albaranes seguidos (ONE PLUS: Referencia / Código+descripción / Pre.Uni.)", () => {
+  const head = (n: string) => [
+    row(["ONE PLUS 2015 S.L", 212]),
+    row(["*** ALBARAN ***", 39]),
+    row(["Forma de Pago: Pago 30 dias", 30], ["Fecha", 320], ["Número", 396]),
+    row(["Banco: SABADELL ES51 0081 0386 1600 0159 5061", 30], ["04/12/2026", 308], [n, 378]),
+    row(["Referencia", 30], ["Código", 83], ["Descripción artículo", 150], ["Cantidad", 328], ["Precio", 392], ["Dto.", 443], ["Pre.Uni.", 481], ["TOTAL", 537]),
+  ];
+  const foot = (total: string, lines: number) => [
+    row(["Total", 119], ["Dto. P.P.", 204], ["Importe P.P.", 287], ["TOTAL", 471]),
+    row([`${total} €`, 109], ["0,0%", 210], ["0,00 €", 298], [`${total} €`, 461]),
+    row(["Cantidad total: 60,0", 40], [`Número de líneas: ${lines}`, 140]),
+    row(["Vendedor: 朱相荻内岛", 40], ["Dirección de entrega: CALLE CECILIO METELO 6 BAJO 07460 / POLLENSA 07460", 149]),
+    row(["Pedido: YGO2611146222-2026.11.30", 40]),
+    row(["Page: 1 / 1", 275]),
+  ];
+  const rows: Row[] = [
+    ...head("INV/2026/22277"),
+    row(["0053291", 30], ["8435606757263 TA0329 BL Cargador de Red Rapida Fay", 83], ["12,000", 336], ["4,20 €", 393], ["10,000", 431], ["3,78 €", 488], ["45,36 €", 536]),
+    row([", 1 puerto PD, Sin Cable 25W/3.4A(Ma…", 153]),
+    row(["0054061", 30], ["8435606765107 TA0406 BL Luxury Cargador de Red", 83], ["12,000", 336], ["3,00 €", 393], ["10,000", 431], ["2,70 €", 488], ["32,40 €", 536]),
+    row(["Ayme, 1 puerto USB-A, Sin Cable,…Blanco", 153]),
+    ...foot("77,76", 2),
+    ...head("INV/2026/21987"),
+    row(["0055271", 30], ["8447258049375 TA0527 BL Cargador Inalambrico para", 83], ["6,000", 341], ["4,60 €", 393], ["0,000", 437], ["4,60 €", 488], ["27,60 €", 536]),
+    row(["Movil 15W, Blanco", 153]),
+    row(["Page: 1 / 2", 275]),
+    row(["0055621", 30], ["8447258123273 TA0562 BL 25W Cargador GaN", 83], ["12,000", 336], ["6,15 €", 393], ["0,000", 437], ["6,15 €", 488], ["73,81 €", 536]),
+    ...foot("101,41", 2),
+  ];
+
+  it("lee solo las líneas de producto y no el pie ni la dirección", () => {
+    const doc = parseDocument(rows);
+    expect(doc.lines.map((l) => l.ean)).toEqual(["8435606757263", "8435606765107", "8447258049375", "8447258123273"]);
+    expect(doc.lines[0]).toMatchObject({ ref: "0053291", qty: 12, price: 4.2, discount: 10, total: 45.36 });
+    expect(doc.lines[3]).toMatchObject({ qty: 12, price: 6.15, total: 73.81 });
+    expect(doc.lines.every((l) => l.warnings.length === 0)).toBe(true);
+  });
+  it("une las líneas de continuación (aunque lleven números) y corta tras «…»", () => {
+    const doc = parseDocument(rows);
+    expect(doc.lines[0].description).toBe("TA0329 BL Cargador de Red Rapida Fay , 1 puerto PD, Sin Cable 25W/3.4A(Ma…");
+    expect(doc.lines[1].description).toBe("TA0406 BL Luxury Cargador de Red Ayme, 1 puerto USB-A, Sin Cable,…");
+  });
+  it("número = pedido común y total esperado = suma de los albaranes", () => {
+    const doc = parseDocument(rows);
+    expect(doc.number).toBe("YGO2611146222");
+    expect(doc.date).toBe("2026-12-04");
+    expect(doc.footerTotals).toContain(179.17);
+  });
+});
+
+describe("Excel con CNT / IMP(€) / CIVA / «Local Descripción»", () => {
+  const xrow = (...cells: [string, number][]): Row => cells.map(([text, x]) => ({ text, x0: x, x1: x + 1 }));
+  const rows: Row[] = [
+    xrow(["PRESUPUESTO", 0]),
+    xrow(["TIGO / YANLING ZHOU", 0]),
+    xrow(["Código del Cliente : 195252Fecha : 30/11/2026Documento : 20261130-0066", 0]),
+    xrow(["Ref", 0], ["Código Barras", 1], ["P.Código Barras", 2], ["Descripción", 3], ["Local Descripción", 4], ["CNT", 5], ["Precio", 6], ["DTO", 7], ["CIVA", 8], ["IMP(€)", 9]),
+    xrow(["620231", 0], ["6923550202318", 1], ["16923550202315", 2], ["黑干壁钉3.5x20MM 60G", 3], ["TORNILLOS", 4], ["12", 5], ["0.41", 6], ["15", 7], ["0.331", 8], ["3.97", 9]),
+    xrow(["620497", 0], ["6923550204978", 1], ["16923550204975", 2], ["6功能喷枪", 3], ["PULVERIZADOR DE JARDIN", 4], ["6", 5], ["2.69", 6], ["15", 7], ["2.172", 8], ["13.03", 9]),
+    xrow(["Total", 0], ["Sub Total 20.0", 1]),
+    xrow(["DTO.P.P", 0], ["Total (€)", 2]),
+    xrow(["0.05", 0], ["17", 2]),
+  ];
+  it("usa la descripción en español, la cantidad y el importe de sus columnas", () => {
+    const doc = parseDocument(rows);
+    expect(doc.lines).toHaveLength(2);
+    expect(doc.lines[0]).toMatchObject({ ref: "620231", ean: "6923550202318", description: "TORNILLOS 3.5x20MM 60G", qty: 12, price: 0.331, total: 3.97 });
+    expect(doc.lines[1]).toMatchObject({ ean: "6923550204978", description: "PULVERIZADOR DE JARDIN", qty: 6, total: 13.03 });
+    expect(doc.lines.every((l) => l.warnings.length === 0)).toBe(true);
+  });
+  it("lee la fecha pegada al texto y no inventa proveedor con el nombre del cliente", () => {
+    const doc = parseDocument(rows);
+    expect(doc.date).toBe("2026-11-30");
+    expect(doc.number).toBe("20261130-0066");
+    expect(doc.supplier).toBe("");
+  });
+});
