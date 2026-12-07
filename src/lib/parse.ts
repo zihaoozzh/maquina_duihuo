@@ -374,12 +374,6 @@ function finishLine(fields: Partial<Record<LineField, string>>, fallbackTokens: 
     q != null && p != null && t != null && close(q * p * (1 - (d ?? 0) / 100), t);
 
   const netMatchesTotal = net != null && qty != null && total != null && close(qty * net, total);
-  // Precio + descuento no explican el importe, pero el precio neto sí (hay otro descuento
-  // implícito): el coste real es el precio neto.
-  if (netMatchesTotal && price != null && net! < price * (1 - (discount ?? 0) / 100) && !consistent(qty, price, discount, total)) {
-    price = net;
-    discount = null;
-  }
   if (!totalFromNet && !netMatchesTotal && !consistent(qty, price, discount, total)) {
     // Recoger todos los números de la fila (salvo códigos) y deducir
     const nums = fallbackTokens

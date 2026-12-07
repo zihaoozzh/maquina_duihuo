@@ -18,9 +18,13 @@ export interface DeliveryDoc {
   createdAt: number;
   lineCount: number;
   total: number;
-  /** Los precios del albarán ya llevan IVA (la suma de líneas cuadra con el total del documento).
-   *  Solo se guarda en este dispositivo (no se sincroniza). */
+  /** Ajustes de precios (ver pricing.ts). Se guardan con el albarán y se sincronizan. */
+  /** Los precios del albarán ya llevan IVA (no se suma). */
   pricesWithIva?: boolean;
+  /** Tipo de IVA en % (por defecto 21; 0 = no se añade IVA) */
+  ivaRate?: number;
+  /** true = sin aplicar el descuento (precio de lista); por defecto se usa el precio neto */
+  discountOff?: boolean;
   /** 1 = cambios pendientes de subir a la base de datos compartida */
   dirty?: number;
   rev?: number;
@@ -79,6 +83,25 @@ db.version(2).stores({
   tombstones: "id",
 });
 
+// v3: los ajustes de precios ahora se sincronizan; los albaranes que ya tenían alguno se marcan
+// para subirlos y que los demás dispositivos vean lo mismo.
+db.version(3)
+  .stores({
+    docs: "id, createdAt, date, supplier, dirty",
+    lines: "id, docId, key, ref, dirty",
+    catalog: "key, ref, name",
+    meta: "key",
+    tombstones: "id",
+  })
+  .upgrade((tx) =>
+    tx
+      .table("docs")
+      .toCollection()
+      .modify((d: DeliveryDoc) => {
+        if (d.pricesWithIva) Object.assign(d, { dirty: 1, rev: Date.now() * 1000 });
+      }),
+  );
+
 let revCounter = 0;
 /** Marca un registro como modificado en este móvil (pendiente de subir). */
 export const touched = () => ({ dirty: 1, rev: Date.now() * 1000 + (revCounter++ % 1000) });
@@ -112,6 +135,12 @@ export async function saveDocument(doc: Omit<DeliveryDoc, "id" | "createdAt" | "
   });
   notifyLocalChange();
   return id;
+}
+
+/** Cambia los ajustes de precios de un albarán (IVA incluido o no, tipo de IVA, descuento). */
+export async function updatePricing(id: string, patch: Pick<DeliveryDoc, "pricesWithIva" | "ivaRate" | "discountOff">): Promise<void> {
+  await db.docs.update(id, { ...patch, ...touched() });
+  notifyLocalChange();
 }
 
 export async function deleteDocument(id: string): Promise<void> {

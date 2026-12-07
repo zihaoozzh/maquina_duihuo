@@ -52,6 +52,20 @@ type RemoteLine = {
   updated_at?: string;
 };
 
+/** Ajustes de precios de cada albarán: van en la tabla `meta` (clave `docopts:<id>`), que ya existe
+ *  en todas las tiendas, así que no hace falta cambiar la base de datos. */
+const OPTS_PREFIX = "docopts:";
+type DocOpts = Pick<DeliveryDoc, "pricesWithIva" | "ivaRate" | "discountOff">;
+export const docOptsOf = (d: DeliveryDoc): Required<DocOpts> => ({
+  pricesWithIva: !!d.pricesWithIva,
+  ivaRate: d.ivaRate ?? 21,
+  discountOff: !!d.discountOff,
+});
+const optsFromRemote = (v: unknown): DocOpts => {
+  const o = (v ?? {}) as Partial<DocOpts>;
+  return { pricesWithIva: !!o.pricesWithIva, ivaRate: typeof o.ivaRate === "number" ? o.ivaRate : 21, discountOff: !!o.discountOff };
+};
+
 const num = (v: unknown): number | null => (v == null ? null : Number(v));
 
 export const docToRemote = (d: DeliveryDoc): RemoteDoc => ({
@@ -169,6 +183,7 @@ async function push(sb: SupabaseClient) {
   for (let i = 0; i < docs.length; i += BATCH) {
     const chunk = docs.slice(i, i + BATCH);
     check(await sb.from("docs").upsert(chunk.map(docToRemote)));
+    check(await sb.from("meta").upsert(chunk.map((d) => ({ key: OPTS_PREFIX + d.id, value: docOptsOf(d) })), { onConflict: "shop_id,key" }));
     await clearDirty(db.docs, chunk);
   }
 
@@ -230,7 +245,7 @@ async function pull(sb: SupabaseClient) {
       }
       if (local?.dirty) continue; // lo de este móvil se subirá y ganará
       if (await db.tombstones.get(r.id)) continue;
-      await db.docs.put({ ...docFromRemote(r), ...(local?.pricesWithIva ? { pricesWithIva: true } : {}) });
+      await db.docs.put({ ...docFromRemote(r), ...(local ? { pricesWithIva: local.pricesWithIva, ivaRate: local.ivaRate, discountOff: local.discountOff } : {}) });
     }
     for (const r of remoteLines) {
       const local = await db.lines.get(r.id);
@@ -243,6 +258,23 @@ async function pull(sb: SupabaseClient) {
       await db.lines.put(lineFromRemote(r));
     }
   });
+  // Ajustes de precios de los albaranes (IVA, descuento): se bajan todos (uno por albarán, muy pocos datos)
+  const optRows: { key: string; value: unknown }[] = [];
+  for (let from = 0; ; from += PAGE) {
+    const rows = check(await sb.from("meta").select("key,value").like("key", `${OPTS_PREFIX}%`).order("key", { ascending: true }).range(from, from + PAGE - 1)) as { key: string; value: unknown }[];
+    optRows.push(...rows);
+    if (rows.length < PAGE) break;
+  }
+  if (optRows.length) {
+    await db.transaction("rw", db.docs, async () => {
+      for (const r of optRows) {
+        const local = await db.docs.get(r.key.slice(OPTS_PREFIX.length));
+        if (!local || local.dirty) continue; // lo de este móvil se subirá y ganará
+        const o = optsFromRemote(r.value);
+        if (o.pricesWithIva !== !!local.pricesWithIva || o.ivaRate !== (local.ivaRate ?? 21) || o.discountOff !== !!local.discountOff) await db.docs.update(local.id, o);
+      }
+    });
+  }
   await db.meta.put({ key: "pulledAt", value: { docs: maxUpdated(remoteDocs, marks.docs), lines: maxUpdated(remoteLines, marks.lines) } });
 
   // Productos de la caja: si otro móvil ha importado un Excel más nuevo, bajarlo entero

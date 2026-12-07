@@ -313,7 +313,7 @@ describe("Excel con CNT / IMP(€) / CIVA / «Local Descripción»", () => {
   it("usa la descripción en español, la cantidad y el importe de sus columnas", () => {
     const doc = parseDocument(rows);
     expect(doc.lines).toHaveLength(2);
-    expect(doc.lines[0]).toMatchObject({ ref: "620231", ean: "6923550202318", description: "TORNILLOS 3.5x20MM 60G", qty: 12, price: 0.331, total: 3.97 });
+    expect(doc.lines[0]).toMatchObject({ ref: "620231", ean: "6923550202318", description: "TORNILLOS 3.5x20MM 60G", qty: 12, price: 0.41, discount: 15, total: 3.97 });
     expect(doc.lines[1]).toMatchObject({ ean: "6923550204978", description: "PULVERIZADOR DE JARDIN", qty: 6, total: 13.03 });
     expect(doc.lines.every((l) => l.warnings.length === 0)).toBe(true);
   });

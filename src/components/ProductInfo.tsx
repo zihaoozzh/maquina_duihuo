@@ -2,7 +2,8 @@ import { Link } from "react-router-dom";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db, findLinesByCode } from "../lib/db";
 import { barcodeKey } from "../lib/ean";
-import { formatEur, formatQty, withIva } from "../lib/num";
+import { formatEur, formatQty } from "../lib/num";
+import { pricingOf, unitPrice, withVat, withoutVat } from "../lib/pricing";
 import { t } from "../lib/i18n";
 
 /** Todo lo que se sabe de un código: producto de la caja + líneas de albaranes. */
@@ -13,11 +14,11 @@ export default function ProductInfo({ code }: { code: string }) {
 
   const latest = lines[0];
   const name = product?.name || latest?.description || "";
-  // La tienda trabaja con el precio unitario tal cual (sin restar el descuento)
-  const lastCost = latest?.price ?? product?.cost ?? null;
-  // Si el último albarán ya trae los precios con IVA, el coste sin IVA es el precio entre 1,21
-  const costWithIva = latest?.doc?.pricesWithIva && latest.price != null;
-  const costNoIva = costWithIva && lastCost != null ? Math.round((lastCost / 1.21) * 100) / 100 : lastCost;
+  // El coste es el precio unitario del último albarán según sus ajustes (descuento aplicado o no)
+  const latestPricing = pricingOf(latest?.doc);
+  const lastCost = (latest ? unitPrice(latest, latestPricing) : null) ?? product?.cost ?? null;
+  // Si el albarán lleva el IVA incluido, el coste sin IVA es el precio entre (1 + IVA)
+  const costNoIva = latest ? withoutVat(lastCost, latestPricing) : lastCost;
   const margin = product?.pvp && costNoIva ? ((product.pvp / 1.21 - costNoIva) / costNoIva) * 100 : null;
 
   return (
@@ -53,7 +54,7 @@ export default function ProductInfo({ code }: { code: string }) {
         <div className="card">
           <h3 className="mb-2 font-bold">{t("Precios con IVA")} (21%)</h3>
           <div className="grid grid-cols-2 gap-2 text-center">
-            <Stat label={t("Último coste con IVA")} value={formatEur(withIva(lastCost, costWithIva))} />
+            <Stat label={t("Último coste con IVA")} value={formatEur(latest ? withVat(lastCost, latestPricing) : withVat(lastCost, {}))} />
             <Stat label={t("PVP con IVA")} value={formatEur(product?.pvp ?? null)} strong />
           </div>
           <p className="mt-2 text-xs text-slate-500">
@@ -82,12 +83,12 @@ export default function ProductInfo({ code }: { code: string }) {
                       {t("Cantidad")}: <b>{formatQty(l.qty)}</b>
                     </span>
                     <span>
-                      {t("Precio")}: <b>{formatEur(l.price)}</b>
+                      {t("Precio")}: <b>{formatEur(unitPrice(l, pricingOf(l.doc)))}</b>
                     </span>
                     <span>
-                      {t("Precio unitario con IVA")}: <b className="text-blue-700">{formatEur(withIva(l.price, l.doc?.pricesWithIva))}</b>
+                      {t("Precio unitario con IVA")}: <b className="text-blue-700">{formatEur(withVat(unitPrice(l, pricingOf(l.doc)), pricingOf(l.doc)))}</b>
                     </span>
-                    {l.discount ? <span>{t("Dto %")}: {l.discount}</span> : null}
+                    {l.discount && !l.doc?.discountOff ? <span>{t("Dto %")}: {l.discount}</span> : null}
                     <span>
                       {t("Importe")}: {formatEur(l.total)}
                     </span>

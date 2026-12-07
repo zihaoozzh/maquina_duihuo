@@ -4,9 +4,11 @@ import { useLiveQuery } from "dexie-react-hooks";
 import Scanner from "../components/Scanner";
 import CheckSheet from "../components/CheckSheet";
 import LinesEditor, { fromEditable, toEditable, type EditableLine } from "../components/LinesEditor";
-import { checkLine, db, deleteDocument, updateDocument, type DocLine } from "../lib/db";
+import PricingControls from "../components/PricingControls";
+import { checkLine, db, deleteDocument, updateDocument, updatePricing, type DocLine } from "../lib/db";
 import { barcodeKey } from "../lib/ean";
-import { formatEur, formatQty, withIva } from "../lib/num";
+import { formatEur, formatQty } from "../lib/num";
+import { docTotal, lineAmount, pricingOf, showsIva, unitPrice, withVat } from "../lib/pricing";
 import { t } from "../lib/i18n";
 
 export default function DocDetailPage() {
@@ -20,6 +22,7 @@ export default function DocDetailPage() {
   const [editing, setEditing] = useState<{ meta: { supplier: string; number: string; date: string }; lines: EditableLine[] } | null>(null);
   const [saving, setSaving] = useState(false);
   const [typed, setTyped] = useState("");
+  const [showPricing, setShowPricing] = useState(false);
 
   if (doc === undefined || lines === undefined) return <div className="card text-slate-500">…</div>;
   if (!doc) return <div className="card">—</div>;
@@ -78,7 +81,7 @@ export default function DocDetailPage() {
             </div>
           </div>
         </div>
-        <LinesEditor lines={editing.lines} onChange={(l) => setEditing({ ...editing, lines: l })} pricesWithIva={doc.pricesWithIva} />
+        <LinesEditor lines={editing.lines} onChange={(l) => setEditing({ ...editing, lines: l })} pricing={pricingOf(doc)} />
         <div className="sticky bottom-16 -mx-4 flex gap-2 bg-[var(--bg)]/95 px-4 py-3 backdrop-blur">
           <button type="button" className="btn-secondary flex-1" onClick={() => setEditing(null)}>
             {t("Cancelar")}
@@ -92,6 +95,8 @@ export default function DocDetailPage() {
   }
 
   const done = lines.filter((l) => l.checkedAt).length;
+  const pricing = pricingOf(doc);
+  const total = docTotal(lines, pricing);
 
   return (
     <div className="space-y-3">
@@ -108,7 +113,12 @@ export default function DocDetailPage() {
         </div>
         <div className="text-sm text-slate-600">{[doc.number, doc.date].filter(Boolean).join(" · ")}</div>
         <div className="mt-1 text-sm">
-          {doc.lineCount} {t("líneas")} · {t("Total")}: <b>{formatEur(doc.total)}</b> · {t("Total con IVA")}{doc.pricesWithIva ? "" : " (21%)"}: <b>{formatEur(withIva(doc.total, doc.pricesWithIva))}</b>
+          {doc.lineCount} {t("líneas")} · {t("Total")}: <b>{formatEur(total)}</b>
+          {showsIva(pricing) && (
+            <>
+              {" "}· {t("Total con IVA")}{pricing.pricesWithIva ? "" : ` (${pricing.ivaRate}%)`}: <b>{formatEur(withVat(total, pricing))}</b>
+            </>
+          )}
           {done > 0 && (
             <span className="ml-2 font-semibold text-green-700">
               {t("Comprobado")} {done}/{lines.length}
@@ -116,6 +126,11 @@ export default function DocDetailPage() {
           )}
         </div>
       </div>
+
+      <button type="button" className="w-full text-sm font-semibold text-slate-600 underline" onClick={() => setShowPricing(!showPricing)}>
+        ⚙ {t("Ajustes de precios")}
+      </button>
+      {showPricing && <PricingControls value={pricing} onChange={(patch) => void updatePricing(doc.id, patch)} />}
 
       <button type="button" className={checking ? "btn-secondary w-full" : "btn-primary w-full"} onClick={() => setChecking(!checking)}>
         {checking ? t("Volver") : `▥ ${t("Comprobar mercancía")}`}
@@ -170,18 +185,20 @@ export default function DocDetailPage() {
                     {t("Cantidad")}: <b>{formatQty(l.qty)}</b>
                   </span>
                   <span>
-                    {t("Precio")}: <b>{formatEur(l.price)}</b>
+                    {t("Precio")}: <b>{formatEur(unitPrice(l, pricing))}</b>
                   </span>
-                  <span>
-                    {t("Precio unitario con IVA")}: <b className="text-blue-700">{formatEur(withIva(l.price, doc.pricesWithIva))}</b>
-                  </span>
-                  {l.discount ? (
+                  {showsIva(pricing) && (
+                    <span>
+                      {t("Precio unitario con IVA")}: <b className="text-blue-700">{formatEur(withVat(unitPrice(l, pricing), pricing))}</b>
+                    </span>
+                  )}
+                  {l.discount && !pricing.discountOff ? (
                     <span>
                       {t("Dto %")}: {l.discount}
                     </span>
                   ) : null}
                   <span>
-                    {t("Importe")}: {formatEur(l.total)}
+                    {t("Importe")}: {formatEur(lineAmount(l, pricing))}
                   </span>
                 </div>
                 {l.checkedAt ? (
@@ -213,7 +230,7 @@ export default function DocDetailPage() {
         <CheckSheet
           key={open.id}
           line={open}
-          pricesWithIva={doc.pricesWithIva}
+          pricing={pricing}
           onClose={() => setOpen(null)}
           onConfirm={(n) => confirmLine(open, n)}
           onUncheck={async () => {
