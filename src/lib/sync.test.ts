@@ -23,6 +23,7 @@ class Query {
   in(c: string, vals: unknown[]) { this.filters.push((r) => vals.includes(r[c])); return this; }
   eq(c: string, v: unknown) { this.filters.push((r) => r[c] === v); return this; }
   neq(c: string, v: unknown) { this.filters.push((r) => r[c] !== v); return this; }
+  like(c: string, v: string) { const pre = v.replace(/%$/, ""); this.filters.push((r) => String(r[c]).startsWith(pre)); return this; }
   gt(c: string, v: string) { this.filters.push((r) => String(r[c]) > v); return this; }
   order(c: string) { this.orders.push(c); return this; }
   range(a: number, b: number) { this.rangeArg = [a, b]; return this; }
@@ -54,7 +55,7 @@ const fakeClient = { from: (t: string) => new Query(t) };
 let currentUser: string | null = "user-a";
 vi.mock("./cloud", () => ({ getClient: () => fakeClient, isReady: () => true, getUserId: () => currentUser, subscribeCloud: () => () => {} }));
 
-const { db, saveDocument, deleteDocument, checkLine, updateDocument, replaceCatalog } = await import("./db");
+const { db, saveDocument, deleteDocument, checkLine, updateDocument, replaceCatalog, updatePricing } = await import("./db");
 const { syncNow, ensureAccount } = await import("./sync");
 
 /** Simula "otro móvil": borra la base de datos local */
@@ -182,5 +183,21 @@ describe("una cuenta = una tienda", () => {
     expect(await db.lines.count()).toBe(0);
     expect(T("docs").size).toBe(0); // nada de la tienda A llegó al servidor
     expect((await db.meta.get("accountId"))?.value).toBe("user-b");
+  });
+
+  it("los ajustes de precios (IVA y descuento) llegan a otro móvil", async () => {
+    const id = await saveDocument({ supplier: "P", number: "", date: "", fileName: "", source: "excel", pricesWithIva: true, ivaRate: 10, discountOff: true }, [line("96385074", 5, 1)]);
+    await syncNow();
+    expect(T("meta").get(`docopts:${id}`)).toMatchObject({ value: { pricesWithIva: true, ivaRate: 10, discountOff: true } });
+    await otherPhone();
+    await syncNow();
+    expect(await db.docs.get(id)).toMatchObject({ pricesWithIva: true, ivaRate: 10, discountOff: true });
+
+    // Cambio hecho en el segundo móvil: vuelve al primero
+    await updatePricing(id, { pricesWithIva: false, ivaRate: 21, discountOff: false });
+    await syncNow();
+    await db.docs.update(id, { pricesWithIva: true, ivaRate: 4, discountOff: true, dirty: 0 }); // el primero seguía con lo antiguo
+    await syncNow();
+    expect(await db.docs.get(id)).toMatchObject({ pricesWithIva: false, ivaRate: 21, discountOff: false });
   });
 });

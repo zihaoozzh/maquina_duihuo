@@ -1,4 +1,5 @@
-import { parseNumber, formatEur, round, withIva } from "../lib/num";
+import { parseNumber, formatEur, round } from "../lib/num";
+import { docTotal, showsIva, unitPrice, withVat, type Pricing } from "../lib/pricing";
 import { t } from "../lib/i18n";
 import { DOUBTFUL } from "../lib/parse";
 import { looksLikeBarcode, cleanBarcode } from "../lib/ean";
@@ -58,11 +59,11 @@ export function fromEditable(l: EditableLine) {
 interface Props {
   lines: EditableLine[];
   onChange: (lines: EditableLine[]) => void;
-  /** Los precios ya llevan IVA: no se suma el 21 % */
-  pricesWithIva?: boolean;
+  /** Ajustes de precios del albarán (IVA y descuento) */
+  pricing: Pricing;
 }
 
-export default function LinesEditor({ lines, onChange, pricesWithIva }: Props) {
+export default function LinesEditor({ lines, onChange, pricing }: Props) {
   const update = (i: number, patch: Partial<EditableLine>) =>
     onChange(lines.map((l, j) => (j === i ? { ...l, ...patch, warnings: [] } : l)));
   const remove = (i: number) => onChange(lines.filter((_, j) => j !== i));
@@ -96,9 +97,11 @@ export default function LinesEditor({ lines, onChange, pricesWithIva }: Props) {
               <Field label={t("Dto %")} value={l.discount} onChange={(v) => update(i, { discount: v })} inputMode="decimal" />
               <Field label={t("Importe")} value={l.total} onChange={(v) => update(i, { total: v })} inputMode="decimal" />
             </div>
-            <p className="pl-8 text-sm">
-              {t("Precio unitario con IVA")}{pricesWithIva ? "" : " (21%)"}: <b className="text-blue-700">{formatEur(withIva(parseNumber(l.price), pricesWithIva))}</b>
-            </p>
+            {showsIva(pricing) && (
+              <p className="pl-8 text-sm">
+                {t("Precio unitario con IVA")}{pricing.pricesWithIva ? "" : ` (${pricing.ivaRate ?? 21}%)`}: <b className="text-blue-700">{formatEur(withVat(unitPrice(fromEditable(l), pricing), pricing))}</b>
+              </p>
+            )}
             {l.warnings.length > 0 && <p className="pl-8 text-sm font-semibold text-amber-700">⚠ {l.warnings.map(t).join(" · ")}</p>}
           </div>
         );
@@ -108,7 +111,7 @@ export default function LinesEditor({ lines, onChange, pricesWithIva }: Props) {
           + {t("Añadir línea")}
         </button>
         <span className="text-sm text-slate-600">
-          {lines.length} {t("líneas")} · {t("Total")}: <b>{formatEur(lines.reduce((s, l) => s + (fromEditable(l).total ?? 0), 0))}</b>
+          {lines.length} {t("líneas")} · {t("Total")}: <b>{formatEur(docTotal(lines.map(fromEditable), pricing))}</b>
         </span>
       </div>
     </div>

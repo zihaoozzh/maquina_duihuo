@@ -4,7 +4,9 @@ import LinesEditor, { emptyLine, fromEditable, toEditable, type EditableLine } f
 import { parseDocument, type ParsedDocument } from "../lib/parse";
 import { formatEur } from "../lib/num";
 import { checkTotals, type TotalsCheck } from "../lib/totals";
+import PricingControls from "../components/PricingControls";
 import { saveDocument, type DocSource } from "../lib/db";
+import type { Pricing } from "../lib/pricing";
 import { t } from "../lib/i18n";
 
 type Step = { kind: "pick" } | { kind: "reading" } | { kind: "review" };
@@ -64,8 +66,11 @@ export default function UploadPage() {
     [lines, footer],
   );
 
-  // Si la suma cuadra tal cual con el total del documento, los precios ya llevan IVA
-  const pricesWithIva = check?.kind === "final" && !check.withIva;
+  // Ajustes de precios del albarán. Punto de partida: si la suma cuadra tal cual con el total del
+  // documento, se propone que los precios ya llevan IVA; se puede cambiar aquí o después en el albarán.
+  const [pricingEdit, setPricingEdit] = useState<Pricing | null>(null);
+  const suggestedWithIva = check?.kind === "final" && !check.withIva;
+  const pricing: Pricing = pricingEdit ?? { pricesWithIva: suggestedWithIva, ivaRate: 21, discountOff: false };
 
   async function onFiles(list: FileList | null | undefined) {
     const picked = list ? Array.from(list) : [];
@@ -78,6 +83,7 @@ export default function UploadPage() {
       setFooter({ totals: doc.footerTotals, adjustments: doc.adjustments });
       setLines(doc.lines.length ? doc.lines.map(toEditable) : [emptyLine()]);
       setMeta({ supplier: doc.supplier, number: doc.number, date: doc.date || new Date().toISOString().slice(0, 10) });
+      setPricingEdit(null);
       setStep({ kind: "review" });
     } catch (e) {
       console.error(e);
@@ -91,7 +97,7 @@ export default function UploadPage() {
     if (clean.length === 0 || files.length === 0) return;
     setSaving(true);
     try {
-      const id = await saveDocument({ ...meta, fileName: files.map((f) => f.name).join(", "), source: kindOf(files[0]) === "photo" ? "manual" : kindOf(files[0]), ...(pricesWithIva ? { pricesWithIva: true } : {}) }, clean);
+      const id = await saveDocument({ ...meta, fileName: files.map((f) => f.name).join(", "), source: kindOf(files[0]) === "photo" ? "manual" : kindOf(files[0]), pricesWithIva: !!pricing.pricesWithIva, ivaRate: pricing.ivaRate ?? 21, discountOff: !!pricing.discountOff }, clean);
       navigate(`/albaranes/${id}`, { replace: true });
     } finally {
       setSaving(false);
@@ -166,10 +172,11 @@ export default function UploadPage() {
       </div>
       {notice && <p className="card text-amber-700">{notice}</p>}
       {check && <TotalsNotice check={check} />}
+      <PricingControls value={pricing} onChange={setPricingEdit} />
       <p className="text-sm font-semibold text-slate-600">
         {t("Revisa las líneas antes de guardar")} · {t("Toca una celda para corregirla")}
       </p>
-      <LinesEditor lines={lines} onChange={setLines} pricesWithIva={pricesWithIva} />
+      <LinesEditor lines={lines} onChange={setLines} pricing={pricing} />
       <div className="sticky bottom-16 -mx-4 flex gap-2 bg-[var(--bg)]/95 px-4 py-3 backdrop-blur">
         <button type="button" className="btn-secondary flex-1" onClick={() => setStep({ kind: "pick" })}>
           {t("Cancelar")}
