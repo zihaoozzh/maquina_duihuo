@@ -29,7 +29,6 @@ MAX_LOG = 1024 * 1024
 def log_a(ruta):
     def log(msg):
         linea = "%s  %s" % (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), msg)
-        print(linea, flush=True)
         try:
             if os.path.exists(ruta) and os.path.getsize(ruta) > MAX_LOG:
                 os.replace(ruta, ruta + ".1")
@@ -37,6 +36,10 @@ def log_a(ruta):
             with open(ruta, "a", encoding="utf-8") as f:
                 f.write(linea + "\n")
         except OSError:
+            pass
+        try:
+            print(linea, flush=True)
+        except Exception:  # noqa: BLE001  (sin consola, p. ej. tarea programada)
             pass
     return log
 
@@ -117,5 +120,20 @@ def main():
         time.sleep(a.cada)
 
 
+def _arranque():
+    try:
+        return main()
+    except BaseException:  # noqa: BLE001  cualquier fallo de arranque queda escrito
+        err = traceback.format_exc()
+        for ruta in (LOG_POR_DEFECTO, os.path.join(os.environ.get("TEMP", "."), "duihuo_agente_error.txt")):
+            try:
+                os.makedirs(os.path.dirname(os.path.abspath(ruta)), exist_ok=True)
+                with open(ruta, "a", encoding="utf-8") as f:
+                    f.write("%s  FALLO AL ARRANCAR\n%s\n" % (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), err))
+            except Exception:  # noqa: BLE001
+                pass
+        return 1
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(_arranque())
