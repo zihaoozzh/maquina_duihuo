@@ -277,27 +277,73 @@ async function pull(sb: SupabaseClient) {
   }
   await db.meta.put({ key: "pulledAt", value: { docs: maxUpdated(remoteDocs, marks.docs), lines: maxUpdated(remoteLines, marks.lines) } });
 
-  // Productos de la caja: si otro móvil ha importado un Excel más nuevo, bajarlo entero
+  // Productos de la caja: si otro móvil (o el agente de Bohao) ha subido un catálogo más nuevo, bajarlo
   const metaRow = check(await sb.from("meta").select("value").eq("key", "catalog").maybeSingle()) as { value: Omit<CatalogMeta, "pushed"> } | null;
   const remoteCat = metaRow?.value;
   const localCat = await getMeta<CatalogMeta>("catalog");
-  if (remoteCat?.importId && remoteCat.importId !== localCat?.importId && (localCat?.pushed ?? true)) {
-    const products: CatalogProduct[] = [];
-    for (let from = 0; ; from += PAGE) {
-      const rows = check(
-        await sb.from("catalog").select("key,ean,name,pvp,cost,stock,ref").eq("import_id", remoteCat.importId).order("key").range(from, from + PAGE - 1),
-      ) as CatalogProduct[];
-      products.push(...rows.map((p) => ({ ...p, pvp: num(p.pvp), cost: num(p.cost), stock: num(p.stock) })));
-      if (rows.length < PAGE) break;
+  if (remoteCat?.importId && (localCat?.pushed ?? true)) {
+    if (remoteCat.importId !== localCat?.importId) {
+      await pullCatalogFull(sb, remoteCat);
+    } else if (remoteCat.updatedAt && remoteCat.updatedAt !== localCat?.updatedAt) {
+      // Mismo catálogo con cambios (el agente de Bohao actualiza precios sin cambiar de importación): bajar solo lo nuevo
+      const ok = await pullCatalogChanges(sb, remoteCat, localCat!);
+      if (!ok) await pullCatalogFull(sb, remoteCat);
     }
-    await db.transaction("rw", db.catalog, db.meta, async () => {
-      const current = await getMeta<CatalogMeta>("catalog");
-      if (current && current.pushed === false) return; // se ha importado otro aquí mientras tanto
-      await db.catalog.clear();
-      await db.catalog.bulkPut(products);
-      await db.meta.put({ key: "catalog", value: { ...remoteCat, pushed: true } });
-    });
   }
+}
+
+const maxMark = (rows: { updated_at?: string }[], prev?: string) =>
+  rows.reduce((m, r) => (r.updated_at && (!m || r.updated_at > m) ? r.updated_at : m), prev ?? "") || undefined;
+
+async function pullCatalogFull(sb: SupabaseClient, remoteCat: Omit<CatalogMeta, "pushed">): Promise<void> {
+  const products: CatalogProduct[] = [];
+  let mark: string | undefined;
+  for (let from = 0; ; from += PAGE) {
+    const rows = check(
+      await sb.from("catalog").select("key,ean,name,pvp,cost,stock,ref,updated_at").eq("import_id", remoteCat.importId).order("key").range(from, from + PAGE - 1),
+    ) as (CatalogProduct & { updated_at?: string })[];
+    mark = maxMark(rows, mark);
+    products.push(...rows.map(({ updated_at: _u, ...p }) => ({ ...p, pvp: num(p.pvp), cost: num(p.cost), stock: num(p.stock) })));
+    if (rows.length < PAGE) break;
+  }
+  await db.transaction("rw", db.catalog, db.meta, async () => {
+    const current = await getMeta<CatalogMeta>("catalog");
+    if (current && current.pushed === false) return; // se ha importado otro aquí mientras tanto
+    await db.catalog.clear();
+    await db.catalog.bulkPut(products);
+    await db.meta.put({ key: "catalog", value: { ...remoteCat, pushed: true, mark } });
+  });
+}
+
+/** Baja solo las filas cambiadas desde la última vez. Devuelve false si hay que bajar todo (p. ej. se borraron productos). */
+async function pullCatalogChanges(sb: SupabaseClient, remoteCat: Omit<CatalogMeta, "pushed">, localCat: CatalogMeta): Promise<boolean> {
+  if (!localCat.mark) return false;
+  // El agente avisa en `meta` (updatedAt) solo cuando termina de subir, así que no hay filas a medias
+  const since = localCat.mark;
+  const changed: (CatalogProduct & { updated_at?: string })[] = [];
+  for (let from = 0; ; from += PAGE) {
+    const rows = check(
+      await sb.from("catalog").select("key,ean,name,pvp,cost,stock,ref,updated_at").eq("import_id", remoteCat.importId).gt("updated_at", since).order("updated_at").order("key").range(from, from + PAGE - 1),
+    ) as (CatalogProduct & { updated_at?: string })[];
+    changed.push(...rows);
+    if (rows.length < PAGE) break;
+  }
+  let result = true;
+  await db.transaction("rw", db.catalog, db.meta, async () => {
+    const current = await getMeta<CatalogMeta>("catalog");
+    if (!current || current.pushed === false || current.importId !== remoteCat.importId) {
+      result = true; // ha cambiado algo mientras tanto: no tocar
+      return;
+    }
+    await db.catalog.bulkPut(changed.map(({ updated_at: _u, ...p }) => ({ ...p, pvp: num(p.pvp), cost: num(p.cost), stock: num(p.stock) })));
+    // Si el número de productos no coincide con el de la tienda, hubo borrados o altas que no se ven así: bajar todo
+    if ((await db.catalog.count()) !== remoteCat.count) {
+      result = false;
+      return;
+    }
+    await db.meta.put({ key: "catalog", value: { ...remoteCat, pushed: true, mark: maxMark(changed, current.mark) } });
+  });
+  return result;
 }
 
 // ---------------------------------------------------------------------------

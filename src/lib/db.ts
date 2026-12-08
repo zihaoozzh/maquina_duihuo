@@ -241,6 +241,10 @@ export interface CatalogMeta {
   importId: string;
   /** false = falta subirla a la base de datos compartida */
   pushed: boolean;
+  /** Hora de la última actualización de precios/stock hecha por el agente de Bohao (la pone el agente) */
+  updatedAt?: string;
+  /** Última fila (updated_at del servidor) ya bajada a este móvil, para bajar después solo los cambios */
+  mark?: string;
 }
 
 export async function getMeta<T>(key: string): Promise<T | undefined> {

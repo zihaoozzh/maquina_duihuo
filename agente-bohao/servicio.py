@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+Servicio del agente (se deja corriendo en el ordenador de la caja):
+  - cada pocos segundos recoge los albaranes que la web ha marcado «Actualizar también en Bohao» y responde
+    con la SIMULACION (que haria en Bohao). Estado: pendiente -> simulado.
+  - cada N minutos sube a la web los cambios de precios/stock del catalogo de Bohao.
+Bohao se lee siempre en solo lectura. La escritura en Bohao NO esta activada en esta version.
+
+  python servicio.py [--una-vez] [--config bohao_db.txt] [--supabase supabase.txt]
+"""
+import argparse
+import json
+import os
+import sys
+import time
+import traceback
+from datetime import datetime
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from agente import CONFIG_POR_DEFECTO, conectar, leer_config, simular, texto  # noqa: E402
+from catalogo import ESTADO_POR_DEFECTO, Supabase, leer_clave_valor, subir  # noqa: E402
+
+SUPABASE_POR_DEFECTO = r"D:\duihuo_agente\supabase.txt"
+LOG_POR_DEFECTO = r"D:\duihuo_agente\servicio_log.txt"
+MAX_LOG = 1024 * 1024
+
+
+def log_a(ruta):
+    def log(msg):
+        linea = "%s  %s" % (datetime.now().strftime("%Y-%m-%d %H:%M:%S"), msg)
+        print(linea, flush=True)
+        try:
+            if os.path.exists(ruta) and os.path.getsize(ruta) > MAX_LOG:
+                os.replace(ruta, ruta + ".1")
+            os.makedirs(os.path.dirname(os.path.abspath(ruta)), exist_ok=True)
+            with open(ruta, "a", encoding="utf-8") as f:
+                f.write(linea + "\n")
+        except OSError:
+            pass
+    return log
+
+
+def albaran_desde_web(sb, job):
+    docs = sb.select("docs", "id=eq.%s&select=supplier,number,date" % job["doc_id"])
+    if not docs:
+        raise RuntimeError("El albaran ya no existe en la web")
+    lineas = sb.select("lines", "doc_id=eq.%s&deleted=eq.false&order=pos&select=id,ean,ref,description,qty,price,discount" % job["doc_id"])
+    o = job.get("options") or {}
+    pvp = o.get("pvp") or {}
+    unit = o.get("unit") or {}
+    for l in lineas:  # precio unitario segun los ajustes del albaran (descuento aplicado o no)
+        if l["id"] in unit:
+            l["price"] = unit[l["id"]]
+    return {
+        "supplier": docs[0]["supplier"], "number": docs[0]["number"], "date": docs[0]["date"],
+        "options": {"update_prices": bool(o.get("update_prices")), "margin_pct": o.get("margin_pct"), "prices_with_iva": bool(o.get("prices_with_iva")), "iva_rate": o.get("iva_rate", 21)},
+        "lines": [dict(l, pvp=pvp.get(l["id"])) for l in lineas],
+    }
+
+
+def procesar_cola(sb, con, log):
+    for job in sb.select("bohao_queue", "status=in.(pendiente,aprobado)&order=created_at&select=id,doc_id,status,options"):
+        filtro = "id=eq.%s" % job["id"]
+        try:
+            if job["status"] == "aprobado":
+                # Escritura real: pendiente de activar (necesita el ok expreso de la tienda y mas pruebas)
+                sb.patch("bohao_queue", filtro, {"status": "error", "result": {"error": "La escritura en Bohao todavia no esta activada en el agente."}})
+                log("Trabajo %s aprobado, pero la escritura no esta activada" % job["id"])
+                continue
+            albaran = albaran_desde_web(sb, job)
+            informe = simular(con, albaran)
+            sb.patch("bohao_queue", filtro, {"status": "simulado", "result": {"text": texto(informe, albaran), "resumen": informe["resumen"], "avisos": informe["avisos"]}})
+            log("Trabajo %s simulado: %s" % (job["id"], json.dumps(informe["resumen"])))
+        except Exception as e:  # noqa: BLE001
+            log("Trabajo %s fallo: %s" % (job["id"], e))
+            try:
+                sb.patch("bohao_queue", filtro, {"status": "error", "result": {"error": str(e)[:500]}})
+            except Exception:  # noqa: BLE001
+                pass
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--config", default=CONFIG_POR_DEFECTO)
+    ap.add_argument("--supabase", default=SUPABASE_POR_DEFECTO)
+    ap.add_argument("--estado", default=ESTADO_POR_DEFECTO)
+    ap.add_argument("--log", default=LOG_POR_DEFECTO)
+    ap.add_argument("--una-vez", action="store_true")
+    ap.add_argument("--cada", type=int, default=30, help="segundos entre comprobaciones de la cola")
+    ap.add_argument("--catalogo-cada", type=int, default=600, help="segundos entre subidas del catalogo (0 = nunca)")
+    a = ap.parse_args()
+    log = log_a(a.log)
+    log("Agente iniciado (solo lectura en Bohao)")
+    sb = Supabase(leer_clave_valor(a.supabase))
+    ultimo_login = ultimo_catalogo = 0.0
+    while True:
+        try:
+            if time.time() - ultimo_login > 45 * 60:
+                sb.login()
+                ultimo_login = time.time()
+            con = conectar(leer_config(a.config))
+            try:
+                procesar_cola(sb, con, log)
+                if a.catalogo_cada and time.time() - ultimo_catalogo >= a.catalogo_cada:
+                    r = subir(con, sb, a.estado, False, log)
+                    log("Catalogo: %s" % json.dumps(r))
+                    ultimo_catalogo = time.time()
+            finally:
+                con.close()
+        except Exception as e:  # noqa: BLE001
+            log("ERROR: %s" % e)
+            log(traceback.format_exc().splitlines()[-1])
+            ultimo_login = 0.0
+        if a.una_vez:
+            return 0
+        time.sleep(a.cada)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

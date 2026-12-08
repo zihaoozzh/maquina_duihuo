@@ -153,6 +153,47 @@ describe("sincronización", () => {
   });
 });
 
+describe("catálogo mantenido por el agente de Bohao", () => {
+  beforeEach(async () => {
+    for (const k of Object.keys(tables)) delete tables[k];
+    await otherPhone();
+    currentUser = "user-a";
+  });
+
+  /** Lo que hace el agente: sube filas con la misma importación y avisa en meta */
+  const agent = (rows: Row[], count: number, del: string[] = []) => {
+    const stamp = () => new Date((clock += 1000)).toISOString();
+    for (const r of rows) T("catalog").set(String(r.key), { ...(T("catalog").get(String(r.key)) ?? {}), ...r, import_id: "imp-1", updated_at: stamp() });
+    del.forEach((k) => T("catalog").delete(k));
+    const prev = (T("meta").get("catalog")?.value ?? {}) as Row;
+    T("meta").set("catalog", { key: "catalog", value: { ...prev, fileName: "Bohao (automatico)", importId: "imp-1", count, updatedAt: stamp() }, updated_at: stamp() });
+  };
+  const prod = (k: string, pvp: number) => ({ key: k, ean: k, name: `N${k}`, pvp, cost: 1, stock: 2, ref: k });
+
+  it("solo baja los productos cambiados y los nuevos", async () => {
+    agent([prod("A", 1), prod("B", 2)], 2);
+    await syncNow();
+    expect(await db.catalog.count()).toBe(2);
+    expect((await db.meta.get("catalog"))?.value).toMatchObject({ importId: "imp-1", pushed: true });
+
+    await db.catalog.update("B", { name: "MARCA LOCAL" }); // si bajara todo, esto se perdería
+    agent([prod("A", 1.5), prod("C", 3)], 3);
+    await syncNow();
+    expect(await db.catalog.get("A")).toMatchObject({ pvp: 1.5 });
+    expect(await db.catalog.get("C")).toMatchObject({ pvp: 3 });
+    expect(await db.catalog.get("B")).toMatchObject({ name: "MARCA LOCAL" });
+    expect(await db.catalog.count()).toBe(3);
+  });
+
+  it("si el agente borra productos, baja el catálogo entero", async () => {
+    agent([prod("A", 1), prod("B", 2), prod("C", 3)], 3);
+    await syncNow();
+    agent([], 2, ["B"]);
+    await syncNow();
+    expect((await db.catalog.toArray()).map((p) => p.key).sort()).toEqual(["A", "C"]);
+  });
+});
+
 describe("una cuenta = una tienda", () => {
   beforeEach(async () => {
     for (const k of Object.keys(tables)) delete tables[k];

@@ -9,3 +9,5 @@ public/pdfjs
 scripts/scanner-bench/data/
 scripts/scanner-bench/results/
 scripts/scanner-bench/real/
+__pycache__/
+*.pyc
