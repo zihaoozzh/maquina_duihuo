@@ -139,9 +139,25 @@ class Supabase:
     def meta_catalogo(self, valor):
         self.upsert("meta", [{"key": "catalog", "value": valor}], "shop_id,key")
 
+    def select(self, tabla, consulta):
+        return self._req("GET", "/rest/v1/%s?%s" % (tabla, consulta)) or []
+
+    def patch(self, tabla, filtro, cuerpo):
+        self._req("PATCH", "/rest/v1/%s?%s" % (tabla, filtro), cuerpo, {"Prefer": "return=minimal"})
+
     def leer_meta_catalogo(self):
         r = self._req("GET", "/rest/v1/meta?key=eq.catalog&select=value")
         return r[0]["value"] if r else None
+
+
+def leer_clave_valor(ruta):
+    c = {}
+    with open(ruta, encoding="utf-8-sig") as f:
+        for linea in f:
+            if "=" in linea:
+                k, v = linea.rstrip("\r\n").split("=", 1)
+                c[k.strip()] = v
+    return c
 
 
 def cargar_estado(ruta):
@@ -221,13 +237,7 @@ def main():
             kb = len(json.dumps(list(cat.values()))) // 1024
             print("Tamano aproximado de la subida completa: %d KB" % kb)
         else:
-            c = {}
-            with open(a.supabase, encoding="utf-8-sig") as f:
-                for linea in f:
-                    if "=" in linea:
-                        k, v = linea.rstrip("\r\n").split("=", 1)
-                        c[k.strip()] = v
-            r = subir(con, Supabase(c), a.estado, a.completo)
+            r = subir(con, Supabase(leer_clave_valor(a.supabase)), a.estado, a.completo)
             print("Hecho:", r)
     finally:
         con.close()

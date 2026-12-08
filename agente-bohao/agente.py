@@ -106,21 +106,26 @@ def buscar_proveedor(cur, nombre):
     return filas
 
 
-def coste_neto(l):
+IVA = D("0.21")
+
+
+def coste_neto(l, con_iva=False, iva=None):
+    """Coste unitario sin IVA. El precio de la linea ya viene con el ajuste de descuento del albaran."""
     precio = dec(l.get("price"), D(0))
-    dto = dec(l.get("discount"), D(0)) or D(0)
-    return redondea(precio * (D(1) - dto / D(100)))
+    tasa = IVA if iva is None else dec(iva, D(21)) / D(100)
+    return redondea(precio / (D(1) + tasa) if con_iva else precio)
 
 
 def pvp_propuesto(l, opciones, existente=False):
-    """PVP indicado en la web. El margen solo se usa para productos NUEVOS (o si se pide expresamente
-    con margin_existing), para no pisar un PVP puesto a mano en Bohao."""
+    """PVP (con IVA). El de la linea manda; si no, margen % sobre el coste sin IVA, solo para productos NUEVOS
+    (o tambien existentes con margin_existing) para no pisar un PVP puesto a mano en Bohao."""
     explicito = dec(l.get("pvp"))
     if explicito is not None:
-        return redondea(explicito), "indicado en la web"
-    margen = dec(opciones.get("margin"))
-    if margen and (not existente or opciones.get("margin_existing")):
-        return redondea(coste_neto(l) * margen, 2), "coste x %s" % margen
+        return redondea(explicito, 2), "indicado en la web"
+    m = dec(opciones.get("margin_pct"))
+    if m and m > 0 and (not existente or opciones.get("margin_existing")):
+        coste = coste_neto(l, bool(opciones.get("prices_with_iva")), opciones.get("iva_rate"))
+        return redondea(coste * (D(1) + m / D(100)) * (D(1) + (IVA if opciones.get("iva_rate") is None else dec(opciones.get("iva_rate")) / D(100))), 2), "coste + %s%% + IVA" % m
     return None, "sin PVP"
 
 
@@ -156,7 +161,7 @@ def simular(con, albaran):
             art, como = buscar_articulo(cur, l.get("ean") or "", l.get("ref") or "")
             if not art and l.get("ref"):
                 art, como = buscar_articulo(cur, l.get("ref"))
-            coste = coste_neto(l)
+            coste = coste_neto(l, bool(opciones.get("prices_with_iva")), opciones.get("iva_rate"))
             pvp, origen_pvp = pvp_propuesto(l, opciones, existente=bool(art))
             if art:
                 existentes += 1

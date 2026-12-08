@@ -2,7 +2,7 @@
   "supplier": "CERAMICAS LOPEZ",
   "number": "A-123",
   "date": "2026-12-08",
-  "options": {"update_prices": true, "margin": 2.5},
+  "options": {"update_prices": true, "margin_pct": 150, "prices_with_iva": false},
   "lines": [
     {"ean": "8410000000001", "ref": "A1", "description": "Taza blanca", "qty": 12, "price": 0.90, "discount": 10},
     {"ean": "123456789012", "ref": "P2", "description": "Plato hondo", "qty": 6, "price": 1.50, "discount": null, "pvp": 2.00},

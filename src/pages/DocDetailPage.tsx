@@ -3,6 +3,7 @@ import { useNavigate, useParams } from "react-router-dom";
 import { useLiveQuery } from "dexie-react-hooks";
 import Scanner from "../components/Scanner";
 import CheckSheet from "../components/CheckSheet";
+import BohaoPanel from "../components/BohaoPanel";
 import LinesEditor, { fromEditable, toEditable, type EditableLine } from "../components/LinesEditor";
 import PricingControls from "../components/PricingControls";
 import { checkLine, db, deleteDocument, updateDocument, updatePricing, type DocLine } from "../lib/db";
@@ -131,6 +132,8 @@ export default function DocDetailPage() {
         ⚙ {t("Ajustes de precios")}
       </button>
       {showPricing && <PricingControls value={pricing} onChange={(patch) => void updatePricing(doc.id, patch)} />}
+
+      {!checking && <BohaoPanel doc={doc} lines={lines} />}
 
       <button type="button" className={checking ? "btn-secondary w-full" : "btn-primary w-full"} onClick={() => setChecking(!checking)}>
         {checking ? t("Volver") : `▥ ${t("Comprobar mercancía")}`}
