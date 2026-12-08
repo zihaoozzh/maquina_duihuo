@@ -69,10 +69,15 @@ def variantes_codigo(code):
 
 
 def buscar_articulo(cur, code, ref=""):
-    """Devuelve (fila_articulo, como_se_encontro) o (None, '')."""
+    """Devuelve (fila_articulo, como_se_encontro) o (None, '').
+    En Bohao el ArticuloID suele SER el codigo de barras (o un X000... si no tiene), asi que se busca primero ahi."""
     vs = variantes_codigo(code)
     if vs:
         marcas = ",".join(["%s"] * len(vs))
+        cur.execute(f"SELECT * FROM articulo WHERE ArticuloID IN ({marcas}) LIMIT 2", vs)
+        filas = cur.fetchall()
+        if filas:
+            return filas[0], "codigo del producto" + (" (HAY MAS DE UNO)" if len(filas) > 1 else "")
         cur.execute(f"SELECT * FROM articulo WHERE CodigoBarra IN ({marcas}) LIMIT 2", vs)
         filas = cur.fetchall()
         if filas:
@@ -81,10 +86,6 @@ def buscar_articulo(cur, code, ref=""):
         fila = cur.fetchone()
         if fila:
             return fila, "codigo extra"
-        cur.execute(f"SELECT * FROM articulo WHERE ArticuloID IN ({marcas}) LIMIT 1", vs)
-        fila = cur.fetchone()
-        if fila:
-            return fila, "ID de articulo"
     return None, ""
 
 
@@ -181,9 +182,9 @@ def simular(con, albaran):
             else:
                 nuevos += 1
                 item["accion"] = "PRODUCTO NUEVO + entrada de stock"
-                item["nuevo"] = {"CodigoBarra": l.get("ean") or "", "NombreES": l.get("description", ""), "PrecioCoste": str(coste),
+                item["nuevo"] = {"ArticuloID": l.get("ean") or l.get("ref") or "", "CodigoBarra": "", "NombreES": l.get("description", ""), "PrecioCoste": str(coste),
                                  "PrecioDetalle": str(pvp) if pvp is not None else None, "origen_pvp": origen_pvp,
-                                 "ArticuloID": "(se asignara segun el formato de Bohao)", "ClaseID": opciones.get("default_class", "(por elegir)")}
+                                 "ClaseID": opciones.get("default_class", "(por elegir)")}
                 if pvp is None:
                     informe["avisos"].append("Linea %d (%s): producto nuevo SIN PVP; en Bohao quedaria con precio 0." % (i, code))
             informe["lineas"].append(item)
