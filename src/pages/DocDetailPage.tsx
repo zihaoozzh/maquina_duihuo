@@ -49,6 +49,12 @@ export default function DocDetailPage() {
     setFlash({ ok: true, text: `✓ ${line.description} · ${formatQty(received)}` });
   }
 
+  async function removeDoc() {
+    if (!window.confirm(t("¿Borrar este albarán?"))) return;
+    await deleteDocument(id);
+    navigate("/albaranes", { replace: true });
+  }
+
   async function saveEdit() {
     if (!editing) return;
     const clean = editing.lines.map(fromEditable).filter((l) => l.description || l.ean || l.ref);
@@ -82,6 +88,7 @@ export default function DocDetailPage() {
             </div>
           </div>
         </div>
+        <PricingControls value={pricingOf(doc)} onChange={(patch) => void updatePricing(doc.id, patch)} />
         <LinesEditor lines={editing.lines} onChange={(l) => setEditing({ ...editing, lines: l })} pricing={pricingOf(doc)} />
         <div className="sticky bottom-16 -mx-4 flex gap-2 bg-[var(--bg)]/95 px-4 py-3 backdrop-blur">
           <button type="button" className="btn-secondary flex-1" onClick={() => setEditing(null)}>
@@ -104,13 +111,18 @@ export default function DocDetailPage() {
       <div className="card">
         <div className="flex items-start justify-between gap-2">
           <div className="text-xl font-bold">{doc.supplier || doc.fileName}</div>
-          <button
-            type="button"
-            className="shrink-0 rounded-lg bg-slate-100 px-3 py-1.5 text-sm font-semibold"
-            onClick={() => setEditing({ meta: { supplier: doc.supplier, number: doc.number, date: doc.date }, lines: lines.map(toEditable) })}
-          >
-            ✎ {t("Editar")}
-          </button>
+          <div className="flex shrink-0 gap-2">
+            <button
+              type="button"
+              className="rounded-lg bg-slate-100 px-3 py-1.5 text-sm font-semibold"
+              onClick={() => setEditing({ meta: { supplier: doc.supplier, number: doc.number, date: doc.date }, lines: lines.map(toEditable) })}
+            >
+              ✎ {t("Editar")}
+            </button>
+            <button type="button" className="rounded-lg bg-red-50 px-3 py-1.5 text-sm font-semibold text-red-700" onClick={removeDoc}>
+              🗑 {t("Borrar")}
+            </button>
+          </div>
         </div>
         <div className="text-sm text-slate-600">{[doc.number, doc.date].filter(Boolean).join(" · ")}</div>
         <div className="mt-1 text-sm">
@@ -128,7 +140,7 @@ export default function DocDetailPage() {
         </div>
       </div>
 
-      <button type="button" className="w-full text-sm font-semibold text-slate-600 underline" onClick={() => setShowPricing(!showPricing)}>
+      <button type="button" className="btn-secondary w-full" onClick={() => setShowPricing(!showPricing)}>
         ⚙ {t("Ajustes de precios")}
       </button>
       {showPricing && <PricingControls value={pricing} onChange={(patch) => void updatePricing(doc.id, patch)} />}
@@ -216,18 +228,6 @@ export default function DocDetailPage() {
           );
         })}
       </ul>
-
-      <button
-        type="button"
-        className="btn-danger w-full"
-        onClick={async () => {
-          if (!window.confirm(t("¿Borrar este albarán?"))) return;
-          await deleteDocument(doc.id);
-          navigate("/albaranes", { replace: true });
-        }}
-      >
-        {t("Borrar")}
-      </button>
 
       {open && (
         <CheckSheet
