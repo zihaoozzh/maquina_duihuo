@@ -153,6 +153,38 @@ export async function deleteDocument(id: string): Promise<void> {
   notifyLocalChange();
 }
 
+/** Datos del albarán resultante de juntar varios: proveedores, números y fecha (la más reciente). */
+export function mergedMeta(docs: Pick<DeliveryDoc, "supplier" | "number" | "date" | "fileName">[]): Pick<DeliveryDoc, "supplier" | "number" | "date"> {
+  const uniq = (xs: string[]) => [...new Set(xs.map((x) => x.trim()).filter(Boolean))];
+  return {
+    supplier: uniq(docs.map((d) => d.supplier || d.fileName)).join(" + "),
+    number: uniq(docs.map((d) => d.number)).join(" + "),
+    date: docs.map((d) => d.date).filter(Boolean).sort().pop() ?? "",
+  };
+}
+
+/**
+ * Junta varios albaranes en uno: las líneas de los demás pasan al más antiguo (conservando lo
+ * comprobado en 对货), se recalcula el total y los otros albaranes se borran. Devuelve el id del resultante.
+ */
+export async function mergeDocuments(ids: string[]): Promise<string> {
+  const docs = (await db.docs.bulkGet(ids)).filter((d): d is DeliveryDoc => !!d).sort((a, b) => a.createdAt - b.createdAt);
+  if (docs.length < 2) throw new Error("Elige al menos dos albaranes");
+  const [target, ...others] = docs;
+  await db.transaction("rw", [db.docs, db.lines, db.tombstones], async () => {
+    const all: DocLine[] = [];
+    for (const d of docs) all.push(...(await db.lines.where("docId").equals(d.id).sortBy("pos")));
+    const rows = all.map((l, pos) => ({ ...l, docId: target.id, pos, ...touched() }));
+    await db.lines.bulkPut(rows);
+    await db.tombstones.bulkPut(others.map((d) => ({ id: d.id, table: "docs" as const })));
+    await db.docs.bulkDelete(others.map((d) => d.id));
+    const total = rows.reduce((s, l) => s + (l.total ?? 0), 0);
+    await db.docs.update(target.id, { ...mergedMeta(docs), lineCount: rows.length, total: Math.round(total * 100) / 100, ...touched() });
+  });
+  notifyLocalChange();
+  return target.id;
+}
+
 /** 对货: guarda la cantidad que ha llegado y marca la línea como comprobada (o la desmarca con null). */
 export async function checkLine(lineId: string, received: number | null): Promise<void> {
   await db.lines.update(lineId, {
