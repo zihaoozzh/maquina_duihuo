@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mergedMeta } from "./db";
+import { mergedMeta, mergedPricing } from "./db";
 
 describe("mergedMeta", () => {
   it("junta proveedores y números distintos y toma la fecha más reciente", () => {
@@ -15,5 +15,16 @@ describe("mergedMeta", () => {
       { supplier: "X", number: "", date: "", fileName: "b" },
     ]);
     expect(m).toEqual({ supplier: "X", number: "", date: "" });
+  });
+});
+
+describe("mergedPricing", () => {
+  it("el descuento solo queda desactivado si lo estaba en todos", () => {
+    expect(mergedPricing([{ discountOff: true, ivaRate: 21 }, { discountOff: false }]).discountOff).toBe(false);
+    expect(mergedPricing([{ discountOff: true }, { discountOff: true }]).discountOff).toBe(true);
+  });
+  it("«ya lleva IVA» solo si todos lo llevan", () => {
+    expect(mergedPricing([{ pricesWithIva: true }, { pricesWithIva: false }]).pricesWithIva).toBe(false);
+    expect(mergedPricing([{ pricesWithIva: true, ivaRate: 10 }, { pricesWithIva: true }])).toEqual({ pricesWithIva: true, ivaRate: 10, discountOff: false });
   });
 });

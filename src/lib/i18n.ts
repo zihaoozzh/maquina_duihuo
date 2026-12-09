@@ -71,6 +71,7 @@ const ZH: Record<string, string> = {
   "Sin albaranes todavía.": "还没有送货单。",
   "Juntar albaranes": "合并送货单",
   "Juntar": "合并",
+  "Este albarán unido está sin descuento: el total no coincide con los documentos.": "这张合并后的送货单没有应用折扣：合计与原单据不符。",
   "Elige al menos dos albaranes": "请至少选择两张送货单",
   "¿Juntar los albaranes elegidos en uno solo? Los demás se borrarán.": "把选中的送货单合并为一张？其余的将被删除。",
   "¿Borrar este albarán?": "删除这个送货单？",
