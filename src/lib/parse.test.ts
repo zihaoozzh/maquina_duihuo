@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { guessNumbers, parseDocument, parseRows, stripCjk, DOUBTFUL, type Row } from "./parse";
+import { guessNumbers, parseDocument, isBankRow, parseRows, stripCjk, DOUBTFUL, type Row } from "./parse";
 import { parseDiscount, parseNumber } from "./num";
 import { barcodeKey, isGtinChecksumValid } from "./ean";
 
@@ -322,5 +322,15 @@ describe("Excel con CNT / IMP(€) / CIVA / «Local Descripción»", () => {
     expect(doc.date).toBe("2026-11-30");
     expect(doc.number).toBe("20261130-0066");
     expect(doc.supplier).toBe("");
+  });
+});
+
+describe("isBankRow", () => {
+  it("no confunde un artículo «BANCO» (referencia + EAN) con una fila del banco", () => {
+    expect(isBankRow("3238121 1867415881216 BANCO TORNEADO 25X35X70. 2,00 14,984 29,97 14,984")).toBe(false);
+  });
+  it("sigue detectando IBAN y cuentas con grupos de 4 dígitos", () => {
+    expect(isBankRow("Banco Santander IBAN ES91 2100 0418 4502 0005 1332")).toBe(true);
+    expect(isBankRow("Cuenta: 2100 0418 45 0200051332")).toBe(true);
   });
 });
