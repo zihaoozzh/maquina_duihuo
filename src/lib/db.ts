@@ -102,6 +102,25 @@ db.version(3)
       }),
   );
 
+// v4: albaranes ya juntados que se quedaron con «sin descuento» del albarán más antiguo: la mayoría de
+// documentos traen el importe neto en cada línea, así que se vuelve a aplicar el descuento.
+db.version(4)
+  .stores({
+    docs: "id, createdAt, date, supplier, dirty",
+    lines: "id, docId, key, ref, dirty",
+    catalog: "key, ref, name",
+    meta: "key",
+    tombstones: "id",
+  })
+  .upgrade((tx) =>
+    tx
+      .table("docs")
+      .toCollection()
+      .modify((d: DeliveryDoc) => {
+        if (d.discountOff && d.number.includes(" + ")) Object.assign(d, { discountOff: false, dirty: 1, rev: Date.now() * 1000 });
+      }),
+  );
+
 let revCounter = 0;
 /** Marca un registro como modificado en este móvil (pendiente de subir). */
 export const touched = () => ({ dirty: 1, rev: Date.now() * 1000 + (revCounter++ % 1000) });
@@ -164,6 +183,18 @@ export function mergedMeta(docs: Pick<DeliveryDoc, "supplier" | "number" | "date
 }
 
 /**
+ * Ajustes de precios del albarán unido: no deben depender de cuál sea el más antiguo. Solo se
+ * mantiene «ya lleva IVA» / «sin descuento» si TODOS los albaranes lo tenían; el tipo de IVA es el del primero.
+ */
+export function mergedPricing(docs: Pick<DeliveryDoc, "pricesWithIva" | "ivaRate" | "discountOff">[]): Required<Pick<DeliveryDoc, "pricesWithIva" | "ivaRate" | "discountOff">> {
+  return {
+    pricesWithIva: docs.every((d) => !!d.pricesWithIva),
+    ivaRate: docs[0]?.ivaRate ?? 21,
+    discountOff: docs.every((d) => !!d.discountOff),
+  };
+}
+
+/**
  * Junta varios albaranes en uno: las líneas de los demás pasan al más antiguo (conservando lo
  * comprobado en 对货), se recalcula el total y los otros albaranes se borran. Devuelve el id del resultante.
  */
@@ -179,7 +210,7 @@ export async function mergeDocuments(ids: string[]): Promise<string> {
     await db.tombstones.bulkPut(others.map((d) => ({ id: d.id, table: "docs" as const })));
     await db.docs.bulkDelete(others.map((d) => d.id));
     const total = rows.reduce((s, l) => s + (l.total ?? 0), 0);
-    await db.docs.update(target.id, { ...mergedMeta(docs), lineCount: rows.length, total: Math.round(total * 100) / 100, ...touched() });
+    await db.docs.update(target.id, { ...mergedMeta(docs), ...mergedPricing(docs), lineCount: rows.length, total: Math.round(total * 100) / 100, ...touched() });
   });
   notifyLocalChange();
   return target.id;
