@@ -280,7 +280,9 @@ export function isBankRow(text: string): boolean {
   // "Cuenta / Banco / IBAN / SWIFT…" junto a un número largo que no es un EAN-13
   const n = normalizeText(text);
   if (!/\b(iban|swift|bic|cuenta|cta|ccc|banco|entidad|transferencia|domiciliacion)\b/.test(n)) return false;
-  const runs = text.replace(/(\d)[\s.-](?=\d)/g, "$1").match(/\d{10,}/g) ?? [];
+  // Los grupos de un IBAN/CCC son de 4 dígitos o menos; así no se une una referencia de 7 dígitos
+  // con el EAN que la sigue (un artículo «BANCO TORNEADO» no es una fila del banco).
+  const runs = text.replace(/(?<!\d)(\d{1,4})[\s.-](?=\d)/g, "$1").match(/\d{10,}/g) ?? [];
   return runs.some((r) => r.length !== 13);
 }
 
