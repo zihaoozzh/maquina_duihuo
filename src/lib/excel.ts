@@ -11,17 +11,47 @@ function cellText(v: unknown): string {
   return String(v).trim();
 }
 
-function sheetMatrix(sheet: XLSX.WorkSheet): string[][] {
-  const m = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, raw: true, defval: "", blankrows: false });
-  return m.map((r) => r.map(cellText));
+/**
+ * Hoja → matriz de texto. Arreglos para Excel «raros»:
+ * - Celdas combinadas en vertical (p. ej. un nombre que ocupa dos filas): el valor se copia a
+ *   todas las filas, para que cada fila tenga su dato. En horizontal se deja solo en la primera
+ *   columna, para no duplicar importes.
+ * - Filas y columnas ocultas: se vacían (suelen ser cálculos o datos viejos del proveedor).
+ * Las filas vacías se conservan como vacías: así el número de fila coincide con el del Excel.
+ */
+export function sheetMatrix(sheet: XLSX.WorkSheet): string[][] {
+  const m = XLSX.utils.sheet_to_json<unknown[]>(sheet, { header: 1, raw: true, defval: "", blankrows: true });
+  const ref = sheet["!ref"] ? XLSX.utils.decode_range(sheet["!ref"]) : null;
+  const r0 = ref?.s.r ?? 0;
+  const c0 = ref?.s.c ?? 0;
+  const out = m.map((r) => r.map(cellText));
+  for (const mg of sheet["!merges"] ?? []) {
+    if (mg.e.r === mg.s.r) continue;
+    const v = out[mg.s.r - r0]?.[mg.s.c - c0] ?? "";
+    if (!v) continue;
+    for (let r = mg.s.r + 1; r <= mg.e.r; r++) {
+      const row = out[r - r0];
+      if (!row) continue;
+      if (!row[mg.s.c - c0]) row[mg.s.c - c0] = v;
+    }
+  }
+  (sheet["!rows"] ?? []).forEach((info, r) => {
+    if (info?.hidden && out[r - r0]) out[r - r0] = out[r - r0].map(() => "");
+  });
+  (sheet["!cols"] ?? []).forEach((info, c) => {
+    if (info?.hidden) for (const row of out) if (c - c0 < row.length && c - c0 >= 0) row[c - c0] = "";
+  });
+  // Sin filas vacías al final
+  while (out.length && out[out.length - 1].every((c) => !c)) out.pop();
+  return out;
 }
 
 /** Devuelve cada hoja como filas de celdas (x0 = índice de columna). */
 export function readSpreadsheet(data: ArrayBuffer): { name: string; rows: Row[] }[] {
-  const wb = XLSX.read(data, { type: "array" });
+  const wb = XLSX.read(data, { type: "array", cellStyles: true });
   return wb.SheetNames.map((name) => ({
     name,
-    rows: sheetMatrix(wb.Sheets[name]).map((r) =>
+    rows: sheetMatrix(wb.Sheets[name]).filter((r) => r.some((c) => c)).map((r) =>
       r.map((text, i) => ({ text, x0: i, x1: i + 1 })).filter((c) => c.text !== ""),
     ),
   }));
@@ -29,15 +59,20 @@ export function readSpreadsheet(data: ArrayBuffer): { name: string; rows: Row[] 
 
 /** Todas las hojas como matriz de texto (para elegir columnas al importar un albarán). */
 export function readSheets(data: ArrayBuffer): { name: string; matrix: string[][] }[] {
-  const wb = XLSX.read(data, { type: "array" });
-  return wb.SheetNames.map((name) => ({ name, matrix: sheetMatrix(wb.Sheets[name]) })).filter((s) => s.matrix.length > 0);
+  // cellStyles: para saber qué filas y columnas están ocultas
+  const wb = XLSX.read(data, { type: "array", cellStyles: true });
+  // Hojas ocultas fuera (suelen ser tablas auxiliares del proveedor)
+  const hidden = new Set((wb.Workbook?.Sheets ?? []).filter((s) => s.Hidden).map((s) => s.name));
+  return wb.SheetNames.filter((name) => !hidden.has(name))
+    .map((name) => ({ name, matrix: sheetMatrix(wb.Sheets[name]) }))
+    .filter((s) => s.matrix.some((r) => r.some((c) => c)));
 }
 
 /** Matriz de texto de la primera hoja con datos. */
 export function readMatrix(data: ArrayBuffer): string[][] {
   const wb = XLSX.read(data, { type: "array" });
   for (const name of wb.SheetNames) {
-    const m = sheetMatrix(wb.Sheets[name]);
+    const m = sheetMatrix(wb.Sheets[name]).filter((r) => r.some((c) => c));
     if (m.length > 0) return m;
   }
   return [];

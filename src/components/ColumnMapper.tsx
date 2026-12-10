@@ -53,6 +53,10 @@ const IVA_REASON: Record<string, string> = {
   iva_total:
     "La suma coincide con el total del albarán y no se habla de IVA: se dejan los precios como están.",
   iva_def: "No hay totales con los que comparar: se suma el IVA por defecto.",
+  no_cuadra:
+    "La suma no cuadra con el total del archivo (ni con IVA ni sin él): no se suma el IVA. Revisa las columnas o elige abajo.",
+  incompleto:
+    "Hay filas que no se han podido leer: la suma no es de fiar y no se suma el IVA. Arregla esas filas o elige abajo.",
   dto_iva:
     "El «descuento» (~17,3 %) es en realidad el IVA: el precio ya lleva IVA.",
   header_con: "La columna del precio dice que lleva IVA.",
@@ -124,21 +128,25 @@ export default function ColumnMapper({
   const known = suppliers?.find((s) => s.id === typed && (fromDocument ? s.doc : s.excel));
   const sheet = sheets.find((s) => s.name === mapping.sheet) ?? sheets[0];
   const matrix = sheet.matrix;
-  const { lines, usedRows, skipped, excluded, fromOtherColumn } = useMemo(
-    () => applyMapping(matrix, mapping),
-    [matrix, mapping],
+  // Filas que no se han podido leer: la persona puede incluirlas o decir que no son productos
+  const [include, setInclude] = useState<number[]>([]);
+  const [ignored, setIgnored] = useState<number[]>([]);
+  const { lines, usedRows, skipped, excluded, fromOtherColumn, unread: unreadAll } = useMemo(
+    () => applyMapping(matrix, mapping, include),
+    [matrix, mapping, include],
   );
+  const unread = unreadAll.filter((u) => !ignored.includes(u.row));
   // Para comparar con los totales del documento cuentan también las filas quitadas a mano
   const allLines = useMemo(
     () =>
       excluded
-        ? applyMapping(matrix, { ...mapping, excluded: [] }).lines
+        ? applyMapping(matrix, { ...mapping, excluded: [] }, include).lines
         : lines,
-    [matrix, mapping, lines, excluded],
+    [matrix, mapping, lines, excluded, include],
   );
   const iva = useMemo(
-    () => effectiveIva(matrix, mapping, allLines),
-    [matrix, mapping, allLines],
+    () => effectiveIva(matrix, mapping, allLines, unread.length),
+    [matrix, mapping, allLines, unread.length],
   );
   const columnsMissing =
     lines.length === 0 ||
@@ -150,7 +158,7 @@ export default function ColumnMapper({
     [allLines, footerTotals],
   );
   // «Listo» solo si todo cuadra: si no, se pide ayuda (una vez; luego se recuerda)
-  const needsHelp = columnsMissing || check?.kind === "mismatch" || absurd > 0;
+  const needsHelp = columnsMissing || check?.kind === "mismatch" || absurd > 0 || unread.length > 0;
   const [showColumns, setShowColumns] = useState(columnsMissing);
   const final = { ...mapping, pricesWithIva: iva.pricesWithIva };
   const total = lines.reduce((s, l) => s + (l.total ?? 0), 0);
@@ -231,7 +239,14 @@ export default function ColumnMapper({
         {needsHelp && (
           <p className="flex items-start gap-2 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-800">
             <Icon name="alert" className="mt-0.5 h-4 w-4" />
-            {columnsMissing ? (
+            {unread.length > 0 && !columnsMissing ? (
+              <span>
+                <b>
+                  {unread.length} {t("fila(s) parecen productos pero no se han podido leer.")}
+                </b>{" "}
+                {t("Mira abajo cuáles son. Mientras falten, la suma no cuadra y no se toca el IVA.")}
+              </span>
+            ) : columnsMissing ? (
               <span>
                 <b>{t("Hay columnas que no he reconocido.")}</b>{" "}
                 {t(
@@ -312,6 +327,39 @@ export default function ColumnMapper({
               ? `${t("Cuadra con el total del documento")} (${formatEur(check.kind === "base" ? check.base : check.final)})`
               : `${t("No cuadra con el total del documento")} (${formatEur(check.final)}). ${t("Revisa las columnas de cantidad y precio.")}`}
           </p>
+        )}
+
+        {/* Filas que no se han podido leer: qué son y qué hacer con ellas */}
+        {unread.length > 0 && (
+          <div className="space-y-2 rounded-xl bg-amber-50 p-3 ring-1 ring-amber-200">
+            <p className="flex items-start gap-2 font-bold text-amber-900">
+              <Icon name="alert" className="mt-0.5" />
+              {t("La suma no cuadra por")} {unread.length} {t("fila(s) que no se han podido leer")}
+            </p>
+            <ul className="space-y-2">
+              {unread.map((u) => (
+                <li key={u.row} className="rounded-xl bg-white p-3 ring-1 ring-amber-100">
+                  <div className="text-xs font-semibold text-slate-400">
+                    {t("Fila")} {u.row + 1}
+                  </div>
+                  <div className="break-words text-sm font-semibold">{u.text}</div>
+                  <div className="text-xs text-amber-800">
+                    {u.reason === "sin_numeros"
+                      ? t("No tiene cantidad ni precio en las columnas elegidas.")
+                      : t("No tiene nombre ni código en las columnas elegidas.")}
+                  </div>
+                  <div className="mt-2 grid grid-cols-2 gap-2">
+                    <button type="button" className="btn-primary py-3" onClick={() => setInclude([...include, u.row])}>
+                      <Icon name="plus" /> {t("Incluir")}
+                    </button>
+                    <button type="button" className="btn-secondary py-3" onClick={() => setIgnored([...ignored, u.row])}>
+                      <Icon name="x" /> {t("No es un producto")}
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
 
         {/* Avisos */}

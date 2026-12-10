@@ -163,8 +163,29 @@ function inferFromParsed(matrix: string[][]): ExcelMapping["columns"] {
   return columns;
 }
 
-/** Filas de totales, base imponible, IVA… (no son productos) */
-const TOTALS_RE = /(^|\s)(total|sub ?total|suma|base imponible|i\.?v\.?a\.?|recargo|descuento global|合计|总计|小计)(\s|:|$)/i;
+/** Filas de totales, base imponible, IVA… (no son productos ni cuentan como línea) */
+const TOTALS_RE = /(^|\s)(total|sub ?total|suma( y sigue)?|base imponible|i\.?v\.?a\.?|recargo|合计|总计|小计)(\s|:|$)/i;
+/** Gastos que el proveedor suma al total: portes, envases, embalaje… (cuentan en el total) */
+const CHARGE_RE = /(^|\s)(portes?|transporte|env[ií]o|envases?|embalajes?|gastos|palets?|运费|包装费)(\s|:|$)/i;
+/** Descuentos y abonos del albarán (restan del total) */
+const DISCOUNT_RE = /(^|\s)(descuento|dto\.? ?(p\.? ?p|pronto|global|comercial)|pronto pago|rappel|abono|bonificaci[oó]n|折扣|优惠)/i;
+/** Título de la columna «unidades por caja» */
+const PER_BOX_RE = /(u(ds|nid(ades)?)?\.?\s*(\/|x|por|p\/)\s*(caja|bulto|pack|paq))|unid\w*\s+caja|每箱|装箱|箱规/i;
+/**
+ * Excel guarda los códigos como número y quita los ceros de delante (036000291452 → 36000291452).
+ * Si poniéndolos sale un código de barras válido, se ponen.
+ */
+export function restoreLeadingZeros(code: string): string {
+  if (!/^\d{6,13}$/.test(code) || looksLikeBarcode(code)) return code;
+  for (const len of [8, 12, 13]) if (len > code.length && len - code.length <= 2 && looksLikeBarcode(code.padStart(len, "0"))) return code.padStart(len, "0");
+  return code;
+}
+
+/** «1.000» en la columna de cantidad casi siempre son mil (punto de miles), no uno */
+const thousands = (raw: string) => (/^\d{1,3}(\.\d{3})+$/.test(raw.trim()) ? Number(raw.trim().replace(/\./g, "")) : null);
+
+/** Código del proveedor (no de barras): letras y números, sin espacios raros */
+const INTERNAL_CODE_RE = /^[a-z0-9][a-z0-9./_-]{1,24}$/i;
 
 /** Clave de una fila para recordar que se quitó: código|nombre */
 export const lineKey = (l: { ean: string; ref?: string; description: string }) => `${l.ean || l.ref || ""}|${l.description}`;
@@ -180,6 +201,15 @@ export function cleanName(name: string): string {
   return n || name.trim();
 }
 
+/** Una fila que parece de producto pero no se ha podido leer (no se ha importado) */
+export interface UnreadRow {
+  /** Índice de la fila en la hoja (0 = primera) */
+  row: number;
+  /** Texto de la fila, para enseñarlo */
+  text: string;
+  reason: "sin_numeros" | "sin_nombre";
+}
+
 export interface MappedResult {
   lines: ParsedLine[];
   /** Filas de la hoja que se han usado como línea (para marcarlas en la vista previa) */
@@ -190,12 +220,24 @@ export interface MappedResult {
   excluded: number;
   /** Filas cuyo código de barras se ha tomado de otra columna */
   fromOtherColumn: number;
+  /**
+   * Filas que parecen productos pero no se han podido leer. Mientras haya alguna, la suma no
+   * es de fiar: no se decide el IVA con ella y se avisa a la persona.
+   */
+  unread: UnreadRow[];
 }
 
-/** Aplica el mapeo: cada fila con datos de producto debajo de los títulos es una línea. */
-export function applyMapping(matrix: string[][], m: ExcelMapping): MappedResult {
+const rowText = (r: string[]) => r.map((c) => c.trim()).filter(Boolean).join(" · ");
+
+/**
+ * Aplica el mapeo: cada fila con datos de producto debajo de los títulos es una línea.
+ * `include`: filas que no se habían podido leer y que la persona ha pedido incluir igualmente.
+ */
+export function applyMapping(matrix: string[][], m: ExcelMapping, include: number[] = []): MappedResult {
   const lines: ParsedLine[] = [];
   const usedRows = new Set<number>();
+  const unread: UnreadRow[] = [];
+  const forced = new Set(include);
   let skipped = 0;
   let excluded = 0;
   let fromOtherColumn = 0;
@@ -205,15 +247,25 @@ export function applyMapping(matrix: string[][], m: ExcelMapping): MappedResult 
   // Las de cajas/paquetes van al final.
   const mapped = new Set(Object.values(m.columns));
   const headerCells = m.headerRow >= 0 ? (matrix[m.headerRow] ?? []) : [];
+  const headerKey = headerCells.map((c) => normalizeText(c)).join("|");
+  const perBoxCol = headerCells.findIndex((c, i) => !mapped.has(i) && PER_BOX_RE.test(c));
   const altEan = [...barcodeCounts(matrix.slice(m.headerRow + 1)).entries()]
     .filter(([c]) => !mapped.has(c))
     .sort((a, b) => Number(PACK_RE.test(headerCells[a[0]] ?? "")) - Number(PACK_RE.test(headerCells[b[0]] ?? "")) || b[1] - a[1])
     .map(([c]) => c);
+  // Después de una fila de totales viene el pie (datos del banco, sumas…), salvo que vuelva a
+  // haber productos (albaranes de varias páginas con «suma y sigue»).
+  let inFooter = false;
   for (let i = m.headerRow + 1; i < matrix.length; i++) {
     const r = matrix[i];
     if (!r || r.every((c) => !c.trim())) continue;
+    // Títulos repetidos en cada página
+    if (headerKey && r.map((c) => normalizeText(c)).join("|") === headerKey) {
+      inFooter = false;
+      continue;
+    }
     const rawEan = get(r, "ean");
-    let ean = cleanBarcode(rawEan);
+    let ean = restoreLeadingZeros(cleanBarcode(rawEan));
     let otherColumn = false;
     if (!looksLikeBarcode(ean)) {
       const alt = altEan.map((c) => cleanBarcode(r[c] ?? "")).find((v) => looksLikeBarcode(v));
@@ -222,18 +274,100 @@ export function applyMapping(matrix: string[][], m: ExcelMapping): MappedResult 
         otherColumn = true;
       }
     }
-    const ref = get(r, "ref");
+    let ref = get(r, "ref");
+    const warnings: string[] = [];
+    const barcode = looksLikeBarcode(ean);
+    if (barcode) inFooter = false;
+    if (ean && !barcode) {
+      if (/e\+\d+$/i.test(rawEan) || /^\d[\d.,]*e\+?\d+$/i.test(rawEan)) {
+        // «8,41E+12»: Excel ha guardado el código como número y se han perdido cifras
+        warnings.push("Código de barras dañado por Excel (pide el archivo original)");
+        ean = "";
+      } else if (INTERNAL_CODE_RE.test(ean) && (!/^\d+$/.test(ean) || ean.length < 8)) {
+        // Código interno del proveedor (p. ej. «TA0329»): va como referencia, no se tira la fila
+        if (!ref) ref = ean;
+        ean = "";
+      }
+    }
     const rawDescription = get(r, "description");
-    const description = rawDescription ? cleanName(rawDescription) : "";
+    let description = rawDescription ? cleanName(rawDescription) : "";
     let qty = parseNumber(get(r, "qty"));
     let price = parseNumber(get(r, "price"));
     const discount = parseDiscount(get(r, "discount"));
     let total = parseNumber(get(r, "total"));
-    const isTotals = !looksLikeBarcode(ean) && r.some((c) => TOTALS_RE.test(normalizeText(c)));
+    const texts = r.map((c) => normalizeText(c));
+    const numbers = r.map((c) => parseNumber(c)).filter((n): n is number => n != null);
     const hasNumbers = qty != null || price != null || total != null;
-    if (isTotals || !hasNumbers || (!ean && !ref && !description)) {
+
+    if (!barcode && texts.some((c) => TOTALS_RE.test(c))) {
+      skipped++;
+      inFooter = true;
+      continue;
+    }
+    // Portes, envases y descuentos: cuentan en el total, así que se conservan como línea
+    // (solo si no traen una cantidad de verdad: «Envase cristal 1L × 12» es un producto)
+    const single = qty == null || qty === 1;
+    const isCharge = !barcode && single && texts.some((c) => CHARGE_RE.test(c));
+    const isDiscount = !barcode && single && !isCharge && texts.some((c) => DISCOUNT_RE.test(c));
+    if (isCharge || isDiscount) {
+      let amount = total ?? (qty != null && price != null ? qty * price : (price ?? numbers.pop() ?? null));
+      if (amount == null || amount === 0) {
+        skipped++;
+        continue;
+      }
+      if (isDiscount && amount > 0) amount = -amount;
+      amount = round(amount);
+      if (!description) description = rowText(r.filter((c) => parseNumber(c) == null)) || (isCharge ? "Portes" : "Descuento");
+      lines.push({
+        ean: "",
+        ref,
+        description,
+        qty: 1,
+        price: amount,
+        discount: null,
+        total: amount,
+        warnings: [isCharge ? "Portes o envases: cuenta en el total" : "Descuento del albarán: resta del total"],
+      });
+      usedRows.add(i);
+      continue;
+    }
+    if (inFooter && !forced.has(i)) {
       skipped++;
       continue;
+    }
+
+    if (!hasNumbers || (!ean && !ref && !description)) {
+      // ¿Parece un producto que no se ha podido leer? (texto y números, pero no en sus columnas)
+      const hasText = r.some((c) => c.trim() && parseNumber(c) == null);
+      const looksProduct = hasNumbers ? !ean && !ref && !description : hasText && numbers.length > 0 && (!!description || !!ref || !!ean);
+      if (looksProduct && forced.has(i)) {
+        const amount = total ?? numbers[numbers.length - 1];
+        description = description || rowText(r.filter((c) => parseNumber(c) == null));
+        qty = qty ?? (numbers.length >= 2 ? numbers[0] : 1);
+        total = amount;
+        price = price ?? (qty ? round(amount / qty, 4) : amount);
+        warnings.push("Revisa esta fila: no se ha podido leer sola");
+      } else {
+        if (looksProduct) unread.push({ row: i, text: rowText(r), reason: hasNumbers ? "sin_nombre" : "sin_numeros" });
+        else skipped++;
+        continue;
+      }
+    }
+    // «1.000» unidades: si con mil cuadra el importe y con uno no, son mil
+    const qtyK = thousands(get(r, "qty"));
+    if (qtyK != null && qty != null && price != null && total != null) {
+      const f = 1 - (discount ?? 0) / 100;
+      if (Math.abs(qty * price * f - total) > 0.05 && Math.abs(qtyK * price * f - total) <= Math.max(0.05, Math.abs(total) * 0.01)) qty = qtyK;
+    }
+    // Cantidad en cajas: si cuadra multiplicando por las unidades de cada caja, se pasa a unidades
+    if (perBoxCol >= 0 && qty != null && price != null && total != null) {
+      const perBox = parseNumber(r[perBoxCol]);
+      const f = 1 - (discount ?? 0) / 100;
+      const tol = Math.max(0.05, Math.abs(total) * 0.01);
+      if (perBox && perBox > 1 && Math.abs(qty * price * f - total) > tol && Math.abs(qty * perBox * price * f - total) <= tol) {
+        qty = round(qty * perBox, 3);
+        warnings.push("Cantidad: cajas × unidades por caja");
+      }
     }
     if (total == null && qty != null && price != null) total = round(qty * price * (1 - (discount ?? 0) / 100));
     if (price == null && qty && total != null) price = round(total / qty / (1 - (discount ?? 0) / 100), 4);
@@ -243,24 +377,24 @@ export function applyMapping(matrix: string[][], m: ExcelMapping): MappedResult 
       continue;
     }
     if (otherColumn) fromOtherColumn++;
-    const warnings: string[] = [];
     if (otherColumn) warnings.push("Código tomado de otra columna");
-    if (!ean) warnings.push("Sin código de barras");
+    if (!ean) warnings.push(ref ? "Sin código de barras (tiene código del proveedor)" : "Sin código de barras");
     else if (!looksLikeBarcode(ean)) warnings.push("Código de barras dudoso");
     if (qty == null) warnings.push("Falta la cantidad");
     if (price == null) warnings.push("Falta el precio");
+    if ((total ?? 0) < 0 || (qty ?? 0) < 0) warnings.push("Devolución (importe negativo)");
     if (qty != null && price != null && total != null && Math.abs(qty * price * (1 - (discount ?? 0) / 100) - total) > Math.max(0.05, Math.abs(total) * 0.02))
       warnings.push("Cantidad × precio no coincide con el importe");
     lines.push({ ean, ref, description, qty, price, discount, total, warnings });
     usedRows.add(i);
   }
-  return { lines, usedRows, skipped, excluded, fromOtherColumn };
+  return { lines, usedRows, skipped, excluded, fromOtherColumn, unread };
 }
 
 // ---------------------------------------------------------------------------
 // ¿Los precios llevan IVA? (mismas reglas que el conversor de proveedores)
 
-export type IvaReason = "iva_sin" | "iva_con" | "iva_total" | "iva_def" | "dto_iva" | "header_con";
+export type IvaReason = "iva_sin" | "iva_con" | "iva_total" | "iva_def" | "no_cuadra" | "dto_iva" | "header_con";
 
 const numbersIn = (v: string): number[] => {
   const n = parseNumber(v);
@@ -275,7 +409,9 @@ const numbersIn = (v: string): number[] => {
  * - la suma coincide con un «Total» y el archivo no habla de IVA → se dejan como están
  * - el «descuento» es ~17,3 % en todas las filas → en realidad es el IVA (precio con IVA)
  * - el título del precio dice «con IVA» / «含税» → precio con IVA
- * - si no, se suma el IVA por defecto.
+ * - hay un total en el archivo pero la suma no cuadra ni con IVA ni sin él → no se suma nada y se
+ *   avisa (casi siempre falta alguna fila o una columna está mal: sumar el IVA sería adivinar)
+ * - si el archivo no tiene totales, se suma el IVA por defecto.
  */
 export function decideIva(matrix: string[][], m: ExcelMapping, lines: ParsedLine[]): { pricesWithIva: boolean; reason: IvaReason } {
   const rate = 1 + m.ivaRate / 100;
@@ -306,17 +442,31 @@ export function decideIva(matrix: string[][], m: ExcelMapping, lines: ParsedLine
       if (!ns.length) for (let k = c + 1; k < r.length; k++) if (r[k]) { ns = numbersIn(r[k]); break; }
       totals.push(...ns);
     });
-  if (!talksIva) for (const S of sums) if (totals.some((n) => Math.abs(n - S) <= 0.005 * S)) return { pricesWithIva: true, reason: "iva_total" };
+  if (!talksIva) for (const S of sums) if (totals.some((n) => Math.abs(n - S) <= Math.max(0.05, 0.005 * S))) return { pricesWithIva: true, reason: "iva_total" };
+  if (totals.length) return { pricesWithIva: true, reason: "no_cuadra" };
   return { pricesWithIva: false, reason: "iva_def" };
 }
 
-/** IVA que se usa al final: lo elegido por la persona o, en «auto», lo que decide la app */
-export function effectiveIva(matrix: string[][], m: ExcelMapping, lines: ParsedLine[]): { pricesWithIva: boolean; reason: IvaReason | "user_si" | "user_no" | "ia_con" | "ia_sin" } {
+/**
+ * IVA que se usa al final:
+ * 1. Lo que eligió la persona para este proveedor («sí» / «no»): siempre manda.
+ * 2. Si hay filas que no se han podido leer, la suma no es de fiar: no se decide con ella (no se
+ *    suma el IVA) y la pantalla avisa de qué filas faltan.
+ * 3. Si no, lo que decide la app con los totales (o lo que leyó la IA, si no hay totales).
+ */
+export function effectiveIva(
+  matrix: string[][],
+  m: ExcelMapping,
+  lines: ParsedLine[],
+  unreadRows = 0,
+): { pricesWithIva: boolean; reason: IvaReason | "user_si" | "user_no" | "ia_con" | "ia_sin" | "incompleto" } {
   if (m.ivaMode === "si") return { pricesWithIva: false, reason: "user_si" };
   if (m.ivaMode === "no") return { pricesWithIva: true, reason: "user_no" };
+  if (unreadRows > 0) return { pricesWithIva: m.aiPricesWithIva ?? true, reason: "incompleto" };
   const decided = decideIva(matrix, m, lines);
-  // Sin totales con los que comparar, vale más lo que ha leído la IA en el documento
-  if (decided.reason === "iva_def" && m.aiPricesWithIva != null) return { pricesWithIva: m.aiPricesWithIva, reason: m.aiPricesWithIva ? "ia_con" : "ia_sin" };
+  // Sin totales con los que comparar (o si no cuadran), vale más lo que ha leído la IA en el documento
+  if ((decided.reason === "iva_def" || decided.reason === "no_cuadra") && m.aiPricesWithIva != null)
+    return { pricesWithIva: m.aiPricesWithIva, reason: m.aiPricesWithIva ? "ia_con" : "ia_sin" };
   return decided;
 }
 

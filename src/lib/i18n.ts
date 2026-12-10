@@ -324,6 +324,23 @@ const ZH: Record<string, string> = {
   "¿De qué proveedor es?": "是哪个供应商的？",
   "No lo sé (que lo detecte la app)": "不知道（让应用自动识别）",
   "Se usará lo guardado de este proveedor, sin IA.": "将使用该供应商已保存的设置，不用 AI。",
+  "fila(s) parecen productos pero no se han podido leer.": "行看起来是商品，但没能读出来。",
+  "Mira abajo cuáles son. Mientras falten, la suma no cuadra y no se toca el IVA.": "在下面看是哪些行。缺这些行时，总数对不上，不会改动增值税。",
+  "La suma no cuadra por": "总数对不上，因为有",
+  "fila(s) que no se han podido leer": "行没能读出来",
+  "No tiene cantidad ni precio en las columnas elegidas.": "选定的列里没有数量和价格。",
+  "No tiene nombre ni código en las columnas elegidas.": "选定的列里没有名称和编号。",
+  "Incluir": "加进去",
+  "No es un producto": "不是商品",
+  "Código de barras dañado por Excel (pide el archivo original)": "条码被 Excel 弄坏了（请向供应商要原文件）",
+  "Revisa esta fila: no se ha podido leer sola": "请检查这一行：没能自动读出",
+  "Cantidad: cajas × unidades por caja": "数量：箱数 × 每箱件数",
+  "Devolución (importe negativo)": "退货（金额为负）",
+  "Portes o envases: cuenta en el total": "运费或包装：计入总额",
+  "Descuento del albarán: resta del total": "送货单折扣：从总额中减去",
+  "Sin código de barras (tiene código del proveedor)": "没有条码（有供应商编号）",
+  "La suma no cuadra con el total del archivo (ni con IVA ni sin él): no se suma el IVA. Revisa las columnas o elige abajo.": "总数和文件里的总额对不上（含税不含税都不对）：不加增值税。请检查列，或在下面选择。",
+  "Hay filas que no se han podido leer: la suma no es de fiar y no se suma el IVA. Arregla esas filas o elige abajo.": "有些行没能读出来：总数不可靠，不加增值税。请处理这些行，或在下面选择。",
 };
 
 const KEY = "lang";

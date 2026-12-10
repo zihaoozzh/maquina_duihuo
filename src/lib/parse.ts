@@ -91,7 +91,7 @@ export const LINE_HEADER_MATCHERS: Record<LineField, Matcher[]> = {
   discount: [(h) => (/[+]/.test(h) ? 0 : kw(["dtos", "dto", "dto.", "descuento", "% desc", "desc.%", "desc %", "%dto", "折扣"], 3)(h))],
   total: [(h) => (/[+]/.test(h) ? 0 : kw(["importe", "imp", "total", "neto", "subtotal", "amount", "金额", "合计"], 3)(h))],
   // Precio ya con descuento (y a veces impuestos): "Precio+DTO", "Precio IVA+DT", "Pre.F"…
-  net: [kw(["precio+dto", "precio + dto", "precio dto", "precio iva+dt", "iva+dt", "pre.f", "precio final", "precio neto", "civa", "c.iva"], 4)],
+  net: [kw(["precio+dto", "precio + dto", "precio dto", "precio iva+dt", "iva+dt", "pre.f", "precio final", "precio neto", "civa", "c.iva", "precio con iva", "precio c/iva", "precio iva incl"], 4)],
   // Segunda columna de descripción (p.ej. «Local Descripción» en español junto a la china)
   description2: [(h) => (/(^|[^a-z])(cod|codigo|ref)([^a-z]|$)/.test(h) ? 0 : kw(["local descripcion", "descripcion local", "descripcion espanol", "descripcion es", "nombre local"], 4)(h))],
 };

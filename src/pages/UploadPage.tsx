@@ -138,7 +138,8 @@ export default function UploadPage() {
   // columnas; si no, si la suma cuadra tal cual con el total del documento, se propone que los precios
   // ya llevan IVA. Se puede cambiar aquí o después en el albarán.
   const [pricingEdit, setPricingEdit] = useState<Pricing | null>(null);
-  const suggestedWithIva = excelChoice ? !!excelChoice.mapping.pricesWithIva : check?.kind === "final" && !check.withIva;
+  // Si la suma no cuadra (falta alguna fila o hay algo mal leído), no se suma el IVA por adivinar.
+  const suggestedWithIva = excelChoice ? !!excelChoice.mapping.pricesWithIva : check?.kind === "mismatch" || (check?.kind === "final" && !check.withIva);
   const pricing: Pricing = pricingEdit ?? { pricesWithIva: suggestedWithIva, ivaRate: excelChoice?.mapping.ivaRate ?? 21, discountOff: false };
 
   async function onFiles(list: FileList | File[] | null | undefined) {
