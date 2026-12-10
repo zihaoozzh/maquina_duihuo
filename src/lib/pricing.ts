@@ -3,8 +3,12 @@
  * sincronizan, para que todos los dispositivos vean lo mismo):
  *  - `pricesWithIva`: los precios del albarán ya llevan IVA (no se suma).
  *  - `ivaRate`: tipo de IVA en % (por defecto 21; 0 = no se añade IVA).
- *  - `discountOff`: no aplicar el descuento → precio de lista × cantidad. Con el descuento
- *    aplicado (por defecto) se usa el neto: el importe de la línea tal como viene en el documento.
+ *  - `discountOff`: obsoleto, se ignora.
+ *
+ * Regla: el PRECIO UNITARIO de cada línea es siempre el de lista (sin descuento); con IVA se muestra
+ * sumándolo si hace falta. El descuento solo cuenta en los IMPORTES (línea y total), que sirven para
+ * comprobar que la suma cuadra con el total del documento. Cada línea guarda su propio descuento,
+ * así que al juntar albaranes con descuentos distintos no hay que recordar nada más.
  */
 import { round } from "./num";
 
@@ -36,16 +40,17 @@ export function netUnit(l: PricedLine): number | null {
   return l.price * (1 - (l.discount ?? 0) / 100);
 }
 
-/** Precio unitario según el ajuste de descuento (tal como está en el albarán: con o sin IVA). */
-export function unitPrice(l: PricedLine, p: Pricing): number | null {
-  if (p.discountOff) return l.price;
-  const n = netUnit(l);
-  return n == null ? null : round(n, 4);
+/** Precio unitario SIN descuento (tal como está en el albarán: con o sin IVA). */
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+export function unitPrice(l: PricedLine, _p?: Pricing): number | null {
+  if (l.price != null) return l.price;
+  if (l.total != null && l.qty) return round(l.total / l.qty / (1 - (l.discount ?? 0) / 100), 4);
+  return null;
 }
 
-/** Importe de la línea según el ajuste de descuento. */
-export function lineAmount(l: PricedLine, p: Pricing): number {
-  if (p.discountOff) return l.qty != null && l.price != null ? l.qty * l.price : (l.total ?? 0);
+/** Importe de la línea CON descuento (solo para comprobar el total). */
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+export function lineAmount(l: PricedLine, _p?: Pricing): number {
   if (l.total != null) return l.total;
   return l.qty != null && l.price != null ? l.qty * l.price * (1 - (l.discount ?? 0) / 100) : 0;
 }
@@ -68,5 +73,5 @@ export function withoutVat(n: number | null | undefined, p: Pricing): number | n
 export const pricingOf = (d: Pricing | undefined | null): Pricing => ({
   pricesWithIva: !!d?.pricesWithIva,
   ivaRate: d?.ivaRate ?? DEFAULT_IVA_RATE,
-  discountOff: !!d?.discountOff,
+  discountOff: false,
 });
