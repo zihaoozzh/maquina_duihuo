@@ -23,7 +23,7 @@ export interface DeliveryDoc {
   pricesWithIva?: boolean;
   /** Tipo de IVA en % (por defecto 21; 0 = no se añade IVA) */
   ivaRate?: number;
-  /** true = sin aplicar el descuento (precio de lista); por defecto se usa el precio neto */
+  /** Obsoleto: siempre false (el precio unitario es siempre sin descuento) */
   discountOff?: boolean;
   /** 1 = cambios pendientes de subir a la base de datos compartida */
   dirty?: number;
@@ -121,6 +121,24 @@ db.version(4)
       }),
   );
 
+// v5: el precio unitario es siempre sin descuento; el ajuste «sin descuento» ya no existe.
+db.version(5)
+  .stores({
+    docs: "id, createdAt, date, supplier, dirty",
+    lines: "id, docId, key, ref, dirty",
+    catalog: "key, ref, name",
+    meta: "key",
+    tombstones: "id",
+  })
+  .upgrade((tx) =>
+    tx
+      .table("docs")
+      .toCollection()
+      .modify((d: DeliveryDoc) => {
+        if (d.discountOff) Object.assign(d, { discountOff: false, dirty: 1, rev: Date.now() * 1000 });
+      }),
+  );
+
 let revCounter = 0;
 /** Marca un registro como modificado en este móvil (pendiente de subir). */
 export const touched = () => ({ dirty: 1, rev: Date.now() * 1000 + (revCounter++ % 1000) });
@@ -190,7 +208,7 @@ export function mergedPricing(docs: Pick<DeliveryDoc, "pricesWithIva" | "ivaRate
   return {
     pricesWithIva: docs.every((d) => !!d.pricesWithIva),
     ivaRate: docs[0]?.ivaRate ?? 21,
-    discountOff: docs.every((d) => !!d.discountOff),
+    discountOff: false,
   };
 }
 

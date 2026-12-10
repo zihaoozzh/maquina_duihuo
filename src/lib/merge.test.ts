@@ -19,9 +19,8 @@ describe("mergedMeta", () => {
 });
 
 describe("mergedPricing", () => {
-  it("el descuento solo queda desactivado si lo estaba en todos", () => {
-    expect(mergedPricing([{ discountOff: true, ivaRate: 21 }, { discountOff: false }]).discountOff).toBe(false);
-    expect(mergedPricing([{ discountOff: true }, { discountOff: true }]).discountOff).toBe(true);
+  it("el descuento nunca se desactiva", () => {
+    expect(mergedPricing([{ discountOff: true, ivaRate: 21 }, { discountOff: true }]).discountOff).toBe(false);
   });
   it("«ya lleva IVA» solo si todos lo llevan", () => {
     expect(mergedPricing([{ pricesWithIva: true }, { pricesWithIva: false }]).pricesWithIva).toBe(false);

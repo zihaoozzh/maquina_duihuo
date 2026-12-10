@@ -140,15 +140,6 @@ export default function DocDetailPage() {
         </div>
       </div>
 
-      {doc.number.includes(" + ") && pricing.discountOff && lines.some((l) => l.discount) && (
-        <div className="card space-y-2 border-amber-300 bg-amber-50">
-          <p className="text-sm">{t("Este albarán unido está sin descuento: el total no coincide con los documentos.")}</p>
-          <button type="button" className="btn-primary w-full" onClick={() => void updatePricing(doc.id, { ...pricing, discountOff: false } as Required<typeof pricing>)}>
-            {t("Aplicar descuento")}
-          </button>
-        </div>
-      )}
-
       <button type="button" className="btn-secondary w-full" onClick={() => setShowPricing(!showPricing)}>
         ⚙ {t("Ajustes de precios")}
       </button>
@@ -216,7 +207,7 @@ export default function DocDetailPage() {
                       {t("Precio unitario con IVA")}: <b className="text-blue-700">{formatEur(withVat(unitPrice(l, pricing), pricing))}</b>
                     </span>
                   )}
-                  {l.discount && !pricing.discountOff ? (
+                  {l.discount ? (
                     <span>
                       {t("Dto %")}: {l.discount}
                     </span>

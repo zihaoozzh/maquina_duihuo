@@ -88,7 +88,7 @@ export default function ProductInfo({ code }: { code: string }) {
                     <span>
                       {t("Precio unitario con IVA")}: <b className="text-blue-700">{formatEur(withVat(unitPrice(l, pricingOf(l.doc)), pricingOf(l.doc)))}</b>
                     </span>
-                    {l.discount && !l.doc?.discountOff ? <span>{t("Dto %")}: {l.discount}</span> : null}
+                    {l.discount ? <span>{t("Dto %")}: {l.discount}</span> : null}
                     <span>
                       {t("Importe")}: {formatEur(l.total)}
                     </span>

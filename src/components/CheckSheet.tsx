@@ -52,7 +52,7 @@ export default function CheckSheet({ line, pricing, onConfirm, onUncheck, onClos
                 {t("Precio unitario con IVA")}: <b>{formatEur(withVat(unitPrice(line, pricing), pricing))}</b>
               </div>
             )}
-            {line.discount && !pricing.discountOff ? (
+            {line.discount ? (
               <div className="text-xs text-slate-500">
                 {t("Dto %")}: {line.discount}
               </div>
