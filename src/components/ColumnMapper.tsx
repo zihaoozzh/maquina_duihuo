@@ -19,6 +19,9 @@ import { t } from "../lib/i18n";
 import type { ParsedLine } from "../lib/parse";
 import Icon from "./Icon";
 import type { MapSource } from "../lib/importer";
+import { useLiveQuery } from "dexie-react-hooks";
+import { applySupplierMapping, listSuppliers } from "../lib/suppliers";
+import { supplierKey } from "../lib/excelMapping";
 
 export const FIELD_LABEL: Record<MapField, string> = {
   ean: "Código de barras",
@@ -115,6 +118,10 @@ export default function ColumnMapper({
   const [src, setSrc] = useState(source);
   const [forgotten, setForgotten] = useState(false);
   const [meta, setMeta] = useState(initialMeta);
+  // Proveedores guardados: se pueden elegir de la lista y, si tienen columnas guardadas, se aplican
+  const suppliers = useLiveQuery(listSuppliers, []);
+  const typed = supplierKey(meta.supplier);
+  const known = suppliers?.find((s) => s.id === typed && (fromDocument ? s.doc : s.excel));
   const sheet = sheets.find((s) => s.name === mapping.sheet) ?? sheets[0];
   const matrix = sheet.matrix;
   const { lines, usedRows, skipped, excluded, fromOtherColumn } = useMemo(
@@ -650,9 +657,33 @@ export default function ColumnMapper({
           <label className="label">{t("Proveedor")}</label>
           <input
             className="input"
+            list="proveedores-guardados"
             value={meta.supplier}
             onChange={(e) => setMeta({ ...meta, supplier: e.target.value })}
           />
+          <datalist id="proveedores-guardados">
+            {suppliers?.map((s) => (
+              <option key={s.id} value={s.name} />
+            ))}
+          </datalist>
+          {known && src !== "recordado" && (
+            <button
+              type="button"
+              className="btn-secondary mt-2 w-full"
+              onClick={() => {
+                const saved = fromDocument ? known.doc! : known.excel!;
+                setMapping(
+                  fromDocument
+                    ? { ...mapping, ivaMode: saved.mapping.ivaMode ?? "auto", ivaRate: saved.mapping.ivaRate, excluded: saved.mapping.excluded ?? [] }
+                    : applySupplierMapping(saved.mapping, auto, sheets.map((x) => x.name)),
+                );
+                setMeta({ ...meta, supplier: known.name });
+                setSrc("recordado");
+              }}
+            >
+              <Icon name="truck" /> {t("Usar lo guardado de este proveedor")}
+            </button>
+          )}
         </div>
         <div className="grid grid-cols-2 gap-2">
           <div>

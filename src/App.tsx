@@ -11,6 +11,8 @@ const DocsPage = lazy(() => import("./pages/DocsPage"));
 const DocDetailPage = lazy(() => import("./pages/DocDetailPage"));
 const CatalogPage = lazy(() => import("./pages/CatalogPage"));
 const SettingsPage = lazy(() => import("./pages/SettingsPage"));
+const SuppliersPage = lazy(() => import("./pages/SuppliersPage"));
+const SupplierPage = lazy(() => import("./pages/SupplierPage"));
 
 export default function App() {
   useLang(); // volver a pintar al cambiar de idioma
@@ -25,6 +27,8 @@ export default function App() {
           <Route path="/albaranes" element={<DocsPage />} />
           <Route path="/albaranes/:id" element={<DocDetailPage />} />
           <Route path="/productos" element={<CatalogPage />} />
+          <Route path="/proveedores" element={<SuppliersPage />} />
+          <Route path="/proveedores/:id" element={<SupplierPage />} />
           <Route path="/ajustes" element={<SettingsPage />} />
           <Route path="*" element={<HomePage />} />
         </Routes>

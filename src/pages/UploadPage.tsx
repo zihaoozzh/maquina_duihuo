@@ -17,6 +17,8 @@ import { prepareAiDocument, prepareExcel, type ExcelRead } from "../lib/importer
 import { aiAvailable, askAiDocument } from "../lib/ai";
 import type { ParsedLine } from "../lib/parse";
 import { takeSharedFile } from "../lib/shared";
+import { listSuppliers, type Supplier } from "../lib/suppliers";
+import { useLiveQuery } from "dexie-react-hooks";
 
 type Step =
   | { kind: "pick" }
@@ -25,9 +27,9 @@ type Step =
   | { kind: "review" };
 
 /** Excel: se usa lo recordado del proveedor; si es nuevo, la IA propone las columnas. */
-async function readExcel(file: File, useAi: boolean): Promise<ExcelRead> {
+async function readExcel(file: File, useAi: boolean, supplier?: Supplier): Promise<ExcelRead> {
   const { readSheets } = await import("../lib/excel");
-  return prepareExcel(readSheets(await file.arrayBuffer()), { useAi });
+  return prepareExcel(readSheets(await file.arrayBuffer()), { useAi, supplier });
 }
 
 /** PDF con texto leído sin IA (null si es escaneado: no tiene texto) */
@@ -107,6 +109,10 @@ export default function UploadPage() {
   const [saving, setSaving] = useState(false);
   /** Excel importado con columnas elegidas: su IVA y el mapeo para recordarlo al guardar */
   const [excelChoice, setExcelChoice] = useState<{ mapping: ExcelMapping; matrix: string[][]; original: ParsedLine[]; fromDocument?: boolean } | null>(null);
+  /** Proveedor elegido antes de abrir el archivo (si ya está guardado, se usan sus columnas sin IA) */
+  const suppliers = useLiveQuery(listSuppliers, []);
+  const [supplierId, setSupplierId] = useState(() => params.get("proveedor") ?? "");
+  const chosen = suppliers?.find((s) => s.id === supplierId);
   /** ¿Se puede usar la IA? (activada en Ajustes, con sesión e internet) */
   async function allowAi(): Promise<boolean> {
     return aiAvailable();
@@ -119,7 +125,7 @@ export default function UploadPage() {
     const doc = await askAiDocument(file, kind);
     if (!doc) return false;
     setNotice("");
-    setStep({ kind: "map", excel: await prepareAiDocument(doc) });
+    setStep({ kind: "map", excel: await prepareAiDocument(doc, chosen?.name) });
     return true;
   }
 
@@ -145,7 +151,8 @@ export default function UploadPage() {
       const kind = kindOf(picked[0]);
       if (kind === "excel") {
         setNotice("");
-        setStep({ kind: "map", excel: await readExcel(picked[0], await allowAi()) });
+        // Proveedor elegido con columnas guardadas: no hace falta la IA
+        setStep({ kind: "map", excel: await readExcel(picked[0], chosen?.excel ? false : await allowAi(), chosen) });
         return;
       }
       if (kind === "photo" && (await tryAiDocument(picked[0], "photo"))) return;
@@ -160,7 +167,7 @@ export default function UploadPage() {
       setNotice(notice);
       setFooter({ totals: doc.footerTotals, adjustments: doc.adjustments });
       setLines(doc.lines.length ? doc.lines.map(toEditable) : [emptyLine()]);
-      setMeta({ supplier: doc.supplier, number: doc.number, date: doc.date || new Date().toISOString().slice(0, 10) });
+      setMeta({ supplier: chosen?.name || doc.supplier, number: doc.number, date: doc.date || new Date().toISOString().slice(0, 10) });
       setPricingEdit(null);
       setStep({ kind: "review" });
     } catch (e) {
@@ -295,6 +302,26 @@ export default function UploadPage() {
   if (step.kind === "pick") {
     return (
       <div className="space-y-4">
+        {(suppliers?.length ?? 0) > 0 && (
+          <div className="card space-y-2">
+            <label className="label flex items-center gap-1.5" htmlFor="proveedor">
+              <Icon name="truck" className="h-4 w-4" /> {t("¿De qué proveedor es?")}
+            </label>
+            <select id="proveedor" className="input py-3 text-lg" value={supplierId} onChange={(e) => setSupplierId(e.target.value)}>
+              <option value="">{t("No lo sé (que lo detecte la app)")}</option>
+              {suppliers?.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name || t("Sin nombre")}
+                </option>
+              ))}
+            </select>
+            {chosen?.excel && (
+              <p className="flex items-start gap-2 text-sm font-semibold text-emerald-700">
+                <Icon name="check" className="mt-0.5 h-4 w-4" /> {t("Se usará lo guardado de este proveedor, sin IA.")}
+              </p>
+            )}
+          </div>
+        )}
         <div className="card space-y-3 text-center">
           <button
             type="button"

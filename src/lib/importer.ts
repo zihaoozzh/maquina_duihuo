@@ -9,6 +9,7 @@
 import { askAiExcel, sheetFromAiDocument, type AiDocument } from "./ai";
 import { applyMapping, guessMapping, toRows, type ExcelMapping, type Sheet } from "./excelMapping";
 import { findSavedDocChoice, findSavedMapping } from "./mappings";
+import { applySupplierMapping, type Supplier } from "./suppliers";
 import { parseDocument } from "./parse";
 import { checkTotals } from "./totals";
 
@@ -46,7 +47,11 @@ export function scoreMapping(matrix: string[][], mapping: ExcelMapping, footerTo
   return check.kind === "mismatch" ? 1 : 3;
 }
 
-export async function prepareExcel(sheets: Sheet[], options: { useAi: boolean; ask?: typeof askAiExcel }): Promise<ExcelRead> {
+/**
+ * `supplier`: el proveedor que eligió la persona antes de abrir el archivo (sección Proveedores).
+ * Si tiene columnas guardadas se usan directamente: ni se busca por los títulos ni se pregunta a la IA.
+ */
+export async function prepareExcel(sheets: Sheet[], options: { useAi: boolean; ask?: typeof askAiExcel; supplier?: Supplier }): Promise<ExcelRead> {
   if (sheets.length === 0) throw new Error("No se ha encontrado ninguna línea de producto.");
   // La hoja con más líneas de producto
   const { s: sheet, doc } = sheets.map((s) => ({ s, doc: parseDocument(toRows(s.matrix)) })).sort((a, b) => b.doc.lines.length - a.doc.lines.length)[0];
@@ -54,9 +59,18 @@ export async function prepareExcel(sheets: Sheet[], options: { useAi: boolean; a
   const guess = guessMapping(sheet);
   const base = { sheets, auto: guess, footerTotals: doc.footerTotals };
 
-  const saved = await findSavedMapping(sheet.matrix, guess.headerRow, doc.supplier);
+  const names = sheets.map((x) => x.name);
+  const chosen = options.supplier?.excel;
+  if (options.supplier && chosen) {
+    const mapping = applySupplierMapping(chosen.mapping, guess, names);
+    return { ...base, mapping, source: "recordado", meta: { ...meta, supplier: options.supplier.name } };
+  }
+  // Proveedor elegido pero sin Excel guardado todavía: se detecta como siempre y se guarda con su nombre
+  const withName = options.supplier ? { ...meta, supplier: options.supplier.name } : meta;
+
+  const saved = options.supplier ? undefined : await findSavedMapping(sheet.matrix, guess.headerRow, doc.supplier);
   if (saved) {
-    const mapping = { ...saved.mapping, sheet: sheets.some((x) => x.name === saved.mapping.sheet) ? saved.mapping.sheet : sheet.name };
+    const mapping = applySupplierMapping(saved.mapping, guess, names);
     return { ...base, mapping, source: "recordado", meta: meta.supplier ? meta : { ...meta, supplier: saved.supplier } };
   }
 
@@ -68,21 +82,21 @@ export async function prepareExcel(sheets: Sheet[], options: { useAi: boolean; a
         mapping: ai.mapping,
         source: "ia",
         meta: {
-          supplier: meta.supplier || ai.meta.supplier,
+          supplier: withName.supplier || ai.meta.supplier,
           number: meta.number || ai.meta.number,
           date: doc.date || (/^\d{4}-\d{2}-\d{2}$/.test(ai.meta.date) ? ai.meta.date : today()),
         },
       };
     }
   }
-  return { ...base, mapping: guess, source: "auto", meta };
+  return { ...base, mapping: guess, source: "auto", meta: withName };
 }
 
 /** PDF o foto leídos con IA → la misma pantalla que un Excel. Se aplica lo recordado del proveedor (IVA, filas quitadas). */
-export async function prepareAiDocument(doc: AiDocument): Promise<ExcelRead> {
+export async function prepareAiDocument(doc: AiDocument, supplierName = ""): Promise<ExcelRead> {
   const { sheet, mapping, footerTotals, absurd } = sheetFromAiDocument(doc);
   const meta: ImportMeta = {
-    supplier: doc.supplier ?? "",
+    supplier: supplierName || doc.supplier || "",
     number: doc.number ?? "",
     date: /^\d{4}-\d{2}-\d{2}$/.test(doc.date ?? "") ? doc.date : today(),
   };

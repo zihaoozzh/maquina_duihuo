@@ -10,6 +10,7 @@ const NAV: { to: string; label: string; icon: IconName }[] = [
   { to: "/escanear", label: "Escanear", icon: "scan" },
   { to: "/subir", label: "Subir albarán", icon: "upload" },
   { to: "/albaranes", label: "Albaranes", icon: "list" },
+  { to: "/proveedores", label: "Proveedores", icon: "truck" },
 ];
 
 /** Título de cada pantalla (en la cabecera) */
@@ -18,6 +19,7 @@ function titleFor(pathname: string): string {
   if (pathname.startsWith("/subir")) return t("Subir albarán");
   if (pathname.startsWith("/albaranes")) return t("Albaranes");
   if (pathname.startsWith("/productos")) return t("Productos de la caja");
+  if (pathname.startsWith("/proveedores")) return t("Proveedores");
   if (pathname.startsWith("/ajustes")) return t("Ajustes");
   return "";
 }
@@ -73,16 +75,16 @@ export default function Layout({ children }: { children: ReactNode }) {
       </header>
       <main className="flex-1 px-4 py-4 pb-32">{children}</main>
       <nav className="fixed inset-x-0 bottom-0 z-20 border-t border-slate-200/70 bg-white/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-md">
-        <div className="mx-auto grid max-w-3xl grid-cols-4 px-2 py-1.5">
+        <div className="mx-auto grid max-w-3xl grid-cols-5 px-1 py-1.5">
           {NAV.map((n) => {
             const active = n.to === "/" ? pathname === "/" : pathname.startsWith(n.to);
             return (
               <Link
                 key={n.to}
                 to={n.to}
-                className={`flex flex-col items-center gap-1 rounded-xl py-1.5 text-[11px] font-semibold transition ${active ? "text-[var(--brand)]" : "text-slate-500"}`}
+                className={`flex min-w-0 flex-col items-center gap-1 rounded-xl py-1.5 text-center text-[11px] font-semibold leading-tight transition ${active ? "text-[var(--brand)]" : "text-slate-500"}`}
               >
-                <span className={`grid h-8 w-14 place-items-center rounded-full transition ${active ? "bg-blue-50" : ""}`}>
+                <span className={`grid h-8 w-12 place-items-center rounded-full transition ${active ? "bg-blue-50" : ""}`}>
                   <Icon name={n.icon} className="h-[22px] w-[22px]" />
                 </span>
                 {t(n.label)}

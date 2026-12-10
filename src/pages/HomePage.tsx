@@ -1,6 +1,7 @@
 import { Link } from "react-router-dom";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db, getMeta } from "../lib/db";
+import { listSuppliers } from "../lib/suppliers";
 import { t } from "../lib/i18n";
 import { useCloud } from "../lib/cloud";
 import { useSyncState } from "../lib/sync";
@@ -12,6 +13,7 @@ export default function HomePage() {
   const docCount = useLiveQuery(() => db.docs.count(), []);
   const recent = useLiveQuery(() => db.docs.orderBy("createdAt").reverse().limit(3).toArray(), []);
   const catalog = useLiveQuery(() => getMeta<{ count: number; importedAt: number }>("catalog"), []);
+  const suppliers = useLiveQuery(listSuppliers, []);
   const sync = useSyncState();
   // Cambios hechos en este móvil que todavía no están en la base de datos compartida
   const pending = useLiveQuery(
@@ -69,6 +71,16 @@ export default function HomePage() {
           <div className="truncate text-xs text-slate-400">
             {catalog ? new Date(catalog.importedAt).toLocaleDateString() : t("Importar Excel de Bohao")}
           </div>
+        </Link>
+        <Link to="/proveedores" className="card col-span-2 flex items-center gap-3 transition active:scale-[0.98]">
+          <span className="grid h-11 w-11 shrink-0 place-items-center rounded-xl bg-blue-50 text-[var(--brand)]">
+            <Icon name="truck" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block font-bold">{t("Proveedores")}</span>
+            <span className="block truncate text-sm text-slate-500">{t("Lo que la app recuerda de cada uno")}</span>
+          </span>
+          <span className="text-2xl font-bold">{suppliers?.length ?? "…"}</span>
         </Link>
       </div>
 
