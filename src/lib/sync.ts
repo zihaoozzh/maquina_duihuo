@@ -30,9 +30,7 @@ type RemoteDoc = {
   created_at: number;
   line_count: number;
   total: number;
-  /** null/ausente si la base de datos todavía no tiene la columna (migración sin aplicar) */
-  prices_with_iva?: boolean | null;
-  iva_rate?: number | null;
+  /** Ruta del archivo original en Storage (ausente si la base de datos todavía no tiene la columna) */
   file_path?: string;
   deleted: boolean;
   updated_at?: string;
@@ -57,6 +55,20 @@ type RemoteLine = {
   updated_at?: string;
 };
 
+/** Ajustes de precios de cada albarán: van en la tabla `meta` (clave `docopts:<id>`), que ya existe
+ *  en todas las tiendas, así que no hace falta cambiar la base de datos. */
+const OPTS_PREFIX = "docopts:";
+type DocOpts = Pick<DeliveryDoc, "pricesWithIva" | "ivaRate" | "discountOff">;
+export const docOptsOf = (d: DeliveryDoc): Required<DocOpts> => ({
+  pricesWithIva: !!d.pricesWithIva,
+  ivaRate: d.ivaRate ?? 21,
+  discountOff: !!d.discountOff,
+});
+const optsFromRemote = (v: unknown): DocOpts => {
+  const o = (v ?? {}) as Partial<DocOpts>;
+  return { pricesWithIva: !!o.pricesWithIva, ivaRate: typeof o.ivaRate === "number" ? o.ivaRate : 21, discountOff: !!o.discountOff };
+};
+
 const num = (v: unknown): number | null => (v == null ? null : Number(v));
 
 export const docToRemote = (d: DeliveryDoc): RemoteDoc => ({
@@ -69,9 +81,6 @@ export const docToRemote = (d: DeliveryDoc): RemoteDoc => ({
   created_at: d.createdAt,
   line_count: d.lineCount,
   total: d.total,
-  prices_with_iva: !!d.pricesWithIva,
-  // Solo si se eligió al importar (los albaranes antiguos no lo tienen y se quedan con el 21 %)
-  ...(d.ivaRate != null ? { iva_rate: d.ivaRate } : {}),
   // Solo si ya se conoce: así un móvil que aún no lo sabe no lo borra al subir el albarán
   ...(d.filePath ? { file_path: d.filePath } : {}),
   deleted: false,
@@ -87,8 +96,6 @@ export const docFromRemote = (r: RemoteDoc): DeliveryDoc => ({
   createdAt: Number(r.created_at),
   lineCount: r.line_count,
   total: Number(r.total),
-  ...(r.prices_with_iva ? { pricesWithIva: true } : {}),
-  ...(r.iva_rate != null && Number(r.iva_rate) !== 21 ? { ivaRate: Number(r.iva_rate) } : {}),
   ...(r.file_path ? { filePath: r.file_path } : {}),
   dirty: 0,
 });
@@ -199,6 +206,7 @@ async function push(sb: SupabaseClient) {
   for (let i = 0; i < docs.length; i += BATCH) {
     const chunk = docs.slice(i, i + BATCH);
     check(await sb.from("docs").upsert(chunk.map(docToRemote)));
+    check(await sb.from("meta").upsert(chunk.map((d) => ({ key: OPTS_PREFIX + d.id, value: docOptsOf(d) })), { onConflict: "shop_id,key" }));
     await clearDirty(db.docs, chunk);
   }
 
@@ -345,10 +353,7 @@ async function pull(sb: SupabaseClient) {
       }
       if (local?.dirty) continue; // lo de este móvil se subirá y ganará
       if (await db.tombstones.get(r.id)) continue;
-      const remote = docFromRemote(r);
-      // Base de datos sin la columna todavía: se conserva lo que sabía este móvil
-      if (r.prices_with_iva == null && local?.pricesWithIva) remote.pricesWithIva = true;
-      await db.docs.put(remote);
+      await db.docs.put({ ...docFromRemote(r), ...(local ? { pricesWithIva: local.pricesWithIva, ivaRate: local.ivaRate, discountOff: local.discountOff } : {}) });
     }
     for (const r of remoteLines) {
       const local = await db.lines.get(r.id);
@@ -361,31 +366,94 @@ async function pull(sb: SupabaseClient) {
       await db.lines.put(lineFromRemote(r));
     }
   });
+  // Ajustes de precios de los albaranes (IVA, descuento): se bajan todos (uno por albarán, muy pocos datos)
+  const optRows: { key: string; value: unknown }[] = [];
+  for (let from = 0; ; from += PAGE) {
+    const rows = check(await sb.from("meta").select("key,value").like("key", `${OPTS_PREFIX}%`).order("key", { ascending: true }).range(from, from + PAGE - 1)) as { key: string; value: unknown }[];
+    optRows.push(...rows);
+    if (rows.length < PAGE) break;
+  }
+  if (optRows.length) {
+    await db.transaction("rw", db.docs, async () => {
+      for (const r of optRows) {
+        const local = await db.docs.get(r.key.slice(OPTS_PREFIX.length));
+        if (!local || local.dirty) continue; // lo de este móvil se subirá y ganará
+        const o = optsFromRemote(r.value);
+        if (o.pricesWithIva !== !!local.pricesWithIva || o.ivaRate !== (local.ivaRate ?? 21) || o.discountOff !== !!local.discountOff) await db.docs.update(local.id, o);
+      }
+    });
+  }
   await db.meta.put({ key: "pulledAt", value: { docs: maxUpdated(remoteDocs, marks.docs), lines: maxUpdated(remoteLines, marks.lines) } });
 
   await pullMappings(sb);
 
-  // Productos de la caja: si otro móvil ha importado un Excel más nuevo, bajarlo entero
+  // Productos de la caja: si otro móvil (o el agente de Bohao) ha subido un catálogo más nuevo, bajarlo
   const metaRow = check(await sb.from("meta").select("value").eq("key", "catalog").maybeSingle()) as { value: Omit<CatalogMeta, "pushed"> } | null;
   const remoteCat = metaRow?.value;
   const localCat = await getMeta<CatalogMeta>("catalog");
-  if (remoteCat?.importId && remoteCat.importId !== localCat?.importId && (localCat?.pushed ?? true)) {
-    const products: CatalogProduct[] = [];
-    for (let from = 0; ; from += PAGE) {
-      const rows = check(
-        await sb.from("catalog").select("key,ean,name,pvp,cost,stock,ref").eq("import_id", remoteCat.importId).order("key").range(from, from + PAGE - 1),
-      ) as CatalogProduct[];
-      products.push(...rows.map((p) => ({ ...p, pvp: num(p.pvp), cost: num(p.cost), stock: num(p.stock) })));
-      if (rows.length < PAGE) break;
+  if (remoteCat?.importId && (localCat?.pushed ?? true)) {
+    if (remoteCat.importId !== localCat?.importId) {
+      await pullCatalogFull(sb, remoteCat);
+    } else if (remoteCat.updatedAt && remoteCat.updatedAt !== localCat?.updatedAt) {
+      // Mismo catálogo con cambios (el agente de Bohao actualiza precios sin cambiar de importación): bajar solo lo nuevo
+      const ok = await pullCatalogChanges(sb, remoteCat, localCat!);
+      if (!ok) await pullCatalogFull(sb, remoteCat);
     }
-    await db.transaction("rw", db.catalog, db.meta, async () => {
-      const current = await getMeta<CatalogMeta>("catalog");
-      if (current && current.pushed === false) return; // se ha importado otro aquí mientras tanto
-      await db.catalog.clear();
-      await db.catalog.bulkPut(products);
-      await db.meta.put({ key: "catalog", value: { ...remoteCat, pushed: true } });
-    });
   }
+}
+
+const maxMark = (rows: { updated_at?: string }[], prev?: string) =>
+  rows.reduce((m, r) => (r.updated_at && (!m || r.updated_at > m) ? r.updated_at : m), prev ?? "") || undefined;
+
+async function pullCatalogFull(sb: SupabaseClient, remoteCat: Omit<CatalogMeta, "pushed">): Promise<void> {
+  const products: CatalogProduct[] = [];
+  let mark: string | undefined;
+  for (let from = 0; ; from += PAGE) {
+    const rows = check(
+      await sb.from("catalog").select("key,ean,name,pvp,cost,stock,ref,updated_at").eq("import_id", remoteCat.importId).order("key").range(from, from + PAGE - 1),
+    ) as (CatalogProduct & { updated_at?: string })[];
+    mark = maxMark(rows, mark);
+    products.push(...rows.map(({ updated_at: _u, ...p }) => ({ ...p, pvp: num(p.pvp), cost: num(p.cost), stock: num(p.stock) })));
+    if (rows.length < PAGE) break;
+  }
+  await db.transaction("rw", db.catalog, db.meta, async () => {
+    const current = await getMeta<CatalogMeta>("catalog");
+    if (current && current.pushed === false) return; // se ha importado otro aquí mientras tanto
+    await db.catalog.clear();
+    await db.catalog.bulkPut(products);
+    await db.meta.put({ key: "catalog", value: { ...remoteCat, pushed: true, mark } });
+  });
+}
+
+/** Baja solo las filas cambiadas desde la última vez. Devuelve false si hay que bajar todo (p. ej. se borraron productos). */
+async function pullCatalogChanges(sb: SupabaseClient, remoteCat: Omit<CatalogMeta, "pushed">, localCat: CatalogMeta): Promise<boolean> {
+  if (!localCat.mark) return false;
+  // El agente avisa en `meta` (updatedAt) solo cuando termina de subir, así que no hay filas a medias
+  const since = localCat.mark;
+  const changed: (CatalogProduct & { updated_at?: string })[] = [];
+  for (let from = 0; ; from += PAGE) {
+    const rows = check(
+      await sb.from("catalog").select("key,ean,name,pvp,cost,stock,ref,updated_at").eq("import_id", remoteCat.importId).gt("updated_at", since).order("updated_at").order("key").range(from, from + PAGE - 1),
+    ) as (CatalogProduct & { updated_at?: string })[];
+    changed.push(...rows);
+    if (rows.length < PAGE) break;
+  }
+  let result = true;
+  await db.transaction("rw", db.catalog, db.meta, async () => {
+    const current = await getMeta<CatalogMeta>("catalog");
+    if (!current || current.pushed === false || current.importId !== remoteCat.importId) {
+      result = true; // ha cambiado algo mientras tanto: no tocar
+      return;
+    }
+    await db.catalog.bulkPut(changed.map(({ updated_at: _u, ...p }) => ({ ...p, pvp: num(p.pvp), cost: num(p.cost), stock: num(p.stock) })));
+    // Si el número de productos no coincide con el de la tienda, hubo borrados o altas que no se ven así: bajar todo
+    if ((await db.catalog.count()) !== remoteCat.count) {
+      result = false;
+      return;
+    }
+    await db.meta.put({ key: "catalog", value: { ...remoteCat, pushed: true, mark: maxMark(changed, current.mark) } });
+  });
+  return result;
 }
 
 // ---------------------------------------------------------------------------

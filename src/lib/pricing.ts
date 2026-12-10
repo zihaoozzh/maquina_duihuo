@@ -1,0 +1,77 @@
+/**
+ * Importes de un albarán según sus ajustes de precios (se guardan con el albarán y se
+ * sincronizan, para que todos los dispositivos vean lo mismo):
+ *  - `pricesWithIva`: los precios del albarán ya llevan IVA (no se suma).
+ *  - `ivaRate`: tipo de IVA en % (por defecto 21; 0 = no se añade IVA).
+ *  - `discountOff`: obsoleto, se ignora.
+ *
+ * Regla: el PRECIO UNITARIO de cada línea es siempre el de lista (sin descuento); con IVA se muestra
+ * sumándolo si hace falta. El descuento solo cuenta en los IMPORTES (línea y total), que sirven para
+ * comprobar que la suma cuadra con el total del documento. Cada línea guarda su propio descuento,
+ * así que al juntar albaranes con descuentos distintos no hay que recordar nada más.
+ */
+import { round } from "./num";
+
+export interface Pricing {
+  pricesWithIva?: boolean;
+  ivaRate?: number;
+  discountOff?: boolean;
+}
+
+export interface PricedLine {
+  qty: number | null;
+  price: number | null;
+  discount: number | null;
+  total: number | null;
+}
+
+export const DEFAULT_IVA_RATE = 21;
+export const IVA_RATES = [0, 4, 10, 21];
+
+export const rateOf = (p: Pricing): number => p.ivaRate ?? DEFAULT_IVA_RATE;
+
+/** ¿Hay que mostrar importes con IVA aparte? (con 0 % no se añade nada). */
+export const showsIva = (p: Pricing): boolean => rateOf(p) > 0;
+
+/** Precio unitario neto (con el descuento aplicado): el importe de la línea entre la cantidad. */
+export function netUnit(l: PricedLine): number | null {
+  if (l.total != null && l.qty) return l.total / l.qty;
+  if (l.price == null) return null;
+  return l.price * (1 - (l.discount ?? 0) / 100);
+}
+
+/** Precio unitario SIN descuento (tal como está en el albarán: con o sin IVA). */
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+export function unitPrice(l: PricedLine, _p?: Pricing): number | null {
+  if (l.price != null) return l.price;
+  if (l.total != null && l.qty) return round(l.total / l.qty / (1 - (l.discount ?? 0) / 100), 4);
+  return null;
+}
+
+/** Importe de la línea CON descuento (solo para comprobar el total). */
+// eslint-disable-next-line @typescript-eslint/no-unused-vars
+export function lineAmount(l: PricedLine, _p?: Pricing): number {
+  if (l.total != null) return l.total;
+  return l.qty != null && l.price != null ? l.qty * l.price * (1 - (l.discount ?? 0) / 100) : 0;
+}
+
+export const docTotal = (lines: PricedLine[], p: Pricing): number => round(lines.reduce((s, l) => s + lineAmount(l, p), 0), 2);
+
+/** Precio con IVA: si los precios ya lo llevan se deja igual; si no, se suma el tipo del albarán. */
+export function withVat(n: number | null | undefined, p: Pricing): number | null {
+  if (n == null) return null;
+  return p.pricesWithIva ? n : round(n * (1 + rateOf(p) / 100), 2);
+}
+
+/** Precio sin IVA (para coste y márgenes): si los precios llevan IVA, se quita el tipo del albarán. */
+export function withoutVat(n: number | null | undefined, p: Pricing): number | null {
+  if (n == null) return null;
+  return p.pricesWithIva ? round(n / (1 + rateOf(p) / 100), 2) : n;
+}
+
+/** Solo los ajustes de precios de un albarán. */
+export const pricingOf = (d: Pricing | undefined | null): Pricing => ({
+  pricesWithIva: !!d?.pricesWithIva,
+  ivaRate: d?.ivaRate ?? DEFAULT_IVA_RATE,
+  discountOff: false,
+});

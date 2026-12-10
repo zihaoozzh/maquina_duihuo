@@ -1,9 +1,4 @@
--- 1) «Los precios ya llevan IVA»: antes solo lo sabía el móvil que subió el albarán; ahora se
---    guarda en la base de datos compartida para que todos los móviles calculen bien el IVA.
---    IMPORTANTE: aplicar esta migración ANTES de publicar la versión nueva de la app.
-alter table public.docs add column if not exists prices_with_iva boolean not null default false;
-
--- 2) Limpieza de lo borrado. Al borrar un albarán o una línea no se borra de verdad: se marca
+-- Limpieza de lo borrado. Al borrar un albarán o una línea no se borra de verdad: se marca
 --    deleted = true para que los demás móviles se enteren. Esta función borra para siempre lo
 --    marcado hace más de `older_than` (90 días por defecto).
 --    Uso (SQL Editor):  select public.purge_deleted();

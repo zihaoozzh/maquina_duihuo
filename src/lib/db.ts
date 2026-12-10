@@ -18,11 +18,13 @@ export interface DeliveryDoc {
   createdAt: number;
   lineCount: number;
   total: number;
-  /** Los precios del albarán ya llevan IVA (la suma de líneas cuadra con el total del documento).
-   *  Se sincroniza con la columna prices_with_iva. */
+  /** Ajustes de precios (ver pricing.ts). Se guardan con el albarán y se sincronizan (tabla meta, docopts:<id>). */
+  /** Los precios del albarán ya llevan IVA (no se suma). */
   pricesWithIva?: boolean;
-  /** % de IVA de los precios (21 si no consta) */
+  /** Tipo de IVA en % (por defecto 21; 0 = no se añade IVA) */
   ivaRate?: number;
+  /** Obsoleto: siempre false (el precio unitario es siempre sin descuento) */
+  discountOff?: boolean;
   /** Ruta del archivo original en Supabase Storage ("" o ausente = todavía no subido) */
   filePath?: string;
   /** 1 = cambios pendientes de subir a la base de datos compartida */
@@ -114,8 +116,8 @@ db.version(2).stores({
   tombstones: "id",
 });
 
-// v3: «los precios ya llevan IVA» ahora se sincroniza. Los albaranes que lo tenían marcado solo
-// en este móvil se vuelven a subir para que los demás móviles lo sepan.
+// v3: los ajustes de precios ahora se sincronizan; los albaranes que ya tenían alguno se marcan
+// para subirlos y que los demás dispositivos vean lo mismo.
 db.version(3)
   .stores({
     docs: "id, createdAt, date, supplier, dirty",
@@ -129,22 +131,49 @@ db.version(3)
       .table("docs")
       .toCollection()
       .modify((d: DeliveryDoc) => {
-        if (d.pricesWithIva) d.dirty = 1;
+        if (d.pricesWithIva) Object.assign(d, { dirty: 1, rev: Date.now() * 1000 });
       }),
   );
 
-// v4: archivos originales de los albaranes
-db.version(4).stores({
-  docs: "id, createdAt, date, supplier, dirty",
-  lines: "id, docId, key, ref, dirty",
-  catalog: "key, ref, name",
-  meta: "key",
-  tombstones: "id",
-  files: "docId",
-});
+// v4: albaranes ya juntados que se quedaron con «sin descuento» del albarán más antiguo: la mayoría de
+// documentos traen el importe neto en cada línea, así que se vuelve a aplicar el descuento.
+db.version(4)
+  .stores({
+    docs: "id, createdAt, date, supplier, dirty",
+    lines: "id, docId, key, ref, dirty",
+    catalog: "key, ref, name",
+    meta: "key",
+    tombstones: "id",
+  })
+  .upgrade((tx) =>
+    tx
+      .table("docs")
+      .toCollection()
+      .modify((d: DeliveryDoc) => {
+        if (d.discountOff && d.number.includes(" + ")) Object.assign(d, { discountOff: false, dirty: 1, rev: Date.now() * 1000 });
+      }),
+  );
 
-// v5: columnas recordadas de cada proveedor al importar Excel
-db.version(5).stores({
+// v5: el precio unitario es siempre sin descuento; el ajuste «sin descuento» ya no existe.
+db.version(5)
+  .stores({
+    docs: "id, createdAt, date, supplier, dirty",
+    lines: "id, docId, key, ref, dirty",
+    catalog: "key, ref, name",
+    meta: "key",
+    tombstones: "id",
+  })
+  .upgrade((tx) =>
+    tx
+      .table("docs")
+      .toCollection()
+      .modify((d: DeliveryDoc) => {
+        if (d.discountOff) Object.assign(d, { discountOff: false, dirty: 1, rev: Date.now() * 1000 });
+      }),
+  );
+
+// v6: archivos originales de los albaranes y columnas recordadas de cada proveedor al importar Excel
+db.version(6).stores({
   docs: "id, createdAt, date, supplier, dirty",
   lines: "id, docId, key, ref, dirty",
   catalog: "key, ref, name",
@@ -194,6 +223,12 @@ export async function saveDocument(
   return id;
 }
 
+/** Cambia los ajustes de precios de un albarán (IVA incluido o no, tipo de IVA, descuento). */
+export async function updatePricing(id: string, patch: Pick<DeliveryDoc, "pricesWithIva" | "ivaRate" | "discountOff">): Promise<void> {
+  await db.docs.update(id, { ...patch, ...touched() });
+  notifyLocalChange();
+}
+
 export async function deleteDocument(id: string): Promise<void> {
   await db.transaction("rw", [db.docs, db.lines, db.tombstones, db.files], async () => {
     await db.files.delete(id);
@@ -203,6 +238,51 @@ export async function deleteDocument(id: string): Promise<void> {
     await db.docs.delete(id);
   });
   notifyLocalChange();
+}
+
+/** Datos del albarán resultante de juntar varios: proveedores, números y fecha (la más reciente). */
+export function mergedMeta(docs: Pick<DeliveryDoc, "supplier" | "number" | "date" | "fileName">[]): Pick<DeliveryDoc, "supplier" | "number" | "date"> {
+  const uniq = (xs: string[]) => [...new Set(xs.map((x) => x.trim()).filter(Boolean))];
+  return {
+    supplier: uniq(docs.map((d) => d.supplier || d.fileName)).join(" + "),
+    number: uniq(docs.map((d) => d.number)).join(" + "),
+    date: docs.map((d) => d.date).filter(Boolean).sort().pop() ?? "",
+  };
+}
+
+/**
+ * Ajustes de precios del albarán unido: no deben depender de cuál sea el más antiguo. Solo se
+ * mantiene «ya lleva IVA» / «sin descuento» si TODOS los albaranes lo tenían; el tipo de IVA es el del primero.
+ */
+export function mergedPricing(docs: Pick<DeliveryDoc, "pricesWithIva" | "ivaRate" | "discountOff">[]): Required<Pick<DeliveryDoc, "pricesWithIva" | "ivaRate" | "discountOff">> {
+  return {
+    pricesWithIva: docs.every((d) => !!d.pricesWithIva),
+    ivaRate: docs[0]?.ivaRate ?? 21,
+    discountOff: false,
+  };
+}
+
+/**
+ * Junta varios albaranes en uno: las líneas de los demás pasan al más antiguo (conservando lo
+ * comprobado en 对货), se recalcula el total y los otros albaranes se borran. Devuelve el id del resultante.
+ */
+export async function mergeDocuments(ids: string[]): Promise<string> {
+  const docs = (await db.docs.bulkGet(ids)).filter((d): d is DeliveryDoc => !!d).sort((a, b) => a.createdAt - b.createdAt);
+  if (docs.length < 2) throw new Error("Elige al menos dos albaranes");
+  const [target, ...others] = docs;
+  await db.transaction("rw", [db.docs, db.lines, db.tombstones, db.files], async () => {
+    const all: DocLine[] = [];
+    for (const d of docs) all.push(...(await db.lines.where("docId").equals(d.id).sortBy("pos")));
+    const rows = all.map((l, pos) => ({ ...l, docId: target.id, pos, ...touched() }));
+    await db.lines.bulkPut(rows);
+    await db.tombstones.bulkPut(others.map((d) => ({ id: d.id, table: "docs" as const })));
+    await db.docs.bulkDelete(others.map((d) => d.id));
+    await db.files.bulkDelete(others.map((d) => d.id));
+    const total = rows.reduce((s, l) => s + (l.total ?? 0), 0);
+    await db.docs.update(target.id, { ...mergedMeta(docs), ...mergedPricing(docs), lineCount: rows.length, total: Math.round(total * 100) / 100, ...touched() });
+  });
+  notifyLocalChange();
+  return target.id;
 }
 
 /** 对货: guarda la cantidad que ha llegado y marca la línea como comprobada (o la desmarca con null). */
@@ -311,6 +391,10 @@ export interface CatalogMeta {
   importId: string;
   /** false = falta subirla a la base de datos compartida */
   pushed: boolean;
+  /** Hora de la última actualización de precios/stock hecha por el agente de Bohao (la pone el agente) */
+  updatedAt?: string;
+  /** Última fila (updated_at del servidor) ya bajada a este móvil, para bajar después solo los cambios */
+  mark?: string;
 }
 
 export async function getMeta<T>(key: string): Promise<T | undefined> {

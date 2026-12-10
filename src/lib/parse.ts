@@ -23,7 +23,7 @@ export interface Cell {
 
 export type Row = Cell[];
 
-export type LineField = "ean" | "ref" | "description" | "qty" | "price" | "discount" | "total" | "net";
+export type LineField = "ean" | "ref" | "description" | "description2" | "qty" | "price" | "discount" | "total" | "net";
 
 export interface ParsedLine {
   ean: string;
@@ -83,15 +83,17 @@ export const LINE_HEADER_MATCHERS: Record<LineField, Matcher[]> = {
   ean: [kw(["cod. barras", "cod.barras", "cod.barra", "cod barra", "codigo de barras", "codigo barras", "cod barras", "c.barras", "c. barras", "ean", "gtin", "barcode", "条码", "条形码"], 4)],
   ref: [kw(["referencia", "ref.", "ref", "codigo", "cod.", "cod", "货号", "编号", "款号", "item"], 2), kw(["articulo", "art."], 1)],
   description: [
-    (h) => (/(^|[^a-z])(cod|codigo|ref)([^a-z]|$)/.test(h) ? 0 : kw(["descripcion", "concepto", "denominacion", "producto", "detalle", "品名", "名称", "商品", "description"], 3)(h)),
+    (h) => (/(^|[^a-z])(cod|codigo|ref|local)([^a-z]|$)/.test(h) ? 0 : kw(["descripcion", "concepto", "denominacion", "producto", "detalle", "品名", "名称", "商品", "description"], 3)(h)),
     kw(["articulo"], 1),
   ],
-  qty: [kw(["cantidad", "cant.", "cant", "uds", "uds.", "unid", "unidades", "ud", "ud.", "qty", "quantity", "pcs", "数量", "件数"], 3)],
+  qty: [kw(["cantidad", "cant.", "cant", "cnt", "uds", "uds.", "unid", "unidades", "ud", "ud.", "qty", "quantity", "pcs", "数量", "件数"], 3)],
   price: [(h) => (/[+]|(^|[^a-z])(dto|dt|iva|final|neto)([^a-z]|$)/.test(h) ? 0 : kw(["precio", "p.unit", "p. unit", "pr.unit", "p/u", "unitario", "price", "单价", "价格"], 3)(h))],
   discount: [(h) => (/[+]/.test(h) ? 0 : kw(["dtos", "dto", "dto.", "descuento", "% desc", "desc.%", "desc %", "%dto", "折扣"], 3)(h))],
-  total: [(h) => (/[+]/.test(h) ? 0 : kw(["importe", "total", "neto", "subtotal", "amount", "金额", "合计"], 3)(h))],
+  total: [(h) => (/[+]/.test(h) ? 0 : kw(["importe", "imp", "total", "neto", "subtotal", "amount", "金额", "合计"], 3)(h))],
   // Precio ya con descuento (y a veces impuestos): "Precio+DTO", "Precio IVA+DT", "Pre.F"…
-  net: [kw(["precio+dto", "precio + dto", "precio dto", "precio iva+dt", "iva+dt", "pre.f", "precio final", "precio neto"], 4)],
+  net: [kw(["precio+dto", "precio + dto", "precio dto", "precio iva+dt", "iva+dt", "pre.f", "precio final", "precio neto", "civa", "c.iva"], 4)],
+  // Segunda columna de descripción (p.ej. «Local Descripción» en español junto a la china)
+  description2: [(h) => (/(^|[^a-z])(cod|codigo|ref)([^a-z]|$)/.test(h) ? 0 : kw(["local descripcion", "descripcion local", "descripcion espanol", "descripcion es", "nombre local"], 4)(h))],
 };
 
 /** Puntúa una celda de cabecera contra cada campo. */
@@ -260,6 +262,8 @@ export function guessNumbers(nums: number[]): NumericGuess {
 // ---------------------------------------------------------------------------
 // Filas → líneas
 
+const PAGE_RE = /^(page|p[aá]gina|p[aá]g\.?)\s*:?\s*\d+\s*(\/|de|of)\s*\d+\s*$/i;
+
 const STOP_WORDS = /^(suma|total|sub ?total|base imponible|iva|i\.v\.a|recargo|portes|importe total|total albaran|total factura|forma de pago|vencimiento|observaciones|合计|总计)/;
 
 function isFooterRow(text: string): boolean {
@@ -276,7 +280,9 @@ export function isBankRow(text: string): boolean {
   // "Cuenta / Banco / IBAN / SWIFT…" junto a un número largo que no es un EAN-13
   const n = normalizeText(text);
   if (!/\b(iban|swift|bic|cuenta|cta|ccc|banco|entidad|transferencia|domiciliacion)\b/.test(n)) return false;
-  const runs = text.replace(/(\d)[\s.-](?=\d)/g, "$1").match(/\d{10,}/g) ?? [];
+  // Los grupos de un IBAN/CCC son de 4 dígitos o menos; así no se une una referencia de 7 dígitos
+  // con el EAN que la sigue (un artículo «BANCO TORNEADO» no es una fila del banco).
+  const runs = text.replace(/(?<!\d)(\d{1,4})[\s.-](?=\d)/g, "$1").match(/\d{10,}/g) ?? [];
   return runs.some((r) => r.length !== 13);
 }
 
@@ -328,6 +334,13 @@ function finishLine(fields: Partial<Record<LineField, string>>, fallbackTokens: 
   const rawDescription = (fields.description ?? "").trim();
   // Sin caracteres chinos; si el nombre es solo chino, se conserva para no dejarlo vacío
   let description = stripCjk(rawDescription) || rawDescription;
+  // Hay una segunda descripción (la local, en español) junto a la china: manda esa, y de la
+  // china solo se conservan las medidas/modelo («3.5x20MM 60G»), no restos sueltos («6», «3 4»).
+  const local = (fields.description2 ?? "").trim();
+  if (local) {
+    const rest = stripCjk(rawDescription);
+    description = /[a-z]\d|\d[a-z]/i.test(rest) && !local.toLowerCase().includes(rest.toLowerCase()) ? `${local} ${rest}` : local;
+  }
 
   // Si el EAN está en otra columna (ref o descripción), lo encontramos igualmente
   if (!looksLikeBarcode(ean)) {
@@ -415,6 +428,12 @@ export function stripCjk(s: string): string {
 /** Aviso de las filas sin código de barras que se conservan: la persona decide si las quita. */
 export const DOUBTFUL = "Revisa si es un producto: si no lo es, quítala con ✕";
 
+/** «…» marca el recorte visible de la descripción en el PDF: lo que sigue es texto oculto. */
+function cutAtEllipsis(d: string): string {
+  const i = d.indexOf("…");
+  return i < 0 ? d : d.slice(0, i + 1);
+}
+
 export function parseRows(rows: Row[]): ParsedLine[] {
   return parseRowsDetailed(rows).lines;
 }
@@ -424,6 +443,12 @@ export function parseRows(rows: Row[]): ParsedLine[] {
  * negativo y sin código de barras) que no se guardan como producto pero cuentan en el total.
  */
 export function parseRowsDetailed(rows: Row[]): { lines: ParsedLine[]; adjustments: number; dropped: number } {
+  const res = parseRowsRaw(rows);
+  for (const l of res.lines) l.description = cutAtEllipsis(l.description);
+  return res;
+}
+
+function parseRowsRaw(rows: Row[]): { lines: ParsedLine[]; adjustments: number; dropped: number } {
   const header = findHeader<LineField>(rows, LINE_HEADER_MATCHERS, { minFields: 3, required: ["qty", "price", "total"] });
   // "Artículo" como única columna de texto es la descripción; si además hay "Descripción", es la referencia/código
   if (header && header.columns.ref && !header.columns.description && /^art/.test(normalizeText(header.columns.ref.text))) {
@@ -442,6 +467,7 @@ export function parseRowsDetailed(rows: Row[]): { lines: ParsedLine[]; adjustmen
     });
   }
   let last: ParsedLine | null = null;
+  let inFooter = false;
 
   for (let r = start; r < rows.length; r++) {
     const row = rows[r];
@@ -451,17 +477,27 @@ export function parseRowsDetailed(rows: Row[]): { lines: ParsedLine[]; adjustmen
       last = null;
       continue;
     }
+    // «Page: 1 / 2»: salto de página; no corta la descripción de la línea anterior
+    if (PAGE_RE.test(text)) continue;
     if (lines.length > 0 && isFooterRow(text)) {
       // el pie de página no termina el documento si hay otra cabecera (página siguiente)
       last = null;
+      inFooter = true;
       continue;
     }
-    // Cabecera repetida en la siguiente página
+    // Cabecera repetida en la siguiente página (o siguiente albarán dentro del mismo PDF)
     if (header && r !== header.rowIndex && findHeader([row], LINE_HEADER_MATCHERS, { minFields: 3, required: ["qty", "price", "total"] })) {
       last = null;
+      inFooter = false;
       continue;
     }
     const tokens = splitTokens(row);
+    // Pie del documento («Total / Dto. P.P. / …», «Cantidad total», «Vendedor», dirección…): hasta
+    // que no vuelva una cabecera o una fila con código de barras, nada de lo que sigue es producto.
+    if (inFooter) {
+      if (tokens.some((t) => looksLikeBarcode(t.text))) inFooter = false;
+      else continue;
+    }
     const hasNumber = tokens.some((t) => parseNumber(t.text) != null);
     let fields: Partial<Record<LineField, string>>;
     if (header) {
@@ -476,6 +512,15 @@ export function parseRowsDetailed(rows: Row[]): { lines: ParsedLine[]; adjustmen
         fields.ref = first;
         fields.description = textTokens.filter((t) => t.text !== first).map((t) => t.text).join(" ");
       }
+    }
+
+    // Con cabecera, una fila que solo trae texto en la columna de descripción (sin referencia,
+    // código, cantidad, precio ni importe) es la continuación de la línea de arriba, aunque lleve
+    // números («, 1 puerto PD, Sin Cable 25W…»). El texto tras «…» es el que el PDF recorta.
+    if (header && last && !fields.ean && !fields.ref && !fields.qty && !fields.price && !fields.discount && !fields.total && !fields.net && fields.description) {
+      const cut = fields.description.split("…")[0] + (fields.description.includes("…") ? "…" : "");
+      last.description = `${last.description} ${stripCjk(cut)}`.replace(/\s+/g, " ").trim();
+      continue;
     }
 
     const line = hasNumber ? finishLine(fields, tokens) : null;
@@ -515,7 +560,8 @@ export function parseRowsDetailed(rows: Row[]): { lines: ParsedLine[]; adjustmen
 // ---------------------------------------------------------------------------
 // Datos del documento
 
-const DATE_RE = /\b(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})\b/;
+// Sin \b al final: en Excel la fecha puede ir pegada al texto siguiente («30/11/2026Documento»)
+const DATE_RE = /(?<![\d/.-])(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d{2})(?!\d)/;
 
 export function findDate(text: string): string {
   const m = DATE_RE.exec(text);
@@ -544,10 +590,12 @@ export function findSupplier(rows: Row[]): string {
     .slice(0, 25)
     .flat()
     .map((c) => c.text.trim().replace(/^(proveedor|supplier|vendedor|emisor)\s*:\s*/i, ""))
-    .filter((t) => /[a-zA-Z]{3,}/.test(t));
+    .filter((t) => /[a-zA-Z]{3,}/.test(t) && !/^(p[aá]gina|page|operario|operador)\b/i.test(t));
   // Albarán que solo trae el bloque del cliente ("Cliente ID: …"): el proveedor no consta
   if (!cells.some((t) => COMPANY_RE.test(t) && t.length <= 80 && !/^[\d\s]+$/.test(t)) && cells.some((t) => /^cliente\b/i.test(t))) return "";
   const company = cells.find((t) => COMPANY_RE.test(t) && t.length <= 80 && !/^[\d\s]+$/.test(t));
+  // Presupuesto/albarán que solo trae el bloque del cliente («Código del Cliente : …»)
+  if (!company && cells.some((t) => /^c[oó]digo del cliente/i.test(t))) return "";
   if (company) {
     const m = COMPANY_RE.exec(company);
     return company.slice(0, m ? m.index + m[0].length : 60).trim().replace(/[,;]$/, "");
@@ -557,7 +605,7 @@ export function findSupplier(rows: Row[]): string {
 
 /** Número del documento: el que está bajo la cabecera "Factura / Fecha / Cliente" o "Nº de documento". */
 export function findNumberUnderHeader(rows: Row[]): string {
-  const label = /^(factura|albaran|pedido|presupuesto|n[ºo°.]? ?(de )?(factura|albaran|pedido|documento|doc\.?))$/;
+  const label = /^(factura|albaran|pedido|presupuesto|numero|num\.?|n[ºo°.]? ?(de )?(factura|albaran|pedido|documento|doc\.?))$/;
   for (let r = 0; r < rows.length - 1; r++) {
     const heads = rows[r].filter((c) => label.test(normalizeText(c.text)));
     if (heads.length === 0 || !rows[r].some((c) => /^fecha/.test(normalizeText(c.text)))) continue;
@@ -598,6 +646,47 @@ export function findFooterTotals(rows: Row[], fromRow: number): number[] {
   return [...out];
 }
 
+const FOOTER_NOISE = /cantidad total|numero de lineas|vendedor|direccion de entrega|pedido|forma de pago|banco/;
+
+/**
+ * PDF con varios albaranes seguidos (cada uno con su cabecera y su «Total»): importe final de
+ * cada uno. Con un solo bloque no hace falta (devuelve []).
+ */
+export function findFooterBlockTotals(rows: Row[]): number[] {
+  const finals: number[] = [];
+  let seenLine = false;
+  let block: number[] | null = null;
+  const close = () => {
+    if (block && block.length) finals.push(Math.max(...block));
+    block = null;
+  };
+  for (const row of rows) {
+    const text = rowText(row);
+    const hasBarcode = splitTokens(row).some((t) => looksLikeBarcode(t.text));
+    if (hasBarcode || findHeader([row], LINE_HEADER_MATCHERS, { minFields: 3, required: ["qty", "price", "total"] })) {
+      close();
+      if (hasBarcode) seenLine = true;
+      continue;
+    }
+    const norm = normalizeText(text);
+    if (seenLine && /^total\b/.test(norm)) {
+      close();
+      block = [];
+      continue;
+    }
+    if (!block || FOOTER_NOISE.test(norm) || isBankRow(text)) continue;
+    for (const c of row) {
+      if (/%/.test(c.text)) continue;
+      for (const tok of c.text.split(/\s+/)) {
+        const n = /\d[.,]\d{1,2}$/.test(tok) ? parseNumber(tok) : null;
+        if (n != null && n > 0) block.push(round(n, 2));
+      }
+    }
+  }
+  close();
+  return finals.length > 1 ? finals : [];
+}
+
 export function parseDocument(rows: Row[]): ParsedDocument {
   const { lines, adjustments, dropped } = parseRowsDetailed(rows);
   const header = findHeader<LineField>(rows, LINE_HEADER_MATCHERS, { minFields: 3, required: ["qty", "price", "total"] });
@@ -614,13 +703,19 @@ export function parseDocument(rows: Row[]): ParsedDocument {
     }
   }
   const labelled = /(?:n[úu]mero|n[ºo°])\s*de\s*(?:factura|albar[aá]n|pedido|documento)\s*:\s*([A-Z0-9][\w/.-]{2,})/i.exec(allText)?.[1];
+  // Varios albaranes en el mismo PDF: se leen juntos; el número es el del pedido que comparten
+  // (si lo hay) y el total esperado es la suma de los totales de cada albarán.
+  const blockTotals = findFooterBlockTotals(rows);
+  const order = blockTotals.length ? /pedido\s*:\s*([A-Z0-9]{5,})/i.exec(allText)?.[1] : undefined;
+  const footerTotals = findFooterTotals(rows, lastLineRow + 1);
+  if (blockTotals.length) footerTotals.push(round(blockTotals.reduce((a, b) => a + b, 0), 2));
   return {
     lines,
     supplier: findSupplier(rows),
-    number: labelled ?? (findNumberUnderHeader(rows) || findDocNumber(allText)),
+    number: labelled ?? order ?? (findNumberUnderHeader(rows) || findDocNumber(allText)),
     date: findDate(allText),
     mode: header ? "header" : "heuristic",
-    footerTotals: findFooterTotals(rows, lastLineRow + 1),
+    footerTotals,
     adjustments,
     dropped,
   };

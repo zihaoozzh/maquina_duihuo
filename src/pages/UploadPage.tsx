@@ -4,7 +4,9 @@ import LinesEditor, { emptyLine, fromEditable, toEditable, type EditableLine } f
 import { parseDocument, type ParsedDocument } from "../lib/parse";
 import { formatEur } from "../lib/num";
 import { checkTotals, type TotalsCheck } from "../lib/totals";
+import PricingControls from "../components/PricingControls";
 import { saveDocument, type DocSource } from "../lib/db";
+import type { Pricing } from "../lib/pricing";
 import { t } from "../lib/i18n";
 import Icon from "../components/Icon";
 import WeixinHelp from "../components/WeixinHelp";
@@ -126,10 +128,12 @@ export default function UploadPage() {
     [lines, footer],
   );
 
-  // Si la suma cuadra tal cual con el total del documento, los precios ya llevan IVA
-  // (en un Excel lo dice la persona al elegir las columnas)
-  const pricesWithIva = excelChoice ? excelChoice.mapping.pricesWithIva : check?.kind === "final" && !check.withIva;
-  const ivaRate = excelChoice?.mapping.ivaRate;
+  // Ajustes de precios del albarán. Punto de partida: en un Excel, lo que dijo la persona al elegir las
+  // columnas; si no, si la suma cuadra tal cual con el total del documento, se propone que los precios
+  // ya llevan IVA. Se puede cambiar aquí o después en el albarán.
+  const [pricingEdit, setPricingEdit] = useState<Pricing | null>(null);
+  const suggestedWithIva = excelChoice ? !!excelChoice.mapping.pricesWithIva : check?.kind === "final" && !check.withIva;
+  const pricing: Pricing = pricingEdit ?? { pricesWithIva: suggestedWithIva, ivaRate: excelChoice?.mapping.ivaRate ?? 21, discountOff: false };
 
   async function onFiles(list: FileList | File[] | null | undefined) {
     const picked = list ? Array.from(list) : [];
@@ -157,6 +161,7 @@ export default function UploadPage() {
       setFooter({ totals: doc.footerTotals, adjustments: doc.adjustments });
       setLines(doc.lines.length ? doc.lines.map(toEditable) : [emptyLine()]);
       setMeta({ supplier: doc.supplier, number: doc.number, date: doc.date || new Date().toISOString().slice(0, 10) });
+      setPricingEdit(null);
       setStep({ kind: "review" });
     } catch (e) {
       console.error(e);
@@ -219,9 +224,11 @@ export default function UploadPage() {
         const kept = new Set(clean.map((l) => lineKey(l)));
         const removed = excelChoice.original.map((l) => lineKey(l)).filter((k) => !kept.has(k));
         const excluded = [...new Set([...(excelChoice.mapping.excluded ?? []), ...removed])];
-        await saveMapping(excelChoice.matrix, { ...excelChoice.mapping, excluded }, meta.supplier, excelChoice.fromDocument);
+        // Si se ha cambiado el IVA aquí, también se recuerda para la próxima vez
+        const iva = pricingEdit ? { pricesWithIva: !!pricingEdit.pricesWithIva, ivaRate: pricingEdit.ivaRate ?? 21, ivaMode: pricingEdit.pricesWithIva ? ("no" as const) : ("si" as const) } : {};
+        await saveMapping(excelChoice.matrix, { ...excelChoice.mapping, excluded, ...iva }, meta.supplier, excelChoice.fromDocument);
       }
-      const id = await saveDocument({ ...meta, ...fileMeta(), ...(pricesWithIva ? { pricesWithIva: true } : {}), ...(ivaRate != null ? { ivaRate } : {}) }, clean, files[0]);
+      const id = await saveDocument({ ...meta, ...fileMeta(), pricesWithIva: !!pricing.pricesWithIva, ivaRate: pricing.ivaRate ?? 21, discountOff: false }, clean, files[0]);
       navigate(`/albaranes/${id}`, { replace: true });
     } catch (e) {
       console.error(e);
@@ -392,11 +399,12 @@ export default function UploadPage() {
         </p>
       )}
       {check && <TotalsNotice check={check} />}
+      <PricingControls value={pricing} onChange={setPricingEdit} />
       <div className="px-1">
         <h2 className="font-bold">{t("Revisa las líneas antes de guardar")}</h2>
         <p className="text-sm text-slate-500">{t("Toca una celda para corregirla")}</p>
       </div>
-      <LinesEditor lines={lines} onChange={setLines} pricesWithIva={pricesWithIva} ivaRate={ivaRate} />
+      <LinesEditor lines={lines} onChange={setLines} pricing={pricing} />
       <div className="sticky bottom-[calc(4.6rem+env(safe-area-inset-bottom))] -mx-4 flex gap-2 bg-[var(--bg)]/90 px-4 py-3 backdrop-blur-md">
         <button type="button" className="btn-secondary flex-1" onClick={() => setStep({ kind: "pick" })}>
           {t("Cancelar")}

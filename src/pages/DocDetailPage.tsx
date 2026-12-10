@@ -3,10 +3,13 @@ import { useNavigate, useParams } from "react-router-dom";
 import { useLiveQuery } from "dexie-react-hooks";
 import Scanner from "../components/Scanner";
 import CheckSheet from "../components/CheckSheet";
+import BohaoPanel from "../components/BohaoPanel";
 import LinesEditor, { fromEditable, toEditable, type EditableLine } from "../components/LinesEditor";
-import { checkLine, db, deleteDocument, updateDocument, type DocLine } from "../lib/db";
+import PricingControls from "../components/PricingControls";
+import { checkLine, db, deleteDocument, updateDocument, updatePricing, type DocLine } from "../lib/db";
 import { barcodeKey } from "../lib/ean";
-import { formatEur, formatQty, ivaLabel, withIva } from "../lib/num";
+import { formatEur, formatQty } from "../lib/num";
+import { docTotal, lineAmount, pricingOf, showsIva, unitPrice, withVat } from "../lib/pricing";
 import { t } from "../lib/i18n";
 import Icon from "../components/Icon";
 import { exportDocToExcel } from "../lib/export";
@@ -39,6 +42,7 @@ export default function DocDetailPage() {
       setError(`${t("No se pudo guardar. Inténtalo de nuevo.")} ${e instanceof Error ? e.message : ""}`);
     }
   }
+  const [showPricing, setShowPricing] = useState(false);
 
   if (doc === undefined || lines === undefined) return <div className="card text-slate-500">…</div>;
   if (!doc) return <div className="card">—</div>;
@@ -63,6 +67,14 @@ export default function DocDetailPage() {
       await checkLine(line.id, received, worker);
       setOpen(null);
       setFlash({ ok: true, text: `✓ ${line.description} · ${formatQty(received)}` });
+    });
+  }
+
+  async function removeDoc() {
+    if (!window.confirm(t("¿Borrar este albarán?"))) return;
+    await attempt(async () => {
+      await deleteDocument(id);
+      navigate("/albaranes", { replace: true });
     });
   }
 
@@ -103,7 +115,8 @@ export default function DocDetailPage() {
             <Icon name="alert" className="mt-0.5" /> {error}
           </p>
         )}
-        <LinesEditor lines={editing.lines} onChange={(l) => setEditing({ ...editing, lines: l })} pricesWithIva={doc.pricesWithIva} ivaRate={doc.ivaRate} />
+        <PricingControls value={pricingOf(doc)} onChange={(patch) => void attempt(() => updatePricing(doc.id, patch))} />
+        <LinesEditor lines={editing.lines} onChange={(l) => setEditing({ ...editing, lines: l })} pricing={pricingOf(doc)} />
         <div className="sticky bottom-[calc(4.6rem+env(safe-area-inset-bottom))] -mx-4 flex gap-2 bg-[var(--bg)]/90 px-4 py-3 backdrop-blur-md">
           <button type="button" className="btn-secondary flex-1" onClick={() => setEditing(null)}>
             {t("Cancelar")}
@@ -117,6 +130,8 @@ export default function DocDetailPage() {
   }
 
   const done = lines.filter((l) => l.checkedAt).length;
+  const pricing = pricingOf(doc);
+  const total = docTotal(lines, pricing);
 
   async function openOriginal() {
     if (!doc) return;
@@ -151,30 +166,37 @@ export default function DocDetailPage() {
             <h1 className="text-xl font-bold leading-tight tracking-tight">{doc.supplier || doc.fileName}</h1>
             <p className="mt-0.5 text-sm text-slate-500">{[doc.number, doc.date].filter(Boolean).join(" · ") || "—"}</p>
           </div>
-          <button
-            type="button"
-            className="btn-ghost shrink-0"
-            onClick={() => setEditing({ meta: { supplier: doc.supplier, number: doc.number, date: doc.date }, lines: lines.map(toEditable) })}
-          >
-            <Icon name="edit" className="h-4 w-4" /> {t("Editar")}
-          </button>
+          <div className="flex shrink-0 gap-1">
+            <button
+              type="button"
+              className="btn-ghost"
+              onClick={() => setEditing({ meta: { supplier: doc.supplier, number: doc.number, date: doc.date }, lines: lines.map(toEditable) })}
+            >
+              <Icon name="edit" className="h-4 w-4" /> {t("Editar")}
+            </button>
+            <button type="button" className="btn-ghost text-red-600" onClick={removeDoc}>
+              <Icon name="trash" className="h-4 w-4" /> {t("Borrar")}
+            </button>
+          </div>
         </div>
-        <div className="grid grid-cols-3 gap-2 text-center">
+        <div className={`grid gap-2 text-center ${showsIva(pricing) ? "grid-cols-3" : "grid-cols-2"}`}>
           <div className="rounded-xl bg-slate-50 px-2 py-2">
             <div className="text-[11px] font-medium text-slate-500">{t("líneas")}</div>
             <div className="text-lg font-bold">{doc.lineCount}</div>
           </div>
           <div className="rounded-xl bg-slate-50 px-2 py-2">
             <div className="text-[11px] font-medium text-slate-500">{t("Total")}</div>
-            <div className="text-lg font-bold">{formatEur(doc.total)}</div>
+            <div className="text-lg font-bold">{formatEur(total)}</div>
           </div>
-          <div className="rounded-xl bg-blue-50 px-2 py-2">
-            <div className="text-[11px] font-medium text-blue-700/70">
-              {t("Total con IVA")}
-              {doc.pricesWithIva ? "" : ` (${ivaLabel(doc.ivaRate)})`}
+          {showsIva(pricing) && (
+            <div className="rounded-xl bg-blue-50 px-2 py-2">
+              <div className="text-[11px] font-medium text-blue-700/70">
+                {t("Total con IVA")}
+                {pricing.pricesWithIva ? "" : ` (${pricing.ivaRate}%)`}
+              </div>
+              <div className="text-lg font-bold text-[var(--brand)]">{formatEur(withVat(total, pricing))}</div>
             </div>
-            <div className="text-lg font-bold text-[var(--brand)]">{formatEur(withIva(doc.total, doc.pricesWithIva, doc.ivaRate))}</div>
-          </div>
+          )}
         </div>
         <div>
           <div className="mb-1 flex items-center justify-between text-sm">
@@ -188,6 +210,13 @@ export default function DocDetailPage() {
           </div>
         </div>
       </div>
+
+      <button type="button" className="btn-secondary w-full" onClick={() => setShowPricing(!showPricing)}>
+        <Icon name="settings" /> {t("Ajustes de precios")}
+      </button>
+      {showPricing && <PricingControls value={pricing} onChange={(patch) => void attempt(() => updatePricing(doc.id, patch))} />}
+
+      {!checking && <BohaoPanel doc={doc} lines={lines} />}
 
       <button type="button" className={checking ? "btn-secondary w-full" : "btn-primary w-full"} onClick={() => setChecking(!checking)}>
         {checking ? (
@@ -283,7 +312,7 @@ export default function DocDetailPage() {
                 <div className="font-mono text-xs text-slate-400">
                   {l.ean || t("Sin código")} {l.ref && `· ${l.ref}`}
                 </div>
-                <div className="mt-2 grid grid-cols-3 gap-2 text-sm">
+                <div className={`mt-2 grid gap-2 text-sm ${showsIva(pricing) ? "grid-cols-3" : "grid-cols-2"}`}>
                   <div>
                     <div className="text-[11px] text-slate-400">{t("Cantidad")}</div>
                     <div className="font-semibold">
@@ -299,12 +328,14 @@ export default function DocDetailPage() {
                   </div>
                   <div>
                     <div className="text-[11px] text-slate-400">{t("Precio")}</div>
-                    <div className="font-semibold">{formatEur(l.price)}</div>
+                    <div className="font-semibold">{formatEur(unitPrice(l, pricing))}</div>
                   </div>
-                  <div>
-                    <div className="text-[11px] text-slate-400">{t("Con IVA")}</div>
-                    <div className="font-semibold text-[var(--brand)]">{formatEur(withIva(l.price, doc.pricesWithIva, doc.ivaRate))}</div>
-                  </div>
+                  {showsIva(pricing) && (
+                    <div>
+                      <div className="text-[11px] text-slate-400">{t("Con IVA")}</div>
+                      <div className="font-semibold text-[var(--brand)]">{formatEur(withVat(unitPrice(l, pricing), pricing))}</div>
+                    </div>
+                  )}
                 </div>
                 {(
                   <div className="mt-1 flex flex-wrap gap-x-3 text-xs text-slate-500">
@@ -314,7 +345,7 @@ export default function DocDetailPage() {
                       </span>
                     ) : null}
                     <span>
-                      {t("Importe")}: {formatEur(l.total)}
+                      {t("Importe")}: {formatEur(lineAmount(l, pricing))}
                     </span>
                     {l.checkedBy && (
                       <span>
@@ -341,26 +372,11 @@ export default function DocDetailPage() {
         </button>
       </div>
 
-      <button
-        type="button"
-        className="mx-auto flex items-center gap-1.5 px-3 py-2 text-sm font-semibold text-red-600"
-        onClick={async () => {
-          if (!window.confirm(t("¿Borrar este albarán?"))) return;
-          await attempt(async () => {
-            await deleteDocument(doc.id);
-            navigate("/albaranes", { replace: true });
-          });
-        }}
-      >
-        <Icon name="trash" className="h-4 w-4" /> {t("Borrar albarán")}
-      </button>
-
       {open && (
         <CheckSheet
           key={open.id}
           line={open}
-          pricesWithIva={doc.pricesWithIva}
-          ivaRate={doc.ivaRate}
+          pricing={pricing}
           onClose={() => setOpen(null)}
           onConfirm={(n) => confirmLine(open, n)}
           onUncheck={() =>

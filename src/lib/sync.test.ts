@@ -23,8 +23,8 @@ class Query {
   in(c: string, vals: unknown[]) { this.filters.push((r) => vals.includes(r[c])); return this; }
   eq(c: string, v: unknown) { this.filters.push((r) => r[c] === v); return this; }
   neq(c: string, v: unknown) { this.filters.push((r) => r[c] !== v); return this; }
-  like(c: string, pattern: string) { const p = pattern.replace(/%$/, ""); this.filters.push((r) => String(r[c]).startsWith(p)); return this; }
-  gt(c: string, v: string) {  this.filters.push((r) => String(r[c]) > v); return this; }
+  like(c: string, v: string) { const pre = v.replace(/%$/, ""); this.filters.push((r) => String(r[c]).startsWith(pre)); return this; }
+  gt(c: string, v: string) { this.filters.push((r) => String(r[c]) > v); return this; }
   order(c: string) { this.orders.push(c); return this; }
   range(a: number, b: number) { this.rangeArg = [a, b]; return this; }
   maybeSingle() { this.single = true; return this; }
@@ -63,7 +63,7 @@ const fakeClient = {
 let currentUser: string | null = "user-a";
 vi.mock("./cloud", () => ({ getClient: () => fakeClient, isReady: () => true, getUserId: () => currentUser, subscribeCloud: () => () => {} }));
 
-const { db, saveDocument, deleteDocument, checkLine, updateDocument, replaceCatalog } = await import("./db");
+const { db, saveDocument, deleteDocument, checkLine, updateDocument, replaceCatalog, updatePricing } = await import("./db");
 const { syncNow, ensureAccount } = await import("./sync");
 
 /** Simula "otro móvil": borra la base de datos local */
@@ -166,15 +166,6 @@ describe("sincronización", () => {
     expect(T("lines").get(b.id)).toMatchObject({ received: 4, checked_at: 123 });
   });
 
-  it("«los precios ya llevan IVA» llega al otro móvil", async () => {
-    const id = await saveDocument({ supplier: "P", number: "", date: "", fileName: "", source: "pdf", pricesWithIva: true }, [line("96385074", 1, 1.21)]);
-    await syncNow();
-    expect(T("docs").get(id)).toMatchObject({ prices_with_iva: true });
-    await otherPhone();
-    await syncNow();
-    expect(await db.docs.get(id)).toMatchObject({ pricesWithIva: true });
-  });
-
   it("el archivo original se sube a la nube y se borra del móvil", async () => {
     const file = Object.assign(new Blob(["%PDF-1.4"], { type: "application/pdf" }), { name: "Albarán 12.pdf" });
     const id = await saveDocument({ supplier: "P", number: "", date: "", fileName: "Albarán 12.pdf", source: "pdf" }, [line("96385074", 1, 1)], file);
@@ -229,6 +220,47 @@ describe("sincronización", () => {
   });
 });
 
+describe("catálogo mantenido por el agente de Bohao", () => {
+  beforeEach(async () => {
+    for (const k of Object.keys(tables)) delete tables[k];
+    await otherPhone();
+    currentUser = "user-a";
+  });
+
+  /** Lo que hace el agente: sube filas con la misma importación y avisa en meta */
+  const agent = (rows: Row[], count: number, del: string[] = []) => {
+    const stamp = () => new Date((clock += 1000)).toISOString();
+    for (const r of rows) T("catalog").set(String(r.key), { ...(T("catalog").get(String(r.key)) ?? {}), ...r, import_id: "imp-1", updated_at: stamp() });
+    del.forEach((k) => T("catalog").delete(k));
+    const prev = (T("meta").get("catalog")?.value ?? {}) as Row;
+    T("meta").set("catalog", { key: "catalog", value: { ...prev, fileName: "Bohao (automatico)", importId: "imp-1", count, updatedAt: stamp() }, updated_at: stamp() });
+  };
+  const prod = (k: string, pvp: number) => ({ key: k, ean: k, name: `N${k}`, pvp, cost: 1, stock: 2, ref: k });
+
+  it("solo baja los productos cambiados y los nuevos", async () => {
+    agent([prod("A", 1), prod("B", 2)], 2);
+    await syncNow();
+    expect(await db.catalog.count()).toBe(2);
+    expect((await db.meta.get("catalog"))?.value).toMatchObject({ importId: "imp-1", pushed: true });
+
+    await db.catalog.update("B", { name: "MARCA LOCAL" }); // si bajara todo, esto se perdería
+    agent([prod("A", 1.5), prod("C", 3)], 3);
+    await syncNow();
+    expect(await db.catalog.get("A")).toMatchObject({ pvp: 1.5 });
+    expect(await db.catalog.get("C")).toMatchObject({ pvp: 3 });
+    expect(await db.catalog.get("B")).toMatchObject({ name: "MARCA LOCAL" });
+    expect(await db.catalog.count()).toBe(3);
+  });
+
+  it("si el agente borra productos, baja el catálogo entero", async () => {
+    agent([prod("A", 1), prod("B", 2), prod("C", 3)], 3);
+    await syncNow();
+    agent([], 2, ["B"]);
+    await syncNow();
+    expect((await db.catalog.toArray()).map((p) => p.key).sort()).toEqual(["A", "C"]);
+  });
+});
+
 describe("una cuenta = una tienda", () => {
   beforeEach(async () => {
     for (const k of Object.keys(tables)) delete tables[k];
@@ -259,5 +291,21 @@ describe("una cuenta = una tienda", () => {
     expect(await db.lines.count()).toBe(0);
     expect(T("docs").size).toBe(0); // nada de la tienda A llegó al servidor
     expect((await db.meta.get("accountId"))?.value).toBe("user-b");
+  });
+
+  it("los ajustes de precios (IVA y descuento) llegan a otro móvil", async () => {
+    const id = await saveDocument({ supplier: "P", number: "", date: "", fileName: "", source: "excel", pricesWithIva: true, ivaRate: 10, discountOff: true }, [line("96385074", 5, 1)]);
+    await syncNow();
+    expect(T("meta").get(`docopts:${id}`)).toMatchObject({ value: { pricesWithIva: true, ivaRate: 10, discountOff: true } });
+    await otherPhone();
+    await syncNow();
+    expect(await db.docs.get(id)).toMatchObject({ pricesWithIva: true, ivaRate: 10, discountOff: true });
+
+    // Cambio hecho en el segundo móvil: vuelve al primero
+    await updatePricing(id, { pricesWithIva: false, ivaRate: 21, discountOff: false });
+    await syncNow();
+    await db.docs.update(id, { pricesWithIva: true, ivaRate: 4, discountOff: true, dirty: 0 }); // el primero seguía con lo antiguo
+    await syncNow();
+    expect(await db.docs.get(id)).toMatchObject({ pricesWithIva: false, ivaRate: 21, discountOff: false });
   });
 });

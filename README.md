@@ -43,9 +43,10 @@ cantidades y precios**, y luego se escanea el producto con el móvil para ver su
 
 > **Al actualizar la app**: si hay migraciones nuevas en `supabase/migrations/`, aplícalas en el SQL Editor
 > **antes** de publicar la versión nueva. Si no, la sincronización falla (la app intenta guardar columnas que
-> todavía no existen). Ahora mismo hay dos nuevas: `20261206000000_precios_con_iva_y_limpieza.sql` (columna `prices_with_iva`) y
-> `20261207000000_quien_comprueba_y_archivos.sql` (columna `checked_by`, columna `file_path` y el bucket privado
-> `albaranes` de Storage para los archivos originales) y `20261208000000_iva_por_albaran.sql` (columna `iva_rate`).
+> todavía no existen). Ahora mismo hay tres nuevas: `20261211000000_limpieza_de_borrados.sql` (función `purge_deleted`),
+> `20261211000100_quien_comprueba_y_archivos.sql` (columna `checked_by`, columna `file_path` y el bucket privado
+> `albaranes` de Storage para los archivos originales) y `20261211000200_lectura_con_ia.sql` (límite diario de la IA).
+> El IVA y el descuento de cada albarán no necesitan migración: van en la tabla `meta` (clave `docopts:<id>`).
 
 **Limpieza de lo borrado**: lo que se borra en la app queda marcado (`deleted = true`) para que los demás móviles
 se enteren. Para borrarlo de verdad pasados 90 días: SQL Editor → `select public.purge_deleted();` (o prográmalo con
@@ -73,7 +74,7 @@ hace lo de siempre (detección automática y OCR).
 La clave de la IA **nunca** va en la app: la guarda una función de Supabase (`supabase/functions/leer-albaran`).
 
 1. Crea una clave en https://console.anthropic.com (API Keys) y añade saldo.
-2. En Supabase → SQL Editor, ejecuta `supabase/migrations/20261209000000_lectura_con_ia.sql`
+2. En Supabase → SQL Editor, ejecuta `supabase/migrations/20261211000200_lectura_con_ia.sql`
    (cuenta las lecturas de cada tienda por día, para no gastar de más).
 3. Guarda la clave como secreto: Supabase → Edge Functions → Secrets → `ANTHROPIC_API_KEY`.
    Opcional: `IA_LIMITE_DIA` (lecturas por tienda y día; 150 si no se pone).

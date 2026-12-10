@@ -5,24 +5,24 @@
  */
 import { db, type DeliveryDoc, type DocLine } from "./db";
 import { t } from "./i18n";
-import { withIva } from "./num";
+import { lineAmount, pricingOf, unitPrice, withVat, type Pricing } from "./pricing";
 
 /** Nombre de archivo sin caracteres raros */
 const safe = (s: string) => s.replace(/[\\/:*?"<>|]+/g, "-").trim() || "albaran";
 
 const today = () => new Date().toISOString().slice(0, 10);
 
-function lineRow(l: DocLine, pricesWithIva?: boolean, ivaRate?: number) {
+function lineRow(l: DocLine, pricing: Pricing) {
   const diff = l.checkedAt && l.qty != null ? l.received - l.qty : null;
   return {
     [t("Código de barras")]: l.ean,
     [t("Referencia")]: l.ref,
     [t("Descripción")]: l.description,
     [t("Cantidad")]: l.qty,
-    [t("Precio")]: l.price,
-    [t("Precio unitario con IVA")]: withIva(l.price, pricesWithIva, ivaRate),
+    [t("Precio")]: unitPrice(l, pricing),
+    [t("Precio unitario con IVA")]: withVat(unitPrice(l, pricing), pricing),
     [t("Dto %")]: l.discount,
-    [t("Importe")]: l.total,
+    [t("Importe")]: lineAmount(l, pricing),
     [t("Recibido")]: l.checkedAt ? l.received : null,
     [t("Diferencia")]: diff,
     [t("Comprobado")]: l.checkedAt ? new Date(l.checkedAt).toLocaleString() : "",
@@ -33,7 +33,7 @@ function lineRow(l: DocLine, pricesWithIva?: boolean, ivaRate?: number) {
 export async function exportDocToExcel(doc: DeliveryDoc, lines: DocLine[]): Promise<void> {
   const XLSX = await import("xlsx");
   const wb = XLSX.utils.book_new();
-  const sheet = XLSX.utils.json_to_sheet(lines.map((l) => lineRow(l, doc.pricesWithIva, doc.ivaRate)));
+  const sheet = XLSX.utils.json_to_sheet(lines.map((l) => lineRow(l, pricingOf(doc))));
   XLSX.utils.book_append_sheet(wb, sheet, t("Albarán").slice(0, 31));
   XLSX.writeFile(wb, `${safe([doc.supplier, doc.number, doc.date].filter(Boolean).join(" "))}.xlsx`);
 }
@@ -66,7 +66,7 @@ export async function exportAllToExcel(): Promise<void> {
         .sort((a, b) => a.docId.localeCompare(b.docId) || a.pos - b.pos)
         .map((l) => {
           const d = byId.get(l.docId);
-          return { doc_id: l.docId, [t("Proveedor")]: d?.supplier ?? "", [t("Número")]: d?.number ?? "", ...lineRow(l, d?.pricesWithIva, d?.ivaRate) };
+          return { doc_id: l.docId, [t("Proveedor")]: d?.supplier ?? "", [t("Número")]: d?.number ?? "", ...lineRow(l, pricingOf(d)) };
         }),
     ),
     "lines",
