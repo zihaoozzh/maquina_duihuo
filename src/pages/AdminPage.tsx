@@ -12,6 +12,7 @@ import { canPublish, fingerprintOf, isSpreadsheetName, prepareBulkItem, scoreIte
 import { isAdmin, listAllFormats, publishVerified, retireFormat, type AdminFormat } from "../lib/sharedFormats";
 import { columnLetter } from "../lib/excelMapping";
 import AdminDevices from "../components/AdminDevices";
+import AdminShops from "../components/AdminShops";
 
 const STATUS: Record<BulkStatus, { text: string; cls: string }> = {
   cuadra: { text: "Cuadra con el total", cls: "bg-emerald-50 text-emerald-800" },
@@ -59,6 +60,7 @@ export default function AdminPage() {
     <div className="space-y-6">
       <BulkUpload />
       <FormatList />
+      <AdminShops />
       <AdminDevices />
     </div>
   );

@@ -1,6 +1,6 @@
 /** Admin: cuentas con sus dispositivos. Subir/bajar el límite y quitar un dispositivo (móvil roto o cambiado). */
 import { useEffect, useState } from "react";
-import { listAccounts, removeDevice, setDeviceLimit, setPhotoAi, usedSlots, type AdminAccount } from "../lib/adminAccounts";
+import { listAccounts, removeDevice, setDeviceLimit, setPhotoAi, manyIps, usedSlots, type AdminAccount } from "../lib/adminAccounts";
 import { t } from "../lib/i18n";
 import Icon from "./Icon";
 
@@ -68,6 +68,11 @@ export default function AdminDevices() {
                     +
                   </button>
                 </div>
+                {manyIps(a) && (
+                  <p className="rounded-lg bg-amber-50 p-2 text-xs font-semibold text-amber-800">
+                    {t("Aviso: la cuenta se ha usado desde muchas IPs distintas en 24 h")} ({a.ips24h}). {t("Puede estar compartida; solo es un aviso.")}
+                  </p>
+                )}
                 {a.photoAi && (
                   <div className="space-y-1.5 rounded-lg bg-violet-50 p-2 text-sm">
                     <div className="flex items-center justify-between gap-2">
@@ -116,6 +121,7 @@ export default function AdminDevices() {
                           </span>
                           <span className="block text-xs text-slate-500">
                             {t("Última vez")}: {new Date(d.seen).toLocaleString()}
+                            {d.ip ? ` · IP ${d.ip}` : ""}
                           </span>
                         </span>
                         {confirm === d.id ? (

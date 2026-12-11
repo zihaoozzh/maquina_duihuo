@@ -58,6 +58,7 @@ cantidades y precios**, y luego se escanea el producto con el móvil para ver su
 >   Editor: `select public.generar_clave_agente((select id from auth.users where email = 'tienda@email.com'));`
 >   y pega la clave que devuelve en `supabase.txt` del agente como `clave_agente=...`. Las cuentas que ya existen se quedan con 5
 >   dispositivos; las nuevas empiezan con 1.
+> - `20261211000700_tiendas.sql` (nombre y estado de cada tienda; va con la función `admin-tiendas`, ver abajo).
 > - `20261211000600_ia_fotos.sql` (extra de pago «IA para fotos»: permiso por cuenta y lecturas al mes). Va con la
 >   función `leer-albaran` nueva. Las cuentas que ya existen quedan activadas con 100 lecturas al mes; las nuevas,
 >   desactivadas. Leer las columnas de un Excel con IA sigue siendo gratis.
@@ -136,3 +137,33 @@ Para cambiarla por la oficial (mira antes en https://cdn.sheetjs.com si hay una 
 npm install https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz
 npm test && npm run build
 ```
+
+
+## Crear y gestionar tiendas desde la app (admin)
+
+Una tienda = una cuenta de Supabase Auth (email + contraseña). En **Ajustes → Administración → Tiendas** un admin
+puede crear tiendas nuevas (nombre, email, contraseña inicial con botón «Generar»), cambiar nombre o contraseña,
+y desactivar o reactivar una tienda. Ya no hace falta entrar en el panel de Supabase.
+
+Para desplegarlo:
+
+1. Aplicar la migración `20261211000700_tiendas.sql` (SQL Editor).
+2. Desplegar la función: `supabase functions deploy admin-tiendas`. Usa los secretos que Supabase ya pone solo
+   (`SUPABASE_URL`, `SUPABASE_ANON_KEY` y `SUPABASE_SERVICE_ROLE_KEY`); **no hay que crear ninguno**. La clave de
+   servicio solo existe en el servidor, nunca en la app.
+3. Tener al menos una cuenta admin (ver arriba). La función rechaza a cualquiera que no lo sea.
+
+El registro público sigue desactivado: esta función es la única forma de crear cuentas desde la app. Una tienda
+desactivada no puede iniciar sesión y sus dispositivos dejan de ver datos al momento. Las tiendas nuevas empiezan con
+1 dispositivo y sin «IA para fotos» (se cambia en la misma pantalla de administración). Para que su agente Bohao
+funcione hay que generarle la clave del agente (ver `20261211000500`).
+
+## IP de los dispositivos (privacidad)
+
+Al registrarse, cada dispositivo guarda la **IP pública que ve el servidor** (cabecera `cf-connecting-ip` y, si no
+existe, `x-real-ip` o `x-forwarded-for`; nunca un dato que mande la app). Se usa solo para ayudar al admin: se ve junto
+a cada dispositivo y salta un **aviso** si una cuenta se ha usado desde más IPs distintas en 24 h que dispositivos
+permitidos más uno. **La IP nunca bloquea a nadie**: varios móviles de una tienda comparten wifi y los datos móviles
+cambian de IP, así que el límite lo sigue marcando el id de dispositivo. La IP es un dato personal: solo se guarda la
+última de cada dispositivo y un historial de IPs distintas de los últimos 30 días (se borra solo al registrarse, o al
+quitar el dispositivo), y solo la ven los admins.

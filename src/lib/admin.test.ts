@@ -188,3 +188,28 @@ describe("IA para fotos (extra de pago)", () => {
     expect(merged[1].photoAi).toBeNull();
   });
 });
+
+describe("tiendas (admin)", () => {
+  it("convierte las filas de admin_tiendas", async () => {
+    const { toShops, generatePassword } = await import("./adminShops");
+    expect(toShops([{ user_id: "u1", email: "a@b.es", nombre: null, activa: null, creado: "2026-12-11" }])).toEqual([
+      { userId: "u1", email: "a@b.es", name: "", active: true, created: "2026-12-11" },
+    ]);
+    expect(toShops([{ user_id: "u2", email: null, nombre: "Tienda Sol", activa: false, creado: "x" }])[0]).toMatchObject({ name: "Tienda Sol", active: false });
+    const p = generatePassword();
+    expect(p).toHaveLength(12);
+    expect(p).toMatch(/^[A-Za-z2-9]+$/);
+    expect(p).not.toMatch(/[0OIl1]/);
+  });
+});
+
+describe("IP de dispositivos", () => {
+  it("avisa solo si hay muchas más IPs que dispositivos permitidos", async () => {
+    const { toAccounts, manyIps } = await import("./adminAccounts");
+    const mk = (limit: number, ips: number) => toAccounts([{ user_id: "u", email: "a@x.es", limite: limit, dispositivos: [{ id: "d", nombre: "m", tipo: "app", creado: "", visto: "", ip: "1.2.3.4" }], ips_24h: ips }])[0];
+    expect(mk(2, 3).devices[0].ip).toBe("1.2.3.4");
+    expect(manyIps(mk(2, 3))).toBe(false);
+    expect(manyIps(mk(2, 4))).toBe(true);
+    expect(manyIps(toAccounts([{ user_id: "u", email: "", limite: 1, dispositivos: [] }])[0])).toBe(false);
+  });
+});
