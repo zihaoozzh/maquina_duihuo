@@ -131,3 +131,60 @@ describe("cuentas y dispositivos", () => {
     expect(platformName("Mozilla/5.0 (Windows NT 10.0; Win64; x64)")).toBe("Windows");
   });
 });
+
+describe("IA para fotos (extra de pago)", () => {
+  it("varias fotos van juntas como páginas de un albarán", async () => {
+    const { setAiCaller, askAiDocumentPages } = await import("./ai");
+    const bodies: Record<string, unknown>[] = [];
+    setAiCaller(async (body) => {
+      bodies.push(body);
+      return { supplier: "X", number: "", date: "", prices_include_iva: null, iva_rate: null, total_without_iva: null, total_with_iva: null, lines: [{ ean: "", ref: "", description: "Galletas", qty: 2, price: 1, discount: null, total: 2 }] };
+    });
+    const photos = [1, 2, 3].map((i) => new File([new Uint8Array([i])], `p${i}.jpg`, { type: "image/jpeg" }));
+    const r = await askAiDocumentPages(photos, "photo");
+    expect(r && "doc" in r && r.doc.lines.length).toBe(1);
+    expect((bodies[0].pages as unknown[]).length).toBe(3);
+    // Una sola foto: como antes
+    await askAiDocumentPages([photos[0]], "photo");
+    expect(bodies[1].data).toBeTypeOf("string");
+  });
+
+  it("si la cuenta no tiene el extra o no le quedan lecturas, se sabe por qué (sin error técnico)", async () => {
+    const { setAiCaller, askAiDocumentPages, AiError } = await import("./ai");
+    const photo = new File([new Uint8Array([1])], "p.jpg", { type: "image/jpeg" });
+    setAiCaller(async () => {
+      throw new AiError("no", "ia_fotos_no_activada");
+    });
+    expect(await askAiDocumentPages([photo], "photo")).toEqual({ blocked: "no_activada" });
+    setAiCaller(async () => {
+      throw new AiError("no", "ia_fotos_limite_mes");
+    });
+    expect(await askAiDocumentPages([photo], "photo")).toEqual({ blocked: "limite_mes" });
+    setAiCaller(async () => {
+      throw new Error("red");
+    });
+    expect(await askAiDocumentPages([photo], "photo")).toBeNull();
+  });
+
+  it("estado de la cuenta y lecturas que quedan", async () => {
+    const { photoAiStatus, photoReadsLeft } = await import("./ai");
+    answer = { data: { activado: true, limite: 100, usadas: 98 }, error: null };
+    const s = await photoAiStatus();
+    expect(s).toEqual({ enabled: true, limit: 100, used: 98 });
+    expect(photoReadsLeft(s!)).toBe(2);
+    expect(photoReadsLeft({ enabled: false, limit: 100, used: 0 })).toBe(0);
+    answer = { data: null, error: { code: "PGRST202", message: "Could not find the function" } };
+    expect(await photoAiStatus()).toBeNull();
+  });
+
+  it("admin: el extra se junta con cada cuenta", async () => {
+    const { withPhotoAi } = await import("./adminAccounts");
+    const accounts = toAccounts([
+      { user_id: "u1", email: "a@x.es", limite: 1, dispositivos: [] },
+      { user_id: "u2", email: "b@x.es", limite: 1, dispositivos: [] },
+    ]);
+    const merged = withPhotoAi(accounts, [{ user_id: "u1", activado: true, limite: 100, usadas: 7 }]);
+    expect(merged[0].photoAi).toEqual({ enabled: true, limit: 100, used: 7 });
+    expect(merged[1].photoAi).toBeNull();
+  });
+});

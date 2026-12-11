@@ -6,8 +6,10 @@
  * el gasto) y es la única que habla con la IA, con la clave guardada como secreto.
  *
  * Dos usos:
- * - «excel»: recibe los títulos y unas pocas filas de un Excel y dice qué columna es cada dato.
- * - «documento»: recibe un PDF o una foto y devuelve las líneas de producto.
+ * - «excel»: recibe los títulos y unas pocas filas de un Excel y dice qué columna es cada dato. Gratis.
+ * - «documento»: recibe un PDF o una o varias fotos (páginas de un mismo albarán) y devuelve las líneas
+ *   de producto. Es el extra «IA para fotos»: solo si la cuenta lo tiene activado y le quedan lecturas
+ *   este mes (lo comprueba la base de datos con ia_contar_foto; una lectura = un albarán).
  *
  * Secretos (Supabase → Edge Functions → Secrets):
  * - ANTHROPIC_API_KEY (obligatorio)
@@ -21,6 +23,10 @@ const MODEL = "claude-opus-5-5";
 const MAX_BODY = 14 * 1024 * 1024;
 const MAX_EXCEL_ROWS = 60;
 const MAX_EXCEL_COLS = 30;
+/** Fotos (páginas) como máximo por albarán */
+const MAX_PAGES = 6;
+const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/gif"] as const;
+type ImageType = (typeof IMAGE_TYPES)[number];
 
 const CORS = {
   "Access-Control-Allow-Origin": "*",
@@ -137,7 +143,7 @@ Deno.serve(async (req) => {
   if (length > MAX_BODY) return json({ error: "Archivo demasiado grande" }, 413);
   const text = await req.text();
   if (text.length > MAX_BODY) return json({ error: "Archivo demasiado grande" }, 413);
-  let body: { kind?: string; rows?: unknown; media_type?: string; data?: string };
+  let body: { kind?: string; rows?: unknown; media_type?: string; data?: string; pages?: { media_type?: string; data?: string }[] };
   try {
     body = JSON.parse(text);
   } catch {
@@ -154,20 +160,42 @@ Deno.serve(async (req) => {
     content = [{ type: "text", text: `${EXCEL_PROMPT}\n\nFilas:\n${JSON.stringify(rows)}` }];
     schema = EXCEL_SCHEMA;
     effort = "low";
-  } else if (body.kind === "documento" && typeof body.data === "string") {
-    const mt = body.media_type ?? "";
-    if (mt === "application/pdf") {
-      content = [{ type: "document", source: { type: "base64", media_type: "application/pdf", data: body.data } }];
-    } else if (mt === "image/jpeg" || mt === "image/png" || mt === "image/webp" || mt === "image/gif") {
-      content = [{ type: "image", source: { type: "base64", media_type: mt, data: body.data } }];
-    } else {
-      return json({ error: "Tipo de archivo no admitido" }, 415);
+  } else if (body.kind === "documento" && (typeof body.data === "string" || Array.isArray(body.pages))) {
+    // Varias fotos del mismo albarán (páginas) o un solo archivo
+    const pages = Array.isArray(body.pages) ? body.pages : [{ media_type: body.media_type, data: body.data }];
+    if (pages.length === 0 || pages.length > MAX_PAGES) return json({ error: "Demasiadas fotos para un albarán" }, 400);
+    content = [];
+    for (const p of pages) {
+      const mt = p.media_type ?? "";
+      if (typeof p.data !== "string") return json({ error: "Petición no válida" }, 400);
+      if (mt === "application/pdf" && pages.length === 1) {
+        content.push({ type: "document", source: { type: "base64", media_type: "application/pdf", data: p.data } });
+      } else if ((IMAGE_TYPES as readonly string[]).includes(mt)) {
+        content.push({ type: "image", source: { type: "base64", media_type: mt as ImageType, data: p.data } });
+      } else {
+        return json({ error: "Tipo de archivo no admitido" }, 415);
+      }
     }
+    if (pages.length > 1) content.push({ type: "text", text: `Las ${pages.length} imágenes son páginas seguidas del MISMO albarán: junta todas sus líneas en una sola lista.` });
     content.push({ type: "text", text: DOC_PROMPT });
     schema = DOC_SCHEMA;
     effort = "medium";
   } else {
     return json({ error: "Petición no válida" }, 400);
+  }
+
+  // 4b. Fotos y PDF: el extra «IA para fotos» (permiso de la cuenta y lecturas del mes)
+  if (body.kind === "documento") {
+    const { error: photoError } = await sb.rpc("ia_contar_foto");
+    // Si la base de datos todavía no tiene el extra (migración sin aplicar), se sigue como antes
+    const missing = photoError && (photoError.code === "PGRST202" || /could not find the function/i.test(photoError.message));
+    if (photoError && !missing) {
+      if (photoError.message.includes("ia_fotos_no_activada"))
+        return json({ error: "La lectura de fotos con IA no está activada en esta cuenta", code: "ia_fotos_no_activada" }, 403);
+      if (photoError.message.includes("ia_fotos_limite_mes"))
+        return json({ error: "Se han usado todas las lecturas con IA de este mes", code: "ia_fotos_limite_mes" }, 429);
+      return json({ error: "No se pudo contar la lectura" }, 500);
+    }
   }
 
   // 4. Límite de llamadas por tienda y día (se cuenta en la base de datos)

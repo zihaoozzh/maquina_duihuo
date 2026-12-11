@@ -6,7 +6,9 @@
  *
  * - Excel de un proveedor NUEVO: se mandan solo los títulos y unas filas; la IA dice qué columna
  *   es cada dato. Después se recuerda para todos los móviles y ya no se vuelve a preguntar.
- * - PDF escaneados y fotos: se manda el documento y la IA devuelve las líneas.
+ * - PDF escaneados y fotos: se manda el documento y la IA devuelve las líneas. Es el extra de pago
+ *   «IA para fotos»: la cuenta tiene que tenerlo activado (lo deciden los admins) y tiene un número
+ *   de lecturas al mes. Lo comprueba el servidor; aquí solo se enseña el estado.
  *
  * Si no hay internet, la IA está desactivada en Ajustes o falla, se usa el método de siempre.
  */
@@ -45,11 +47,29 @@ export const aiAvailable = () => aiSettingOn() && isReady() && (typeof navigator
 /** Llamada a la función de Supabase. Se puede cambiar en las pruebas automáticas. */
 export type AiCaller = (body: Record<string, unknown>) => Promise<unknown>;
 
+/** Error de la IA con un código que la app entiende (extra no activado, lecturas del mes gastadas) */
+export class AiError extends Error {
+  constructor(
+    message: string,
+    public code: string,
+  ) {
+    super(message);
+  }
+}
+
 let caller: AiCaller = async (body) => {
   const sb = getClient();
   if (!sb) throw new Error("sin base de datos");
   const { data, error } = await sb.functions.invoke("leer-albaran", { body });
-  if (error) throw error;
+  if (error) {
+    // Respuesta de error de la función: puede traer un código (p. ej. «ia_fotos_no_activada»)
+    const ctx = (error as { context?: unknown }).context;
+    if (ctx instanceof Response) {
+      const r = (await ctx.json().catch(() => null)) as { error?: string; code?: string } | null;
+      if (r?.code) throw new AiError(r.error ?? r.code, r.code);
+    }
+    throw error;
+  }
   const r = data as { result?: unknown; error?: string };
   if (r?.error) throw new Error(r.error);
   return r?.result;
@@ -208,16 +228,71 @@ async function shrinkImage(file: Blob): Promise<Blob> {
   return await new Promise<Blob>((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("foto"))), "image/jpeg", 0.85));
 }
 
-/** Pide a la IA las líneas de un PDF o una foto. Si algo falla, null (se usa el OCR de siempre). */
-export async function askAiDocument(file: File, kind: "pdf" | "photo"): Promise<AiDocument | null> {
+/** Fotos como máximo por albarán (páginas) */
+export const MAX_PHOTO_PAGES = 6;
+
+/** Por qué no se ha podido leer con IA: el extra no está activado o ya se han usado las lecturas del mes */
+export type AiBlock = "no_activada" | "limite_mes";
+export type AiDocResult = { doc: AiDocument } | { blocked: AiBlock } | null;
+
+function blockOf(e: unknown): AiBlock | null {
+  if (!(e instanceof AiError)) return null;
+  return e.code === "ia_fotos_no_activada" ? "no_activada" : e.code === "ia_fotos_limite_mes" ? "limite_mes" : null;
+}
+
+/**
+ * Pide a la IA las líneas de un PDF o de una o varias fotos del MISMO albarán (páginas).
+ * null si algo falla (se usa el OCR de siempre); `blocked` si la cuenta no tiene el extra o lecturas.
+ */
+export async function askAiDocumentPages(files: File[], kind: "pdf" | "photo"): Promise<AiDocResult> {
   try {
-    const blob = kind === "photo" ? await shrinkImage(file) : file;
-    if (blob.size > MAX_AI_BYTES) return null;
-    const media_type = kind === "pdf" ? "application/pdf" : blob.type || "image/jpeg";
-    const doc = (await caller({ kind: "documento", media_type, data: await toBase64(blob) })) as AiDocument;
-    return doc && Array.isArray(doc.lines) && doc.lines.length > 0 ? doc : null;
+    const pages: { media_type: string; data: string }[] = [];
+    let size = 0;
+    for (const file of files.slice(0, kind === "pdf" ? 1 : MAX_PHOTO_PAGES)) {
+      const blob = kind === "photo" ? await shrinkImage(file) : file;
+      size += blob.size;
+      pages.push({ media_type: kind === "pdf" ? "application/pdf" : blob.type || "image/jpeg", data: await toBase64(blob) });
+    }
+    if (size > MAX_AI_BYTES) return null;
+    const body = pages.length === 1 ? { kind: "documento", ...pages[0] } : { kind: "documento", pages };
+    const doc = (await caller(body)) as AiDocument;
+    return doc && Array.isArray(doc.lines) && doc.lines.length > 0 ? { doc } : null;
   } catch (e) {
+    const blocked = blockOf(e);
+    if (blocked) return { blocked };
     console.warn("IA (documento):", e);
     return null;
   }
 }
+
+/** Una sola foto o un PDF (compatibilidad). */
+export async function askAiDocument(file: File, kind: "pdf" | "photo"): Promise<AiDocument | null> {
+  const r = await askAiDocumentPages([file], kind);
+  return r && "doc" in r ? r.doc : null;
+}
+
+export interface PhotoAiStatus {
+  enabled: boolean;
+  limit: number;
+  used: number;
+}
+
+/**
+ * ¿Tiene esta cuenta el extra «IA para fotos»? null si no se sabe (sin conexión o la base de datos
+ * todavía no tiene el extra: entonces se intenta y decide el servidor).
+ */
+export async function photoAiStatus(): Promise<PhotoAiStatus | null> {
+  const sb = getClient();
+  if (!sb || !isReady()) return null;
+  try {
+    const { data, error } = await sb.rpc("ia_fotos_estado");
+    if (error || !data) return null;
+    const r = data as { activado?: boolean; limite?: number; usadas?: number };
+    return { enabled: !!r.activado, limit: Number(r.limite) || 0, used: Number(r.usadas) || 0 };
+  } catch {
+    return null;
+  }
+}
+
+/** Lecturas que quedan este mes (0 si no está activado) */
+export const photoReadsLeft = (s: PhotoAiStatus) => (s.enabled ? Math.max(0, s.limit - s.used) : 0);

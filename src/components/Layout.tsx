@@ -22,6 +22,7 @@ function titleFor(pathname: string): string {
   if (pathname.startsWith("/proveedores")) return t("Proveedores");
   if (pathname.startsWith("/ajustes")) return t("Ajustes");
   if (pathname.startsWith("/admin")) return t("Administración");
+  if (pathname.startsWith("/fotos")) return t("Foto de albarán");
   return "";
 }
 

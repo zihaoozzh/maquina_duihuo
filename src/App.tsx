@@ -16,6 +16,7 @@ const SettingsPage = lazy(() => import("./pages/SettingsPage"));
 const SuppliersPage = lazy(() => import("./pages/SuppliersPage"));
 const SupplierPage = lazy(() => import("./pages/SupplierPage"));
 const AdminPage = lazy(() => import("./pages/AdminPage"));
+const PhotoPage = lazy(() => import("./pages/PhotoPage"));
 
 export default function App() {
   useLang(); // volver a pintar al cambiar de idioma
@@ -34,6 +35,7 @@ export default function App() {
           <Route path="/" element={<HomePage />} />
           <Route path="/escanear" element={<ScanPage />} />
           <Route path="/subir" element={<UploadPage />} />
+          <Route path="/fotos" element={<PhotoPage />} />
           <Route path="/albaranes" element={<DocsPage />} />
           <Route path="/albaranes/:id" element={<DocDetailPage />} />
           <Route path="/productos" element={<CatalogPage />} />

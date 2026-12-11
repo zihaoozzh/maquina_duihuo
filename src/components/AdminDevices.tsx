@@ -1,6 +1,6 @@
 /** Admin: cuentas con sus dispositivos. Subir/bajar el límite y quitar un dispositivo (móvil roto o cambiado). */
 import { useEffect, useState } from "react";
-import { listAccounts, removeDevice, setDeviceLimit, usedSlots, type AdminAccount } from "../lib/adminAccounts";
+import { listAccounts, removeDevice, setDeviceLimit, setPhotoAi, usedSlots, type AdminAccount } from "../lib/adminAccounts";
 import { t } from "../lib/i18n";
 import Icon from "./Icon";
 
@@ -68,6 +68,41 @@ export default function AdminDevices() {
                     +
                   </button>
                 </div>
+                {a.photoAi && (
+                  <div className="space-y-1.5 rounded-lg bg-violet-50 p-2 text-sm">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="flex items-center gap-1.5 font-semibold text-violet-900">
+                        <Icon name="sparkle" className="h-4 w-4" /> {t("IA para fotos")}
+                      </span>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={a.photoAi.enabled}
+                        aria-label={t("IA para fotos")}
+                        className={`relative h-7 w-12 shrink-0 rounded-full transition ${a.photoAi.enabled ? "bg-violet-600" : "bg-slate-300"}`}
+                        onClick={() => void run(() => setPhotoAi(a.userId, !a.photoAi!.enabled, a.photoAi!.limit))}
+                      >
+                        <span className={`absolute top-1 h-5 w-5 rounded-full bg-white shadow transition-all ${a.photoAi.enabled ? "left-6" : "left-1"}`} />
+                      </button>
+                    </div>
+                    {a.photoAi.enabled && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-violet-800">{t("Lecturas al mes")}</span>
+                        <button type="button" className="btn-secondary px-3 py-1" aria-label="−50" disabled={a.photoAi.limit <= 0} onClick={() => void run(() => setPhotoAi(a.userId, true, a.photoAi!.limit - 50))}>
+                          −
+                        </button>
+                        <b className="w-10 text-center">{a.photoAi.limit}</b>
+                        <button type="button" className="btn-secondary px-3 py-1" aria-label="+50" onClick={() => void run(() => setPhotoAi(a.userId, true, a.photoAi!.limit + 50))}>
+                          +
+                        </button>
+                      </div>
+                    )}
+                    <p className="text-xs text-violet-800">
+                      {t("Usadas este mes")}: <b>{a.photoAi.used}</b>
+                      {a.photoAi.enabled ? ` / ${a.photoAi.limit}` : ""}
+                    </p>
+                  </div>
+                )}
                 {a.devices.length === 0 ? (
                   <p className="text-xs text-slate-500">{t("Ningún dispositivo todavía.")}</p>
                 ) : (

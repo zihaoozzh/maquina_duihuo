@@ -14,7 +14,8 @@ import ColumnMapper, { type MapperMeta } from "../components/ColumnMapper";
 import { lineKey, type ExcelMapping } from "../lib/excelMapping";
 import { forgetMapping, mappingKeys, saveMapping } from "../lib/mappings";
 import { prepareAiDocument, prepareExcel, type ExcelRead } from "../lib/importer";
-import { aiAvailable, askAiDocument } from "../lib/ai";
+import { aiAvailable, askAiDocumentPages, type AiBlock } from "../lib/ai";
+import { takePendingPhotos } from "../lib/pendingPhotos";
 import type { ParsedLine } from "../lib/parse";
 import { takeSharedFile } from "../lib/shared";
 import { listSuppliers, type Supplier } from "../lib/suppliers";
@@ -69,7 +70,8 @@ async function readFiles(files: File[], onProgress: (f: number) => void): Promis
   const file = files[0];
   const kind = kindOf(file);
   if (kind === "photo") {
-    const doc = await readWithOcr([file], onProgress).catch((e) => (console.error(e), EMPTY));
+    // Varias fotos = páginas del mismo albarán
+    const doc = await readWithOcr(files.filter((f) => kindOf(f) === "photo"), onProgress).catch((e) => (console.error(e), EMPTY));
     return { doc, notice: doc.lines.length ? t("Leído de una foto: revisa bien cada línea antes de guardar.") : t(OCR_FAILED) };
   }
   const data = await file.arrayBuffer();
@@ -97,8 +99,6 @@ async function readFiles(files: File[], onProgress: (f: number) => void): Promis
 export default function UploadPage() {
   const navigate = useNavigate();
   const fileRef = useRef<HTMLInputElement>(null);
-  const cameraRef = useRef<HTMLInputElement>(null);
-  const galleryRef = useRef<HTMLInputElement>(null);
   const [params, setParams] = useSearchParams();
   const [dragging, setDragging] = useState(false);
   const [step, setStep] = useState<Step>({ kind: "pick" });
@@ -119,14 +119,22 @@ export default function UploadPage() {
     return aiAvailable();
   }
 
-  /** PDF escaneado o foto leídos con IA: misma pantalla que un Excel. false si la IA no ha podido. */
-  async function tryAiDocument(file: File, kind: "pdf" | "photo"): Promise<boolean> {
+  /** Por qué no se ha usado la IA en fotos/PDF (extra de pago no activado o lecturas del mes gastadas) */
+  const blockedRef = useRef<AiBlock | null>(null);
+
+  /** PDF escaneado o fotos leídos con IA: misma pantalla que un Excel. false si la IA no ha podido. */
+  async function tryAiDocument(picked: File[], kind: "pdf" | "photo"): Promise<boolean> {
+    blockedRef.current = null;
     if (!(await allowAi())) return false;
     setStep({ kind: "reading", progress: 0, ai: true });
-    const doc = await askAiDocument(file, kind);
-    if (!doc) return false;
+    const r = await askAiDocumentPages(picked, kind);
+    if (!r) return false;
+    if ("blocked" in r) {
+      blockedRef.current = r.blocked;
+      return false;
+    }
     setNotice("");
-    setStep({ kind: "map", excel: await prepareAiDocument(doc, chosen?.name) });
+    setStep({ kind: "map", excel: await prepareAiDocument(r.doc, chosen?.name) });
     return true;
   }
 
@@ -157,16 +165,23 @@ export default function UploadPage() {
         setStep({ kind: "map", excel: await readExcel(picked[0], chosen?.excel ? false : await allowAi(), chosen) });
         return;
       }
-      if (kind === "photo" && (await tryAiDocument(picked[0], "photo"))) return;
+      if (kind === "photo" && (await tryAiDocument(picked.filter((f) => kindOf(f) === "photo"), "photo"))) return;
       if (kind === "pdf") {
         // PDF con texto que cuadra con sus totales: se lee como siempre (sin gastar IA)
         const quick = await readTextPdf(picked[0]).catch(() => null);
         const good = quick && quick.lines.length > 0 && checkTotals(quick.lines, quick.footerTotals, quick.adjustments)?.kind !== "mismatch";
-        if (!good && (await tryAiDocument(picked[0], "pdf"))) return;
+        if (!good && (await tryAiDocument([picked[0]], "pdf"))) return;
       }
       setStep({ kind: "reading", progress: 0 });
       const { doc, notice } = await readFiles(picked, (progress) => setStep({ kind: "reading", progress }));
-      setNotice(notice);
+      const blocked = blockedRef.current;
+      setNotice(
+        blocked === "no_activada"
+          ? `${t("Leer fotos con IA es un extra que no está activado en tu cuenta (contacta con nosotros si lo quieres). Se ha leído con el lector básico.")} ${notice}`
+          : blocked === "limite_mes"
+            ? `${t("Ya has usado las lecturas con IA de este mes. Se ha leído con el lector básico.")} ${notice}`
+            : notice,
+      );
       setFooter({ totals: doc.footerTotals, adjustments: doc.adjustments });
       setLines(doc.lines.length ? doc.lines.map(toEditable) : [emptyLine()]);
       setMeta({ supplier: chosen?.name || doc.supplier, number: doc.number, date: doc.date || new Date().toISOString().slice(0, 10) });
@@ -189,6 +204,16 @@ export default function UploadPage() {
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [shared]);
+
+  // Fotos hechas en «Foto de albarán» (una o varias páginas)
+  const fromPhotos = params.get("fotos") === "1";
+  useEffect(() => {
+    if (!fromPhotos) return;
+    setParams({}, { replace: true });
+    const photos = takePendingPhotos();
+    if (photos.length) void onFiles(photos);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fromPhotos]);
 
   // También se puede pegar un archivo copiado (ordenador o tableta)
   useEffect(() => {
@@ -347,41 +372,15 @@ export default function UploadPage() {
             <span className="text-lg font-bold">{t("Elegir archivo")}</span>
             <span className="text-sm text-slate-500">{t("PDF o Excel del albarán o factura")}</span>
           </button>
-          <div className="grid grid-cols-2 gap-2">
-            <button type="button" className="btn-secondary" onClick={() => cameraRef.current?.click()}>
-              <Icon name="camera" /> {t("Hacer foto")}
-            </button>
-            <button type="button" className="btn-secondary" onClick={() => galleryRef.current?.click()}>
-              <Icon name="upload" /> {t("Foto del móvil")}
-            </button>
-          </div>
+          <button type="button" className="btn-secondary w-full py-4" onClick={() => navigate("/fotos")}>
+            <Icon name="camera" /> {t("Albarán en papel: hacer fotos")}
+          </button>
           {/* Solo documentos: así el iPhone abre directamente «Archivos» (sin el menú de fotos) */}
           <input
             ref={fileRef}
             type="file"
             className="hidden"
             accept="application/pdf,.pdf,.xlsx,.xls,.xlsm,.ods,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/vnd.ms-excel,text/csv"
-            onChange={(e) => {
-              onFiles(e.target.files);
-              e.target.value = "";
-            }}
-          />
-          <input
-            ref={galleryRef}
-            type="file"
-            className="hidden"
-            accept="image/*"
-            onChange={(e) => {
-              onFiles(e.target.files);
-              e.target.value = "";
-            }}
-          />
-          <input
-            ref={cameraRef}
-            type="file"
-            className="hidden"
-            accept="image/*"
-            capture="environment"
             onChange={(e) => {
               onFiles(e.target.files);
               e.target.value = "";

@@ -54,6 +54,15 @@ export default function HomePage() {
             <span className="block text-sm font-medium text-slate-500">{t("PDF, Excel o foto del albarán o factura")}</span>
           </span>
         </Link>
+        <Link to="/fotos" className="btn-secondary min-h-20 justify-start gap-4 rounded-2xl px-5 text-left">
+          <span className="grid h-11 w-11 place-items-center rounded-xl bg-violet-50 text-violet-700">
+            <Icon name="camera" className="h-6 w-6" />
+          </span>
+          <span>
+            <span className="block text-lg">{t("Foto de albarán")}</span>
+            <span className="block text-sm font-medium text-slate-500">{t("Albarán en papel: la IA lee las líneas")}</span>
+          </span>
+        </Link>
       </div>
 
       <div className="grid grid-cols-2 gap-3">

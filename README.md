@@ -55,13 +55,17 @@ cantidades y precios**, y luego se escanea el producto con el móvil para ver su
 >   nueva ya esté publicada y el agente Bohao actualizado**: una app o un agente antiguos no se registran como
 >   dispositivo y, con ella aplicada, dejarían de ver los datos. Las cuentas que ya existen se quedan con 5
 >   dispositivos; las nuevas empiezan con 1.
+> - `20261211000600_ia_fotos.sql` (extra de pago «IA para fotos»: permiso por cuenta y lecturas al mes). Va con la
+>   función `leer-albaran` nueva. Las cuentas que ya existen quedan activadas con 100 lecturas al mes; las nuevas,
+>   desactivadas. Leer las columnas de un Excel con IA sigue siendo gratis.
 > El IVA y el descuento de cada albarán no necesitan migración: van en la tabla `meta` (clave `docopts:<id>`).
 
 **Administración** (cuentas de los dueños de la app): para marcar una cuenta como admin, en el SQL Editor:
 `insert into public.admins (user_id) select id from auth.users where email = 'tu@email.com';`
 Después, en ⚙ Ajustes aparece *Administración*: subir de golpe una carpeta con un Excel de ejemplo de cada
 proveedor (se publican como «verificados»), retirar formatos malos, y ver las cuentas con sus dispositivos (subir el
-límite o quitar un móvil roto o cambiado). Las tiendas no pueden quitar dispositivos ellas solas.
+límite o quitar un móvil roto o cambiado) y activar el extra «IA para fotos» con sus lecturas al mes (se ve lo que
+lleva usado cada cuenta). Las tiendas no pueden quitar dispositivos ellas solas.
 
 **Limpieza de lo borrado**: lo que se borra en la app queda marcado (`deleted = true`) para que los demás móviles
 se enteren. Para borrarlo de verdad pasados 90 días: SQL Editor → `select public.purge_deleted();` (o prográmalo con
