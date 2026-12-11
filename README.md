@@ -86,7 +86,7 @@ anterior se borran para no mezclarlos.
 Seguridad: la clave *anon* es pública por diseño; los datos solo se pueden leer o escribir con la
 sesión de la cuenta de su tienda (políticas RLS por `shop_id`).
 
-## Lectura de albaranes con IA (Claude): cómo activarla
+## Lectura de albaranes con IA (OpenAI): cómo activarla
 
 La app usa una IA solo cuando hace falta: un **proveedor nuevo** en Excel (le manda los títulos y unas
 filas para saber qué columna es cada dato) o una **foto / PDF escaneado** (le manda el documento para
@@ -96,16 +96,17 @@ hace lo de siempre (detección automática y OCR).
 
 La clave de la IA **nunca** va en la app: la guarda una función de Supabase (`supabase/functions/leer-albaran`).
 
-1. Crea una clave en https://console.anthropic.com (API Keys) y añade saldo.
+1. Crea una clave en https://platform.openai.com/api-keys y añade saldo.
 2. En Supabase → SQL Editor, ejecuta `supabase/migrations/20261211000200_lectura_con_ia.sql`
    (cuenta las lecturas de cada tienda por día, para no gastar de más).
-3. Guarda la clave como secreto: Supabase → Edge Functions → Secrets → `ANTHROPIC_API_KEY`.
-   Opcional: `IA_LIMITE_DIA` (lecturas por tienda y día; 150 si no se pone).
+3. Guarda la clave como secreto: Supabase → Edge Functions → Secrets → `OPENAI_API_KEY`
+   (o con la CLI: `npx supabase secrets set OPENAI_API_KEY=sk-... --project-ref trlzbqpxcvrhbkpuaxdg`).
+   Opcional: `OPENAI_MODEL` (cambia de modelo sin redesplegar; `gpt-6.1-terra` si no se pone) e `IA_LIMITE_DIA` (lecturas por tienda y día; 150 si no se pone).
 4. Despliega la función (desde el ordenador, con la CLI de Supabase):
    `npx supabase login` y luego `npx supabase functions deploy leer-albaran --project-ref trlzbqpxcvrhbkpuaxdg`.
 
-Coste aproximado (modelo `claude-opus-5-5`): un Excel de proveedor nuevo, unos 3-5 céntimos (solo la
-primera vez); una foto o PDF de 1-2 páginas, unos 10-20 céntimos. Se puede apagar en Ajustes → «Leer albaranes con IA».
+Coste aproximado (modelo `gpt-6.1-terra`, 1 $ / 5 $ por millón de tokens de entrada / salida): un Excel de
+proveedor nuevo, menos de 1 céntimo (solo la primera vez); una foto o PDF de 1-2 páginas, entre 1 y 3 céntimos. Se puede apagar en Ajustes → «Leer albaranes con IA».
 
 ## Desarrollo
 

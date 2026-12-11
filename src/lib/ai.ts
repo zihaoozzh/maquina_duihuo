@@ -1,5 +1,5 @@
 /**
- * Lectura de albaranes con IA (Claude).
+ * Lectura de albaranes con IA (OpenAI).
  *
  * El móvil no habla directamente con la IA: llama a la función «leer-albaran» de Supabase, que
  * guarda la clave en secreto, comprueba la sesión y limita las llamadas del día.

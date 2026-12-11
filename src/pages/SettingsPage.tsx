@@ -132,7 +132,7 @@ export default function SettingsPage() {
           </button>
         </div>
         <p className="text-sm text-slate-600">
-          {t("Solo con proveedores nuevos, fotos y PDF escaneados: se envían unas filas del albarán (o la foto) a la IA (Claude) para reconocer los productos. Lo aprendido se recuerda en todos los móviles.")}
+          {t("Solo con proveedores nuevos, fotos y PDF escaneados: se envían unas filas del albarán (o la foto) a la IA (OpenAI) para reconocer los productos. Lo aprendido se recuerda en todos los móviles.")}
         </p>
         {!session && <p className="text-xs text-slate-500">{t("Necesita la base de datos compartida (sesión iniciada).")}</p>}
       </div>

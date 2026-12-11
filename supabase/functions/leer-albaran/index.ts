@@ -1,5 +1,5 @@
 /**
- * Función en Supabase («Edge Function») que lee albaranes con IA (Claude, de Anthropic).
+ * Función en Supabase («Edge Function») que lee albaranes con IA (OpenAI, API Responses con salida estructurada).
  *
  * La app del móvil NUNCA tiene la clave de la IA: la llama a esta función, que comprueba que
  * quien llama es una tienda con la sesión iniciada, cuenta las llamadas del día (para controlar
@@ -12,13 +12,17 @@
  *   este mes (lo comprueba la base de datos con ia_comprobar_foto y se descuenta con ia_contar_foto al leerlo bien; una lectura = un albarán).
  *
  * Secretos (Supabase → Edge Functions → Secrets):
- * - ANTHROPIC_API_KEY (obligatorio)
+ * - OPENAI_API_KEY (obligatorio)
+ * - OPENAI_MODEL (opcional, para cambiar de modelo sin tocar el código; gpt-6.1-terra si no se pone)
  * - IA_LIMITE_DIA (opcional, llamadas por tienda y día; 150 si no se pone)
  */
-import Anthropic from "npm:@anthropic-ai/sdk";
 import { createClient } from "npm:@supabase/supabase-js@2";
 
-const MODEL = "claude-opus-5-5";
+const DEFAULT_MODEL = "gpt-6.1-terra";
+/** Tope de lo que la IA puede escribir (un albarán largo son unas pocas miles; esto deja margen y corta los bucles) */
+const MAX_OUTPUT_TOKENS = 16000;
+const OPENAI_URL = "https://api.openai.com/v1/responses";
+const OPENAI_TIMEOUT_MS = 150_000;
 /** Tamaño máximo de lo que manda el móvil (un PDF o una foto en base64) */
 const MAX_BODY = 14 * 1024 * 1024;
 const MAX_EXCEL_ROWS = 60;
@@ -126,7 +130,7 @@ Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return json({ error: "Método no permitido" }, 405);
 
-  const apiKey = Deno.env.get("ANTHROPIC_API_KEY");
+  const apiKey = Deno.env.get("OPENAI_API_KEY");
   if (!apiKey) return json({ error: "Falta configurar la clave de la IA" }, 503);
 
   // 1. Solo una tienda con la sesión iniciada
@@ -151,13 +155,13 @@ Deno.serve(async (req) => {
   }
 
   // 3. Preparar lo que se manda a la IA
-  let content: Anthropic.Beta.BetaContentBlockParam[];
+  let content: Record<string, unknown>[];
   let schema: Record<string, unknown>;
   let effort: "low" | "medium";
   if (body.kind === "excel") {
     const rows = sanitizeRows(body.rows);
     if (!rows || rows.length === 0) return json({ error: "Sin filas" }, 400);
-    content = [{ type: "text", text: `${EXCEL_PROMPT}\n\nFilas:\n${JSON.stringify(rows)}` }];
+    content = [{ type: "input_text", text: `${EXCEL_PROMPT}\n\nFilas:\n${JSON.stringify(rows)}` }];
     schema = EXCEL_SCHEMA;
     effort = "low";
   } else if (body.kind === "documento" && (typeof body.data === "string" || Array.isArray(body.pages))) {
@@ -169,15 +173,15 @@ Deno.serve(async (req) => {
       const mt = p.media_type ?? "";
       if (typeof p.data !== "string") return json({ error: "Petición no válida" }, 400);
       if (mt === "application/pdf" && pages.length === 1) {
-        content.push({ type: "document", source: { type: "base64", media_type: "application/pdf", data: p.data } });
+        content.push({ type: "input_file", filename: "albaran.pdf", file_data: `data:application/pdf;base64,${p.data}` });
       } else if ((IMAGE_TYPES as readonly string[]).includes(mt)) {
-        content.push({ type: "image", source: { type: "base64", media_type: mt as ImageType, data: p.data } });
+        content.push({ type: "input_image", image_url: `data:${mt as ImageType};base64,${p.data}`, detail: "high" });
       } else {
         return json({ error: "Tipo de archivo no admitido" }, 415);
       }
     }
-    if (pages.length > 1) content.push({ type: "text", text: `Las ${pages.length} imágenes son páginas seguidas del MISMO albarán: junta todas sus líneas en una sola lista.` });
-    content.push({ type: "text", text: DOC_PROMPT });
+    if (pages.length > 1) content.push({ type: "input_text", text: `Las ${pages.length} imágenes son páginas seguidas del MISMO albarán: junta todas sus líneas en una sola lista.` });
+    content.push({ type: "input_text", text: DOC_PROMPT });
     schema = DOC_SCHEMA;
     effort = "medium";
   } else {
@@ -207,23 +211,37 @@ Deno.serve(async (req) => {
     return json({ error: over ? "Se ha llegado al límite de lecturas con IA de hoy" : "No se pudo contar la llamada" }, over ? 429 : 500);
   }
 
-  // 5. Llamar a la IA
-  const client = new Anthropic({ apiKey });
+  // 5. Llamar a la IA (OpenAI, API Responses, salida con JSON schema estricto)
   try {
-    const response = await client.beta.messages
-      .stream({
-        model: MODEL,
-        max_tokens: 32000,
-        betas: ["server-side-fallback-2026-07-01"],
-        fallbacks: "default",
-        output_config: { effort, format: { type: "json_schema", schema } },
-        messages: [{ role: "user", content }],
-      })
-      .finalMessage();
-    if (response.stop_reason === "refusal") return json({ error: "La IA no ha querido leer este documento" }, 422);
-    if (response.stop_reason === "max_tokens") return json({ error: "Documento demasiado largo para la IA" }, 422);
-    const out = response.content.find((b) => b.type === "text");
-    if (!out || out.type !== "text") return json({ error: "La IA no ha respondido" }, 502);
+    const res = await fetch(OPENAI_URL, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+      signal: AbortSignal.timeout(OPENAI_TIMEOUT_MS),
+      body: JSON.stringify({
+        model: Deno.env.get("OPENAI_MODEL") || DEFAULT_MODEL,
+        input: [{ role: "user", content }],
+        text: { format: { type: "json_schema", name: body.kind === "excel" ? "columnas_excel" : "albaran", schema, strict: true } },
+        reasoning: { effort },
+        max_output_tokens: MAX_OUTPUT_TOKENS,
+        store: false,
+      }),
+    });
+    if (res.status === 429) return json({ error: "La IA está ocupada, inténtalo en un momento" }, 429);
+    if (!res.ok) {
+      console.error("OpenAI", res.status, (await res.text()).slice(0, 500));
+      return json({ error: `Error de la IA (${res.status})` }, 502);
+    }
+    const response = (await res.json()) as {
+      status?: string;
+      incomplete_details?: { reason?: string } | null;
+      output?: { type: string; content?: { type: string; text?: string }[] }[];
+      usage?: unknown;
+    };
+    const parts = (response.output ?? []).filter((o) => o.type === "message").flatMap((o) => o.content ?? []);
+    if (parts.some((c) => c.type === "refusal")) return json({ error: "La IA no ha querido leer este documento" }, 422);
+    if (response.status === "incomplete") return json({ error: "Documento demasiado largo para la IA" }, 422);
+    const out = parts.find((c) => c.type === "output_text" && typeof c.text === "string");
+    if (!out?.text) return json({ error: "La IA no ha respondido" }, 502);
     const result = JSON.parse(out.text);
     // La IA ha leído el documento: ahora sí se descuenta la lectura de pago
     if (body.kind === "documento") {
@@ -233,8 +251,7 @@ Deno.serve(async (req) => {
     }
     return json({ result, usage: response.usage, calls_today: count });
   } catch (e) {
-    if (e instanceof Anthropic.RateLimitError) return json({ error: "La IA está ocupada, inténtalo en un momento" }, 429);
-    if (e instanceof Anthropic.APIError) return json({ error: `Error de la IA (${e.status})` }, 502);
+    if (e instanceof DOMException && (e.name === "TimeoutError" || e.name === "AbortError")) return json({ error: "La IA ha tardado demasiado, inténtalo otra vez" }, 504);
     console.error(e);
     return json({ error: "Error leyendo con IA" }, 500);
   }
