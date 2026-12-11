@@ -350,6 +350,7 @@ const ZH: Record<string, string> = {
   "Cuentas y dispositivos": "账户和设备",
   "Cada cuenta solo funciona en los dispositivos permitidos. Para cambiar de móvil: quita el viejo y el nuevo entra solo al abrir la app. El agente Bohao no cuenta.": "每个账户只能在允许的设备上使用。换手机：删除旧手机，新手机打开应用时会自动加入。Bohao 代理不算在内。",
   "Buscar email": "搜索邮箱",
+  "Cambiar columnas": "更改列",
   "Tiendas": "店铺",
   "Cada tienda es una cuenta (email y contraseña). Crea una nueva y pásale el email y la contraseña inicial.": "每个店铺是一个账户（邮箱和密码）。创建新店铺后，把邮箱和初始密码告诉对方。",
   "Nueva tienda": "新店铺",

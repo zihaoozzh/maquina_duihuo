@@ -25,7 +25,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 type Step =
   | { kind: "pick" }
   | { kind: "reading"; progress: number; ai?: boolean }
-  | { kind: "map"; excel: ExcelRead }
+  | { kind: "map"; excel: ExcelRead; manual?: boolean }
   | { kind: "review" };
 
 /** Excel: se usa lo recordado del proveedor; si es nuevo, la IA propone las columnas. */
@@ -109,6 +109,8 @@ export default function UploadPage() {
   const [meta, setMeta] = useState({ supplier: "", number: "", date: "" });
   const [saving, setSaving] = useState(false);
   /** Excel importado con columnas elegidas: su IVA y el mapeo para recordarlo al guardar */
+  /** Lectura del Excel de la pantalla de revisión: para volver a «Cambiar columnas» */
+  const [excelRead, setExcelRead] = useState<ExcelRead | null>(null);
   const [excelChoice, setExcelChoice] = useState<{ mapping: ExcelMapping; matrix: string[][]; original: ParsedLine[]; fromDocument?: boolean; shared?: SharedFormat } | null>(null);
   /** Proveedor elegido antes de abrir el archivo (si ya está guardado, se usan sus columnas sin IA) */
   const suppliers = useLiveQuery(listSuppliers, []);
@@ -303,7 +305,8 @@ export default function UploadPage() {
         <ColumnMapper
           sheets={excel.sheets}
           fileName={files[0]?.name ?? ""}
-          initial={excel.mapping}
+          initial={step.manual && excelChoice ? excelChoice.mapping : excel.mapping}
+          autoReview={!step.manual}
           auto={excel.auto}
           source={excel.source}
           fromDocument={excel.fromDocument}
@@ -320,6 +323,7 @@ export default function UploadPage() {
             setFooter({ totals: excel.footerTotals, adjustments: 0 });
             setLines(parsed.length ? parsed.map(toEditable) : [emptyLine()]);
             setMeta(m);
+            setExcelRead(excel);
             setStep({ kind: "review" });
           }}
         />
@@ -438,6 +442,11 @@ export default function UploadPage() {
         <button type="button" className="btn-secondary flex-1" onClick={() => setStep({ kind: "pick" })}>
           {t("Cancelar")}
         </button>
+        {excelRead && excelChoice && (
+          <button type="button" className="btn-secondary flex-1" onClick={() => setStep({ kind: "map", excel: excelRead, manual: true })}>
+            {t("Cambiar columnas")}
+          </button>
+        )}
         <button type="button" className="btn-primary flex-[2]" disabled={saving} onClick={save}>
           <Icon name="check" /> {t("Guardar albarán")}
         </button>

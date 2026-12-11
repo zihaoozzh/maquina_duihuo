@@ -2,7 +2,7 @@
  * Importar un Excel: se elige UNA vez qué columna es cada dato y si los precios llevan IVA,
  * y se ve al momento cómo quedan las líneas. No hace falta corregir línea por línea.
  */
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   applyMapping,
   columnCount,
@@ -102,6 +102,8 @@ interface Props {
     lines: ParsedLine[],
     meta: MapperMeta,
   ) => void;
+  /** Si todo cuadra («Listo»), pasa solo a la pantalla de revisión común (la misma que PDF y fotos) sin mostrar esta tarjeta */
+  autoReview?: boolean;
   onCancel: () => void;
   /** «Olvidar lo recordado de este proveedor» */
   onForget?: (mapping: ExcelMapping, meta: MapperMeta) => void;
@@ -122,6 +124,7 @@ export default function ColumnMapper({
   saving,
   onImport,
   onReview,
+  autoReview,
   onCancel,
   onForget,
 }: Props) {
@@ -205,6 +208,17 @@ export default function ColumnMapper({
     mapping.columns.qty != null &&
     (mapping.columns.price != null || mapping.columns.total != null);
   const matches = check?.kind === "final" || check?.kind === "base";
+
+  // Excel que se lee bien: mismo resultado que un PDF o una foto (pantalla de revisión común)
+  const skip = !!autoReview && !!onReview && ok && !needsHelp && lines.length > 0;
+  const reviewed = useRef(false);
+  useEffect(() => {
+    if (!skip || reviewed.current) return;
+    reviewed.current = true;
+    onReview?.(final, lines, meta);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [skip]);
+  if (skip) return null;
 
   return (
     <div className="space-y-4">
