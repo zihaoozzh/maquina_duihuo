@@ -18,6 +18,7 @@ import { aiAvailable, askAiDocument } from "../lib/ai";
 import type { ParsedLine } from "../lib/parse";
 import { takeSharedFile } from "../lib/shared";
 import { listSuppliers, type Supplier } from "../lib/suppliers";
+import type { SharedFormat } from "../lib/sharedFormats";
 import { useLiveQuery } from "dexie-react-hooks";
 
 type Step =
@@ -108,7 +109,7 @@ export default function UploadPage() {
   const [meta, setMeta] = useState({ supplier: "", number: "", date: "" });
   const [saving, setSaving] = useState(false);
   /** Excel importado con columnas elegidas: su IVA y el mapeo para recordarlo al guardar */
-  const [excelChoice, setExcelChoice] = useState<{ mapping: ExcelMapping; matrix: string[][]; original: ParsedLine[]; fromDocument?: boolean } | null>(null);
+  const [excelChoice, setExcelChoice] = useState<{ mapping: ExcelMapping; matrix: string[][]; original: ParsedLine[]; fromDocument?: boolean; shared?: SharedFormat } | null>(null);
   /** Proveedor elegido antes de abrir el archivo (si ya está guardado, se usan sus columnas sin IA) */
   const suppliers = useLiveQuery(listSuppliers, []);
   const [supplierId, setSupplierId] = useState(() => params.get("proveedor") ?? "");
@@ -204,10 +205,10 @@ export default function UploadPage() {
   const fileMeta = () => ({ fileName: files.map((f) => f.name).join(", "), source: kindOf(files[0]) === "photo" ? ("manual" as const) : kindOf(files[0]) });
 
   /** Excel con las columnas elegidas: se guarda directamente (y se recuerdan las columnas) */
-  async function importExcel(mapping: ExcelMapping, parsed: ParsedLine[], m: MapperMeta, matrix: string[][], fromDocument?: boolean) {
+  async function importExcel(mapping: ExcelMapping, parsed: ParsedLine[], m: MapperMeta, matrix: string[][], fromDocument?: boolean, shared?: SharedFormat) {
     setSaving(true);
     try {
-      await saveMapping(matrix, mapping, m.supplier, fromDocument);
+      await saveMapping(matrix, mapping, m.supplier, fromDocument, shared);
       const id = await saveDocument(
         { ...m, ...fileMeta(), ...(mapping.pricesWithIva ? { pricesWithIva: true } : {}), ivaRate: mapping.ivaRate },
         parsed.map(({ warnings: _w, ...l }) => (void _w, l)),
@@ -234,7 +235,7 @@ export default function UploadPage() {
         const excluded = [...new Set([...(excelChoice.mapping.excluded ?? []), ...removed])];
         // Si se ha cambiado el IVA aquí, también se recuerda para la próxima vez
         const iva = pricingEdit ? { pricesWithIva: !!pricingEdit.pricesWithIva, ivaRate: pricingEdit.ivaRate ?? 21, ivaMode: pricingEdit.pricesWithIva ? ("no" as const) : ("si" as const) } : {};
-        await saveMapping(excelChoice.matrix, { ...excelChoice.mapping, excluded, ...iva }, meta.supplier, excelChoice.fromDocument);
+        await saveMapping(excelChoice.matrix, { ...excelChoice.mapping, excluded, ...iva }, meta.supplier, excelChoice.fromDocument, excelChoice.shared);
       }
       const id = await saveDocument({ ...meta, ...fileMeta(), pricesWithIva: !!pricing.pricesWithIva, ivaRate: pricing.ivaRate ?? 21, discountOff: false }, clean, files[0]);
       navigate(`/albaranes/${id}`, { replace: true });
@@ -287,9 +288,10 @@ export default function UploadPage() {
           saving={saving}
           onCancel={() => setStep({ kind: "pick" })}
           onForget={(mp, m) => void forgetMapping(mappingKeys(matrixOf(mp), mp, m.supplier, excel.fromDocument))}
-          onImport={(mp, parsed, m) => void importExcel(mp, parsed, m, matrixOf(mp), excel.fromDocument)}
+          shared={excel.shared}
+          onImport={(mp, parsed, m) => void importExcel(mp, parsed, m, matrixOf(mp), excel.fromDocument, excel.shared)}
           onReview={(mp, parsed, m) => {
-            setExcelChoice({ mapping: mp, matrix: matrixOf(mp), original: parsed, fromDocument: excel.fromDocument });
+            setExcelChoice({ mapping: mp, matrix: matrixOf(mp), original: parsed, fromDocument: excel.fromDocument, shared: excel.shared });
             setFooter({ totals: excel.footerTotals, adjustments: 0 });
             setLines(parsed.length ? parsed.map(toEditable) : [emptyLine()]);
             setMeta(m);

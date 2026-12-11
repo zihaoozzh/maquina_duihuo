@@ -31,6 +31,10 @@ export default function SuppliersPage() {
       <p className="px-1 text-sm text-slate-500">
         {t("Aquí está lo que la app recuerda de cada proveedor. Al importar un albarán suyo, sale bien a la primera y sin IA, en todos los móviles.")}
       </p>
+      <p className="flex items-start gap-2 px-1 text-xs text-slate-500">
+        <Icon name="globe" className="mt-0.5 h-4 w-4" />
+        {t("Si otra tienda ya usa un proveedor, su formato llega solo (columnas e IVA, nunca precios). Lo que cambies aquí solo cambia en tu tienda.")}
+      </p>
 
       {adding ? (
         <form

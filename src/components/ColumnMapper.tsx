@@ -84,6 +84,8 @@ interface Props {
   fromDocument?: boolean;
   /** Líneas con cantidades o precios imposibles */
   absurd: number;
+  /** Formato del catálogo común (cuántas tiendas lo usan) */
+  shared?: { confirmations: number };
   meta: MapperMeta;
   footerTotals: number[];
   saving: boolean;
@@ -110,6 +112,7 @@ export default function ColumnMapper({
   source,
   fromDocument,
   absurd,
+  shared,
   meta: initialMeta,
   footerTotals,
   saving,
@@ -226,6 +229,16 @@ export default function ColumnMapper({
               : t(
                   "Columnas recordadas de este proveedor. Si todo está bien, pulsa «Importar».",
                 )}
+          </p>
+        )}
+        {src === "comun" && (
+          <p className="flex items-start gap-2 rounded-xl bg-sky-50 px-3 py-2 text-sm font-semibold text-sky-800">
+            <Icon name="globe" className="mt-0.5 h-4 w-4" />
+            <span>
+              {t("Formato de este proveedor que ya usan otras tiendas")}
+              {shared && shared.confirmations > 0 ? ` (${shared.confirmations})` : ""}.{" "}
+              {needsHelp ? t("Revisa lo que se marca abajo.") : t("Si todo está bien, pulsa «Importar»: quedará guardado en tus Proveedores.")}
+            </span>
           </p>
         )}
         {src === "ia" && !needsHelp && (

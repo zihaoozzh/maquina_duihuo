@@ -341,6 +341,12 @@ const ZH: Record<string, string> = {
   "Sin código de barras (tiene código del proveedor)": "没有条码（有供应商编号）",
   "La suma no cuadra con el total del archivo (ni con IVA ni sin él): no se suma el IVA. Revisa las columnas o elige abajo.": "总数和文件里的总额对不上（含税不含税都不对）：不加增值税。请检查列，或在下面选择。",
   "Hay filas que no se han podido leer: la suma no es de fiar y no se suma el IVA. Arregla esas filas o elige abajo.": "有些行没能读出来：总数不可靠，不加增值税。请处理这些行，或在下面选择。",
+  "Formato de este proveedor que ya usan otras tiendas": "其他店铺已经在用的该供应商格式",
+  "Revisa lo que se marca abajo.": "请检查下面标出的地方。",
+  "Si todo está bien, pulsa «Importar»: quedará guardado en tus Proveedores.": "如果都没问题，点「导入」：会保存到你的供应商里。",
+  "Catálogo común de proveedores": "共享供应商目录",
+  "Si otra tienda ya ha importado un proveedor, su formato (qué columna es cada dato y si lleva IVA) se usa aquí sin IA, y el tuyo ayuda a las demás. Nunca se comparten precios, artículos ni albaranes.": "如果别的店铺已经导入过某个供应商，它的格式（每项数据在哪一列、是否含税）会直接用在这里，不用 AI；你的格式也会帮助其他店铺。绝不共享价格、商品或送货单。",
+  "Si otra tienda ya usa un proveedor, su formato llega solo (columnas e IVA, nunca precios). Lo que cambies aquí solo cambia en tu tienda.": "如果别的店铺已经在用某个供应商，它的格式会自动带过来（列和增值税，绝不含价格）。你在这里改的只影响你的店铺。",
 };
 
 const KEY = "lang";

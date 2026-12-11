@@ -6,6 +6,7 @@
  */
 import { db, notifyLocalChange, type SavedMapping } from "./db";
 import { headerFingerprint, supplierKey, type ExcelMapping } from "./excelMapping";
+import { shareFormat } from "./sharedFormats";
 
 const usable = (m: SavedMapping | undefined) => (m && !m.forgotten ? m : undefined);
 
@@ -36,13 +37,29 @@ export async function findSavedDocChoice(supplier: string): Promise<SavedMapping
 export const mappingKeys = (matrix: string[][], mapping: ExcelMapping, supplier: string, fromDocument = false) =>
   (fromDocument ? [docKey(supplier)] : [headerFingerprint(matrix, mapping.headerRow), supplierKey(supplier)]).filter(Boolean);
 
-/** Guarda el mapeo usado (al pulsar «Importar», nunca antes). */
-export async function saveMapping(matrix: string[][], mapping: ExcelMapping, supplier: string, fromDocument = false): Promise<void> {
+/**
+ * Guarda el mapeo usado (al pulsar «Importar», nunca antes) en los Proveedores de la tienda y
+ * comparte su formato en el catálogo común (sin esperar: si no hay conexión, no pasa nada).
+ * `fromShared`: el formato del catálogo común que se propuso, para saber si se ha corregido.
+ */
+export async function saveMapping(
+  matrix: string[][],
+  mapping: ExcelMapping,
+  supplier: string,
+  fromDocument = false,
+  fromShared?: { id: string; mapping: ExcelMapping },
+): Promise<void> {
   const keys = mappingKeys(matrix, mapping, supplier, fromDocument);
   if (keys.length === 0) return;
   const now = Date.now();
   await db.mappings.bulkPut(keys.map((key) => ({ key, supplier, mapping, updatedAt: now, dirty: 1 })));
   notifyLocalChange();
+  void shareFormat(
+    fromDocument ? "doc" : "excel",
+    { supplierKey: supplierKey(supplier), supplierName: supplier.trim(), fingerprint: fromDocument ? "" : headerFingerprint(matrix, mapping.headerRow) },
+    mapping,
+    fromShared,
+  );
 }
 
 /** «Olvidar lo recordado de este proveedor»: en este móvil y en los demás. */

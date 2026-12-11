@@ -6,6 +6,7 @@ import { exportAllToExcel } from "../lib/export";
 import Icon from "../components/Icon";
 import { setWorkerName, useWorkerName } from "../lib/worker";
 import { aiSettingOn, setAiSetting } from "../lib/ai";
+import { setSharedSetting, sharedSettingOn } from "../lib/sharedFormats";
 
 export default function SettingsPage() {
   const { config, session } = useCloud();
@@ -16,6 +17,7 @@ export default function SettingsPage() {
   const [busy, setBusy] = useState(false);
   const worker = useWorkerName();
   const [ai, setAi] = useState(aiSettingOn());
+  const [shared, setShared] = useState(sharedSettingOn());
 
   async function login(e: React.FormEvent) {
     e.preventDefault();
@@ -113,6 +115,30 @@ export default function SettingsPage() {
           {t("Solo con proveedores nuevos, fotos y PDF escaneados: se envían unas filas del albarán (o la foto) a la IA (Claude) para reconocer los productos. Lo aprendido se recuerda en todos los móviles.")}
         </p>
         {!session && <p className="text-xs text-slate-500">{t("Necesita la base de datos compartida (sesión iniciada).")}</p>}
+      </div>
+
+      <div className="card space-y-3">
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="flex items-center gap-2 text-lg font-bold">
+            <Icon name="globe" className="text-sky-600" /> {t("Catálogo común de proveedores")}
+          </h2>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={shared}
+            aria-label={t("Catálogo común de proveedores")}
+            className={`relative h-8 w-14 shrink-0 rounded-full transition ${shared ? "bg-[var(--brand)]" : "bg-slate-300"}`}
+            onClick={() => {
+              setSharedSetting(!shared);
+              setShared(!shared);
+            }}
+          >
+            <span className={`absolute top-1 h-6 w-6 rounded-full bg-white shadow transition-all ${shared ? "left-7" : "left-1"}`} />
+          </button>
+        </div>
+        <p className="text-sm text-slate-600">
+          {t("Si otra tienda ya ha importado un proveedor, su formato (qué columna es cada dato y si lleva IVA) se usa aquí sin IA, y el tuyo ayuda a las demás. Nunca se comparten precios, artículos ni albaranes.")}
+        </p>
       </div>
 
       <div className="card space-y-3">

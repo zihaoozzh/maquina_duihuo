@@ -7,14 +7,15 @@
  * 3. Sin IA (sin internet, desactivada o con error): la detección de siempre.
  */
 import { askAiExcel, sheetFromAiDocument, type AiDocument } from "./ai";
-import { applyMapping, guessMapping, toRows, type ExcelMapping, type Sheet } from "./excelMapping";
+import { applyMapping, guessMapping, headerFingerprint, supplierKey, toRows, type ExcelMapping, type Sheet } from "./excelMapping";
 import { findSavedDocChoice, findSavedMapping } from "./mappings";
 import { applySupplierMapping, type Supplier } from "./suppliers";
+import { findSharedFormats, type SharedFormat } from "./sharedFormats";
 import { parseDocument } from "./parse";
 import { checkTotals } from "./totals";
 
-/** De dónde salen las columnas que se muestran */
-export type MapSource = "recordado" | "ia" | "auto";
+/** De dónde salen las columnas que se muestran: de la tienda, del catálogo común, de la IA o detectadas */
+export type MapSource = "recordado" | "comun" | "ia" | "auto";
 
 export interface ImportMeta {
   supplier: string;
@@ -34,6 +35,8 @@ export interface ExcelRead {
   fromDocument?: boolean;
   /** Líneas con cantidades o precios imposibles */
   absurd?: number;
+  /** Formato tomado del catálogo común (para confirmarlo o corregirlo al importar) */
+  shared?: SharedFormat;
 }
 
 const today = () => new Date().toISOString().slice(0, 10);
@@ -51,7 +54,10 @@ export function scoreMapping(matrix: string[][], mapping: ExcelMapping, footerTo
  * `supplier`: el proveedor que eligió la persona antes de abrir el archivo (sección Proveedores).
  * Si tiene columnas guardadas se usan directamente: ni se busca por los títulos ni se pregunta a la IA.
  */
-export async function prepareExcel(sheets: Sheet[], options: { useAi: boolean; ask?: typeof askAiExcel; supplier?: Supplier }): Promise<ExcelRead> {
+export async function prepareExcel(
+  sheets: Sheet[],
+  options: { useAi: boolean; ask?: typeof askAiExcel; supplier?: Supplier; findShared?: typeof findSharedFormats },
+): Promise<ExcelRead> {
   if (sheets.length === 0) throw new Error("No se ha encontrado ninguna línea de producto.");
   // La hoja con más líneas de producto
   const { s: sheet, doc } = sheets.map((s) => ({ s, doc: parseDocument(toRows(s.matrix)) })).sort((a, b) => b.doc.lines.length - a.doc.lines.length)[0];
@@ -74,6 +80,15 @@ export async function prepareExcel(sheets: Sheet[], options: { useAi: boolean; a
     return { ...base, mapping, source: "recordado", meta: meta.supplier ? meta : { ...meta, supplier: saved.supplier } };
   }
 
+  // Catálogo común: otra tienda ya importó este formato. Se usa el más confirmado que cuadre.
+  const shared = await (options.findShared ?? findSharedFormats)("excel", headerFingerprint(sheet.matrix, guess.headerRow), supplierKey(withName.supplier || doc.supplier));
+  for (const f of shared) {
+    const mapping = applySupplierMapping(f.mapping, guess, names);
+    const target = sheets.find((x) => x.name === mapping.sheet) ?? sheet;
+    if (scoreMapping(target.matrix, mapping, doc.footerTotals) >= 2)
+      return { ...base, mapping, source: "comun", shared: { ...f, mapping }, meta: withName.supplier ? withName : { ...withName, supplier: f.name } };
+  }
+
   if (options.useAi) {
     const ai = await (options.ask ?? askAiExcel)(sheet);
     if (ai && scoreMapping(sheet.matrix, ai.mapping, doc.footerTotals) >= scoreMapping(sheet.matrix, guess, doc.footerTotals)) {
@@ -93,7 +108,7 @@ export async function prepareExcel(sheets: Sheet[], options: { useAi: boolean; a
 }
 
 /** PDF o foto leídos con IA → la misma pantalla que un Excel. Se aplica lo recordado del proveedor (IVA, filas quitadas). */
-export async function prepareAiDocument(doc: AiDocument, supplierName = ""): Promise<ExcelRead> {
+export async function prepareAiDocument(doc: AiDocument, supplierName = "", findShared: typeof findSharedFormats = findSharedFormats): Promise<ExcelRead> {
   const { sheet, mapping, footerTotals, absurd } = sheetFromAiDocument(doc);
   const meta: ImportMeta = {
     supplier: supplierName || doc.supplier || "",
@@ -101,8 +116,15 @@ export async function prepareAiDocument(doc: AiDocument, supplierName = ""): Pro
     date: /^\d{4}-\d{2}-\d{2}$/.test(doc.date ?? "") ? doc.date : today(),
   };
   const saved = await findSavedDocChoice(meta.supplier);
-  const remembered: ExcelMapping = saved
-    ? { ...mapping, ivaMode: saved.mapping.ivaMode ?? "auto", ivaRate: saved.mapping.ivaRate ?? mapping.ivaRate, excluded: saved.mapping.excluded ?? [] }
-    : mapping;
-  return { sheets: [sheet], mapping: remembered, auto: mapping, source: saved ? "recordado" : "ia", meta, footerTotals, fromDocument: true, absurd };
+  if (saved) {
+    const remembered: ExcelMapping = { ...mapping, ivaMode: saved.mapping.ivaMode ?? "auto", ivaRate: saved.mapping.ivaRate ?? mapping.ivaRate, excluded: saved.mapping.excluded ?? [] };
+    return { sheets: [sheet], mapping: remembered, auto: mapping, source: "recordado", meta, footerTotals, fromDocument: true, absurd };
+  }
+  // Catálogo común: la regla de IVA que usan otras tiendas con este proveedor
+  const [f] = await findShared("doc", "", supplierKey(meta.supplier));
+  if (f) {
+    const common: ExcelMapping = { ...mapping, ivaMode: f.mapping.ivaMode ?? "auto", ivaRate: f.mapping.ivaRate ?? mapping.ivaRate };
+    return { sheets: [sheet], mapping: common, auto: mapping, source: "comun", shared: { ...f, mapping: common }, meta, footerTotals, fromDocument: true, absurd };
+  }
+  return { sheets: [sheet], mapping, auto: mapping, source: "ia", meta, footerTotals, fromDocument: true, absurd };
 }

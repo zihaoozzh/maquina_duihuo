@@ -45,7 +45,8 @@ cantidades y precios**, y luego se escanea el producto con el móvil para ver su
 > **antes** de publicar la versión nueva. Si no, la sincronización falla (la app intenta guardar columnas que
 > todavía no existen). Ahora mismo hay tres nuevas: `20261211000000_limpieza_de_borrados.sql` (función `purge_deleted`),
 > `20261211000100_quien_comprueba_y_archivos.sql` (columna `checked_by`, columna `file_path` y el bucket privado
-> `albaranes` de Storage para los archivos originales) y `20261211000200_lectura_con_ia.sql` (límite diario de la IA).
+> `albaranes` de Storage para los archivos originales) `20261211000200_lectura_con_ia.sql` (límite diario de la IA) y `20261211000300_catalogo_comun_proveedores.sql`
+> (catálogo común de formatos de proveedores entre tiendas: solo columnas e IVA, se usa con funciones del servidor).
 > El IVA y el descuento de cada albarán no necesitan migración: van en la tabla `meta` (clave `docopts:<id>`).
 
 **Limpieza de lo borrado**: lo que se borra en la app queda marcado (`deleted = true`) para que los demás móviles
