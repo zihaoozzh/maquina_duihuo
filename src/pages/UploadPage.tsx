@@ -11,6 +11,7 @@ import type { Pricing } from "../lib/pricing";
 import { t } from "../lib/i18n";
 import Icon from "../components/Icon";
 import WeixinHelp from "../components/WeixinHelp";
+import MoreOptions from "../components/MoreOptions";
 import ColumnMapper, { type MapperMeta } from "../components/ColumnMapper";
 import { lineKey, type ExcelMapping } from "../lib/excelMapping";
 import { forgetMapping, mappingKeys, saveMapping } from "../lib/mappings";
@@ -115,7 +116,7 @@ export default function UploadPage() {
   const [excelChoice, setExcelChoice] = useState<{ mapping: ExcelMapping; matrix: string[][]; original: ParsedLine[]; fromDocument?: boolean; shared?: SharedFormat } | null>(null);
   /** Proveedor elegido antes de abrir el archivo (si ya está guardado, se usan sus columnas sin IA) */
   const suppliers = useLiveQuery(listSuppliers, []);
-  const [supplierId, setSupplierId] = useState(() => params.get("proveedor") ?? "");
+  const [supplierId] = useState(() => params.get("proveedor") ?? "");
   const chosen = suppliers?.find((s) => s.id === supplierId);
   /** ¿Se puede usar la IA? (activada en Ajustes, con sesión e internet) */
   async function allowAi(): Promise<boolean> {
@@ -351,26 +352,6 @@ export default function UploadPage() {
   if (step.kind === "pick") {
     return (
       <div className="space-y-4">
-        {(suppliers?.length ?? 0) > 0 && (
-          <div className="card space-y-2">
-            <label className="label flex items-center gap-1.5" htmlFor="proveedor">
-              <Icon name="truck" className="h-4 w-4" /> {t("¿De qué proveedor es?")}
-            </label>
-            <select id="proveedor" className="input py-3 text-lg" value={supplierId} onChange={(e) => setSupplierId(e.target.value)}>
-              <option value="">{t("No lo sé (que lo detecte la app)")}</option>
-              {suppliers?.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name || t("Sin nombre")}
-                </option>
-              ))}
-            </select>
-            {chosen?.excel && (
-              <p className="flex items-start gap-2 text-sm font-semibold text-emerald-700">
-                <Icon name="check" className="mt-0.5 h-4 w-4" /> {t("Se usará lo guardado de este proveedor, sin IA.")}
-              </p>
-            )}
-          </div>
-        )}
         <div className="card space-y-3 text-center">
           <button
             type="button"
@@ -387,14 +368,11 @@ export default function UploadPage() {
               void onFiles(e.dataTransfer.files);
             }}
           >
-            <span className="grid h-14 w-14 place-items-center rounded-2xl bg-[var(--brand)] text-white shadow-md">
-              <Icon name="file" className="h-7 w-7" />
-            </span>
-            <span className="text-lg font-bold">{t("Elegir archivo")}</span>
+            <span className="text-2xl font-bold text-[var(--brand)]">{t("Elegir archivo")}</span>
             <span className="text-sm text-slate-500">{t("PDF o Excel del albarán o factura")}</span>
           </button>
-          <button type="button" className="btn-secondary w-full py-4" onClick={() => navigate("/fotos")}>
-            <Icon name="camera" /> {t("Albarán en papel: hacer fotos")}
+          <button type="button" className="btn-secondary w-full py-5 text-lg" onClick={() => navigate("/fotos")}>
+            {t("Hacer fotos")}
           </button>
           {/* Solo documentos: así el iPhone abre directamente «Archivos» (sin el menú de fotos) */}
           <input
@@ -413,7 +391,9 @@ export default function UploadPage() {
             <Icon name="alert" className="mt-0.5" /> {notice}
           </p>
         )}
-        <WeixinHelp onPick={() => fileRef.current?.click()} />
+        <MoreOptions title="¿Lo tienes en WeChat?">
+          <WeixinHelp onPick={() => fileRef.current?.click()} />
+        </MoreOptions>
       </div>
     );
   }
@@ -449,23 +429,25 @@ export default function UploadPage() {
         </p>
       )}
       {check && <TotalsNotice check={check} />}
-      <PricingControls value={pricing} onChange={setPricingEdit} />
       <div className="px-1">
-        <h2 className="font-bold">{t("Revisa las líneas antes de guardar")}</h2>
+        <h2 className="text-lg font-bold">{t("Revisa las líneas antes de guardar")}</h2>
         <p className="text-sm text-slate-500">{t("Toca una celda para corregirla")}</p>
       </div>
       <LinesEditor lines={lines} onChange={setLines} pricing={pricing} />
-      <div className="sticky bottom-[calc(4.6rem+env(safe-area-inset-bottom))] -mx-4 flex gap-2 bg-[var(--bg)]/90 px-4 py-3 backdrop-blur-md">
-        <button type="button" className="btn-secondary flex-1" onClick={() => setStep({ kind: "pick" })}>
-          {t("Cancelar")}
-        </button>
+      <MoreOptions open={check?.kind === "mismatch"}>
+        <PricingControls value={pricing} onChange={setPricingEdit} />
         {excelRead && excelChoice && (
-          <button type="button" className="btn-secondary flex-1" onClick={() => setStep({ kind: "map", excel: excelRead, manual: true })}>
+          <button type="button" className="btn-secondary w-full" onClick={() => setStep({ kind: "map", excel: excelRead, manual: true })}>
             {t("Cambiar columnas")}
           </button>
         )}
-        <button type="button" className="btn-primary flex-[2]" disabled={saving} onClick={save}>
-          <Icon name="check" /> {t("Guardar albarán")}
+      </MoreOptions>
+      <div className="sticky bottom-[calc(4.6rem+env(safe-area-inset-bottom))] -mx-4 space-y-2 bg-[var(--bg)]/90 px-4 py-3 backdrop-blur-md">
+        <button type="button" className="btn-primary w-full py-5 text-xl" disabled={saving} onClick={save}>
+          {t("Guardar albarán")}
+        </button>
+        <button type="button" className="w-full py-2 text-base font-semibold text-slate-500 underline" onClick={() => setStep({ kind: "pick" })}>
+          {t("Cancelar")}
         </button>
       </div>
     </div>
