@@ -13,14 +13,15 @@
  *
  * Secretos (Supabase → Edge Functions → Secrets):
  * - OPENAI_API_KEY (obligatorio)
- * - OPENAI_MODEL (opcional, para cambiar de modelo sin tocar el código; gpt-6.1-terra si no se pone)
+ * - OPENAI_MODEL (opcional, para cambiar de modelo sin tocar el código; gpt-6-luna, el más barato con visión, si no se pone)
  * - IA_LIMITE_DIA (opcional, llamadas por tienda y día; 150 si no se pone)
  */
 import { createClient } from "npm:@supabase/supabase-js@2";
 
-const DEFAULT_MODEL = "gpt-6.1-terra";
-/** Tope de lo que la IA puede escribir (un albarán largo son unas pocas miles; esto deja margen y corta los bucles) */
-const MAX_OUTPUT_TOKENS = 16000;
+// gpt-6-luna: el modelo más barato de OpenAI con visión (0,10 $ / 0,50 $ por millón de tokens de entrada / salida)
+const DEFAULT_MODEL = "gpt-6-luna";
+/** Tope de lo que la IA puede escribir. Una línea de albarán son ~60 tokens (unas 200 líneas = 12.000); el tope corta los bucles. */
+const MAX_OUTPUT_TOKENS = { excel: 2000, documento: 14000 };
 const OPENAI_URL = "https://api.openai.com/v1/responses";
 const OPENAI_TIMEOUT_MS = 150_000;
 /** Tamaño máximo de lo que manda el móvil (un PDF o una foto en base64) */
@@ -157,13 +158,14 @@ Deno.serve(async (req) => {
   // 3. Preparar lo que se manda a la IA
   let content: Record<string, unknown>[];
   let schema: Record<string, unknown>;
-  let effort: "low" | "medium";
+  // Nivel de razonamiento: el mínimo que lee bien. Excel (decidir columnas) sin razonar; fotos y PDF con poco, para las cuentas
+  let effort: "none" | "low";
   if (body.kind === "excel") {
     const rows = sanitizeRows(body.rows);
     if (!rows || rows.length === 0) return json({ error: "Sin filas" }, 400);
     content = [{ type: "input_text", text: `${EXCEL_PROMPT}\n\nFilas:\n${JSON.stringify(rows)}` }];
     schema = EXCEL_SCHEMA;
-    effort = "low";
+    effort = "none";
   } else if (body.kind === "documento" && (typeof body.data === "string" || Array.isArray(body.pages))) {
     // Varias fotos del mismo albarán (páginas) o un solo archivo
     const pages = Array.isArray(body.pages) ? body.pages : [{ media_type: body.media_type, data: body.data }];
@@ -183,7 +185,7 @@ Deno.serve(async (req) => {
     if (pages.length > 1) content.push({ type: "input_text", text: `Las ${pages.length} imágenes son páginas seguidas del MISMO albarán: junta todas sus líneas en una sola lista.` });
     content.push({ type: "input_text", text: DOC_PROMPT });
     schema = DOC_SCHEMA;
-    effort = "medium";
+    effort = "low";
   } else {
     return json({ error: "Petición no válida" }, 400);
   }
@@ -222,7 +224,7 @@ Deno.serve(async (req) => {
         input: [{ role: "user", content }],
         text: { format: { type: "json_schema", name: body.kind === "excel" ? "columnas_excel" : "albaran", schema, strict: true } },
         reasoning: { effort },
-        max_output_tokens: MAX_OUTPUT_TOKENS,
+        max_output_tokens: MAX_OUTPUT_TOKENS[body.kind === "excel" ? "excel" : "documento"],
         store: false,
       }),
     });

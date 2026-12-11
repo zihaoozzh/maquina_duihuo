@@ -101,12 +101,14 @@ La clave de la IA **nunca** va en la app: la guarda una función de Supabase (`s
    (cuenta las lecturas de cada tienda por día, para no gastar de más).
 3. Guarda la clave como secreto: Supabase → Edge Functions → Secrets → `OPENAI_API_KEY`
    (o con la CLI: `npx supabase secrets set OPENAI_API_KEY=sk-... --project-ref trlzbqpxcvrhbkpuaxdg`).
-   Opcional: `OPENAI_MODEL` (cambia de modelo sin redesplegar; `gpt-6.1-terra` si no se pone) e `IA_LIMITE_DIA` (lecturas por tienda y día; 150 si no se pone).
+   Opcional: `OPENAI_MODEL` (cambia de modelo sin redesplegar; `gpt-6-luna` si no se pone) e `IA_LIMITE_DIA` (lecturas por tienda y día; 150 si no se pone).
 4. Despliega la función (desde el ordenador, con la CLI de Supabase):
    `npx supabase login` y luego `npx supabase functions deploy leer-albaran --project-ref trlzbqpxcvrhbkpuaxdg`.
 
-Coste aproximado (modelo `gpt-6.1-terra`, 1 $ / 5 $ por millón de tokens de entrada / salida): un Excel de
-proveedor nuevo, menos de 1 céntimo (solo la primera vez); una foto o PDF de 1-2 páginas, entre 1 y 3 céntimos. Se puede apagar en Ajustes → «Leer albaranes con IA».
+Coste aproximado (modelo `gpt-6-luna`, el más barato con visión: 0,10 $ / 0,50 $ por millón de tokens de entrada / salida): un
+Excel de proveedor nuevo, unas centésimas de céntimo (solo la primera vez); una foto o PDF de 1-2 páginas, alrededor de
+0,3 céntimos (unas 10 veces menos que con `gpt-6.1-terra`). Si algún proveedor se lee mal, sube de modelo sin tocar el
+código: `OPENAI_MODEL=gpt-6.1-terra`. Se puede apagar en Ajustes → «Leer albaranes con IA».
 
 ## Desarrollo
 
