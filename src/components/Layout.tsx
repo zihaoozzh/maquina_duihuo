@@ -3,28 +3,13 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { getLang, setLang, t } from "../lib/i18n";
 import { useCloud } from "../lib/cloud";
 import { useSyncState } from "../lib/sync";
-import Icon, { type IconName } from "./Icon";
 
-const NAV: { to: string; label: string; icon: IconName }[] = [
-  { to: "/", label: "Inicio", icon: "home" },
-  { to: "/escanear", label: "Escanear", icon: "scan" },
-  { to: "/subir", label: "Subir albarán", icon: "upload" },
-  { to: "/albaranes", label: "Albaranes", icon: "list" },
-  { to: "/proveedores", label: "Proveedores", icon: "truck" },
+const NAV = [
+  { to: "/", label: "Inicio" },
+  { to: "/escanear", label: "Escanear" },
+  { to: "/subir", label: "Subir albarán" },
+  { to: "/albaranes", label: "Albaranes" },
 ];
-
-/** Título de cada pantalla (en la cabecera) */
-function titleFor(pathname: string): string {
-  if (pathname.startsWith("/escanear")) return t("Escanear producto");
-  if (pathname.startsWith("/subir")) return t("Subir albarán");
-  if (pathname.startsWith("/albaranes")) return t("Albaranes");
-  if (pathname.startsWith("/productos")) return t("Productos de la caja");
-  if (pathname.startsWith("/proveedores")) return t("Proveedores");
-  if (pathname.startsWith("/ajustes")) return t("Ajustes");
-  if (pathname.startsWith("/admin")) return t("Administración");
-  if (pathname.startsWith("/fotos")) return t("Foto de albarán");
-  return "";
-}
 
 export default function Layout({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
@@ -32,63 +17,51 @@ export default function Layout({ children }: { children: ReactNode }) {
   const isHome = pathname === "/";
   const { session } = useCloud();
   const sync = useSyncState();
-  const dot = !session ? "bg-slate-300" : sync.status === "error" ? "bg-red-500" : sync.status === "syncing" ? "bg-amber-400 animate-pulse" : "bg-emerald-500";
+  const dot = !session ? "bg-slate-300" : sync.status === "error" ? "bg-red-400" : sync.status === "syncing" ? "bg-yellow-300" : "bg-green-400";
   return (
     <div className="mx-auto flex min-h-dvh max-w-3xl flex-col">
-      <header className="sticky top-0 z-20 border-b border-slate-200/70 bg-white/85 px-4 pb-2.5 pt-[max(0.625rem,env(safe-area-inset-top))] backdrop-blur-md">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2">
-            {isHome ? (
-              <Link to="/" className="flex items-center gap-2">
-                <span className="grid h-9 w-9 place-items-center rounded-xl bg-[var(--brand)] text-lg font-bold text-white shadow-sm">对</span>
-                <span className="text-lg font-bold tracking-tight">
-                  对货 <span className="font-medium text-slate-400">· {t("Albaranes")}</span>
-                </span>
-              </Link>
-            ) : (
-              <>
-                <button
-                  type="button"
-                  className="-ml-1 grid h-10 w-10 place-items-center rounded-xl text-slate-700 hover:bg-slate-100 active:bg-slate-200"
-                  onClick={() => (window.history.state?.idx > 0 ? navigate(-1) : navigate("/"))}
-                  aria-label={t("Volver")}
-                >
-                  <Icon name="back" className="h-6 w-6" />
-                </button>
-                <span className="truncate text-lg font-bold tracking-tight">{titleFor(pathname)}</span>
-              </>
-            )}
-          </div>
-          <div className="flex shrink-0 items-center gap-1.5">
+      <header className="sticky top-0 z-20 flex items-center justify-between bg-blue-700 px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] text-white">
+        <div className="flex items-center gap-2">
+          {!isHome && (
             <button
               type="button"
-              className="h-9 rounded-xl px-3 text-sm font-semibold text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50"
-              onClick={() => setLang(getLang() === "es" ? "zh" : "es")}
-              aria-label={t("Idioma")}
+              className="rounded-lg bg-white/15 px-3 py-2 text-lg font-semibold"
+              onClick={() => (window.history.state?.idx > 0 ? navigate(-1) : navigate("/"))}
+              aria-label={t("Volver")}
             >
-              {getLang() === "es" ? "中文" : "ES"}
+              ←
             </button>
-            <Link to="/ajustes" className="relative grid h-9 w-9 place-items-center rounded-xl text-slate-600 ring-1 ring-slate-200 hover:bg-slate-50" aria-label={t("Ajustes")}>
-              <Icon name="settings" />
-              <span className={`absolute right-1 top-1 h-2.5 w-2.5 rounded-full ring-2 ring-white ${dot}`} />
-            </Link>
-          </div>
+          )}
+          <Link to="/" className="text-lg font-bold tracking-wide">
+            对货 · {t("Albaranes")}
+          </Link>
+        </div>
+        <div className="flex items-center gap-2">
+          <Link to="/ajustes" className="flex items-center gap-2 rounded-lg bg-white/15 px-3 py-2 text-base font-semibold" aria-label={t("Ajustes")}>
+            <span className={`inline-block h-3 w-3 rounded-full ${dot}`} />
+            {t("Ajustes")}
+          </Link>
+          <button
+            type="button"
+            className="rounded-lg bg-white/15 px-3 py-2 text-base font-semibold"
+            onClick={() => setLang(getLang() === "es" ? "zh" : "es")}
+            aria-label={t("Idioma")}
+          >
+            {getLang() === "es" ? "中文" : "Español"}
+          </button>
         </div>
       </header>
-      <main className="flex-1 px-4 py-4 pb-32">{children}</main>
-      <nav className="fixed inset-x-0 bottom-0 z-20 border-t border-slate-200/70 bg-white/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-md">
-        <div className="mx-auto grid max-w-3xl grid-cols-5 px-1 py-1.5">
+      <main className="flex-1 px-4 py-4 pb-28">{children}</main>
+      <nav className="fixed inset-x-0 bottom-0 z-20 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)]">
+        <div className="mx-auto grid max-w-3xl grid-cols-4">
           {NAV.map((n) => {
             const active = n.to === "/" ? pathname === "/" : pathname.startsWith(n.to);
             return (
               <Link
                 key={n.to}
                 to={n.to}
-                className={`flex min-w-0 flex-col items-center gap-1 rounded-xl py-1.5 text-center text-[11px] font-semibold leading-tight transition ${active ? "text-[var(--brand)]" : "text-slate-500"}`}
+                className={`flex items-center justify-center px-1 py-4 text-center text-base font-bold leading-tight ${active ? "bg-blue-50 text-blue-700" : "text-slate-600"}`}
               >
-                <span className={`grid h-8 w-12 place-items-center rounded-full transition ${active ? "bg-blue-50" : ""}`}>
-                  <Icon name={n.icon} className="h-[22px] w-[22px]" />
-                </span>
                 {t(n.label)}
               </Link>
             );
