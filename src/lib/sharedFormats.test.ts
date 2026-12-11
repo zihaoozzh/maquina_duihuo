@@ -35,7 +35,7 @@ const common = {
   mapping: { sheet: "Hoja1", headerRow: 1, columns, pricesWithIva: false, ivaRate: 21, ivaMode: "auto" as const },
   byHeader: true,
   confirmations: 4,
-  rejections: 0,
+  rejections: 0, verified: false,
 };
 
 let aiCalls = 0;

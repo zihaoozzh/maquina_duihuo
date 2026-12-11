@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { Link } from "react-router-dom";
 import { signIn, signOut, useCloud } from "../lib/cloud";
 import { syncNow, useSyncState } from "../lib/sync";
 import { t } from "../lib/i18n";
@@ -6,10 +7,11 @@ import { exportAllToExcel } from "../lib/export";
 import Icon from "../components/Icon";
 import { setWorkerName, useWorkerName } from "../lib/worker";
 import { aiSettingOn, setAiSetting } from "../lib/ai";
-import { setSharedSetting, sharedSettingOn } from "../lib/sharedFormats";
+import { isAdmin, setSharedSetting, sharedSettingOn } from "../lib/sharedFormats";
+import { deviceName } from "../lib/device";
 
 export default function SettingsPage() {
-  const { config, session } = useCloud();
+  const { config, session, device } = useCloud();
   const sync = useSyncState();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -18,6 +20,15 @@ export default function SettingsPage() {
   const worker = useWorkerName();
   const [ai, setAi] = useState(aiSettingOn());
   const [shared, setShared] = useState(sharedSettingOn());
+  const [admin, setAdmin] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    if (session && device.status === "ok") void isAdmin().then((a) => alive && setAdmin(a));
+    else setAdmin(false);
+    return () => {
+      alive = false;
+    };
+  }, [session, device.status]);
 
   async function login(e: React.FormEvent) {
     e.preventDefault();
@@ -74,6 +85,15 @@ export default function SettingsPage() {
           <div className="space-y-3">
             <p className="flex items-center gap-2 rounded-xl bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
               <Icon name="check" className="h-4 w-4" /> {t("Conectado como")} <b className="truncate">{session.user.email}</b>
+            </p>
+            <p className="text-sm text-slate-600">
+              {t("Este dispositivo")}: <b>{deviceName()}</b>
+              {device.limit != null && (
+                <>
+                  {" "}
+                  · {t("Dispositivos incluidos en esta cuenta")}: <b>{device.limit}</b>
+                </>
+              )}
             </p>
             <p className="text-sm">
               {t("Sincronización")}:{" "}
@@ -140,6 +160,19 @@ export default function SettingsPage() {
           {t("Si otra tienda ya ha importado un proveedor, su formato (qué columna es cada dato y si lleva IVA) se usa aquí sin IA, y el tuyo ayuda a las demás. Nunca se comparten precios, artículos ni albaranes.")}
         </p>
       </div>
+
+      {admin && (
+        <Link to="/admin" className="card flex items-center gap-3 transition active:scale-[0.99]">
+          <span className="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-blue-50 text-[var(--brand)]">
+            <Icon name="shield" className="h-6 w-6" />
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block text-lg font-bold">{t("Administración")}</span>
+            <span className="block text-sm text-slate-500">{t("Catálogo común de proveedores, cuentas y dispositivos")}</span>
+          </span>
+          <Icon name="chevron" className="text-slate-400" />
+        </Link>
+      )}
 
       <div className="card space-y-3">
         <h2 className="flex items-center gap-2 text-lg font-bold">

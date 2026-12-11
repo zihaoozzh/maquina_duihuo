@@ -123,6 +123,20 @@ class Supabase:
     def login(self):
         r = self._req("POST", "/auth/v1/token?grant_type=password", {"email": self.cfg["email"], "password": self.cfg["password"]}, auth=False)
         self.token = r["access_token"]
+        self.registrar_dispositivo()
+
+    def registrar_dispositivo(self):
+        # Límite de dispositivos por cuenta: el agente se registra como «agente» (no cuenta para el
+        # límite; uno por cuenta). Sin esto, con la migración de dispositivos aplicada no vería nada.
+        # Si la base de datos aún no tiene esa función, se sigue igual.
+        try:
+            import socket
+            equipo = socket.gethostname() or "PC"
+            self._req("POST", "/rest/v1/rpc/dispositivo_registrar",
+                      {"p_dispositivo": "agente-bohao-" + equipo, "p_nombre": "Agente Bohao (" + equipo + ")", "p_tipo": "agente"})
+        except RuntimeError as e:
+            if "dispositivo_registrar" not in str(e) and "PGRST202" not in str(e):
+                raise
 
     def upsert(self, tabla, filas, conflicto):
         self._req("POST", "/rest/v1/%s?on_conflict=%s" % (tabla, urllib.parse.quote(conflicto)), filas,

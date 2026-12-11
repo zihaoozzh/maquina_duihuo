@@ -85,7 +85,9 @@ interface Props {
   /** Líneas con cantidades o precios imposibles */
   absurd: number;
   /** Formato del catálogo común (cuántas tiendas lo usan) */
-  shared?: { confirmations: number };
+  shared?: { confirmations: number; verified?: boolean };
+  /** Texto del botón principal (por defecto «Importar N productos») */
+  actionLabel?: string;
   meta: MapperMeta;
   footerTotals: number[];
   saving: boolean;
@@ -94,14 +96,15 @@ interface Props {
     lines: ParsedLine[],
     meta: MapperMeta,
   ) => void;
-  onReview: (
+  /** Sin él no se ofrece «Revisar línea a línea» (pantalla de admin) */
+  onReview?: (
     mapping: ExcelMapping,
     lines: ParsedLine[],
     meta: MapperMeta,
   ) => void;
   onCancel: () => void;
   /** «Olvidar lo recordado de este proveedor» */
-  onForget: (mapping: ExcelMapping, meta: MapperMeta) => void;
+  onForget?: (mapping: ExcelMapping, meta: MapperMeta) => void;
 }
 
 export default function ColumnMapper({
@@ -113,6 +116,7 @@ export default function ColumnMapper({
   fromDocument,
   absurd,
   shared,
+  actionLabel,
   meta: initialMeta,
   footerTotals,
   saving,
@@ -235,8 +239,8 @@ export default function ColumnMapper({
           <p className="flex items-start gap-2 rounded-xl bg-sky-50 px-3 py-2 text-sm font-semibold text-sky-800">
             <Icon name="globe" className="mt-0.5 h-4 w-4" />
             <span>
-              {t("Formato de este proveedor que ya usan otras tiendas")}
-              {shared && shared.confirmations > 0 ? ` (${shared.confirmations})` : ""}.{" "}
+              {shared?.verified ? t("Formato verificado de este proveedor") : t("Formato de este proveedor que ya usan otras tiendas")}
+              {shared && !shared.verified && shared.confirmations > 0 ? ` (${shared.confirmations})` : ""}.{" "}
               {needsHelp ? t("Revisa lo que se marca abajo.") : t("Si todo está bien, pulsa «Importar»: quedará guardado en tus Proveedores.")}
             </span>
           </p>
@@ -285,7 +289,7 @@ export default function ColumnMapper({
             )}
           </p>
         )}
-        {src === "recordado" && !forgotten && (
+        {src === "recordado" && !forgotten && onForget && (
           <button
             type="button"
             className="text-xs font-semibold text-slate-500 underline"
@@ -771,15 +775,17 @@ export default function ColumnMapper({
         <button type="button" className="px-2 py-2" onClick={onCancel}>
           {t("Cancelar")}
         </button>
-        <button
-          type="button"
-          className="px-2 py-2 text-[var(--brand)]"
-          disabled={!lines.length}
-          onClick={() => onReview(final, lines, meta)}
-        >
-          <Icon name="edit" className="mr-1 inline h-4 w-4" />
-          {t("Revisar línea a línea")}
-        </button>
+        {onReview && (
+          <button
+            type="button"
+            className="px-2 py-2 text-[var(--brand)]"
+            disabled={!lines.length}
+            onClick={() => onReview(final, lines, meta)}
+          >
+            <Icon name="edit" className="mr-1 inline h-4 w-4" />
+            {t("Revisar línea a línea")}
+          </button>
+        )}
       </div>
 
       <div className="sticky bottom-[calc(4.6rem+env(safe-area-inset-bottom))] -mx-4 bg-[var(--bg)]/90 px-4 py-3 backdrop-blur-md">
@@ -789,7 +795,7 @@ export default function ColumnMapper({
           disabled={!ok || saving}
           onClick={() => onImport(final, lines, meta)}
         >
-          <Icon name="check" /> {t("Importar")} {lines.length} {t("productos")}
+          <Icon name="check" /> {actionLabel ?? `${t("Importar")} ${lines.length} ${t("productos")}`}
         </button>
       </div>
     </div>

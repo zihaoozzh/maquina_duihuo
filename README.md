@@ -39,15 +39,29 @@ cantidades y precios**, y luego se escanea el producto con el móvil para ver su
 4. En la app: **⚙ Ajustes** → entra con el email y la contraseña de la tienda. La dirección y la clave pública de
    Supabase ya vienen integradas en la app (`src/lib/cloud.ts`, o `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY`
    al compilar), no hay que escribirlas.
-5. Segundo móvil: abre la app y entra con la misma cuenta.
+5. Segundo móvil: abre la app y entra con la misma cuenta (si la cuenta tiene más de un dispositivo permitido; se cambia en Ajustes → Administración).
 
 > **Al actualizar la app**: si hay migraciones nuevas en `supabase/migrations/`, aplícalas en el SQL Editor
 > **antes** de publicar la versión nueva. Si no, la sincronización falla (la app intenta guardar columnas que
-> todavía no existen). Ahora mismo hay tres nuevas: `20261211000000_limpieza_de_borrados.sql` (función `purge_deleted`),
-> `20261211000100_quien_comprueba_y_archivos.sql` (columna `checked_by`, columna `file_path` y el bucket privado
-> `albaranes` de Storage para los archivos originales) `20261211000200_lectura_con_ia.sql` (límite diario de la IA) y `20261211000300_catalogo_comun_proveedores.sql`
-> (catálogo común de formatos de proveedores entre tiendas: solo columnas e IVA, se usa con funciones del servidor).
+> todavía no existen). Ahora mismo hay estas nuevas, en este orden:
+> - `20261211000000_limpieza_de_borrados.sql` (función `purge_deleted`)
+> - `20261211000100_quien_comprueba_y_archivos.sql` (columna `checked_by`, columna `file_path` y el bucket privado
+>   `albaranes` de Storage para los archivos originales)
+> - `20261211000200_lectura_con_ia.sql` (límite diario de la IA)
+> - `20261211000300_catalogo_comun_proveedores.sql` (catálogo común de formatos de proveedores entre tiendas: solo
+>   columnas e IVA, se usa con funciones del servidor)
+> - `20261211000400_admin_catalogo.sql` (cuentas admin, formatos verificados y retirar)
+> - `20261211000500_limite_dispositivos.sql` (límite de dispositivos por cuenta). **Esta va al final, cuando la app
+>   nueva ya esté publicada y el agente Bohao actualizado**: una app o un agente antiguos no se registran como
+>   dispositivo y, con ella aplicada, dejarían de ver los datos. Las cuentas que ya existen se quedan con 5
+>   dispositivos; las nuevas empiezan con 1.
 > El IVA y el descuento de cada albarán no necesitan migración: van en la tabla `meta` (clave `docopts:<id>`).
+
+**Administración** (cuentas de los dueños de la app): para marcar una cuenta como admin, en el SQL Editor:
+`insert into public.admins (user_id) select id from auth.users where email = 'tu@email.com';`
+Después, en ⚙ Ajustes aparece *Administración*: subir de golpe una carpeta con un Excel de ejemplo de cada
+proveedor (se publican como «verificados»), retirar formatos malos, y ver las cuentas con sus dispositivos (subir el
+límite o quitar un móvil roto o cambiado). Las tiendas no pueden quitar dispositivos ellas solas.
 
 **Limpieza de lo borrado**: lo que se borra en la app queda marcado (`deleted = true`) para que los demás móviles
 se enteren. Para borrarlo de verdad pasados 90 días: SQL Editor → `select public.purge_deleted();` (o prográmalo con
