@@ -8,6 +8,9 @@
 -- «session_id». Al registrarse, el dispositivo guarda aquí su session_id; solo las peticiones de una
 -- sesión registrada pasan. Si el dispositivo vuelve a iniciar sesión, se actualiza su session_id.
 --
+-- El agente se registra con una clave propia de la cuenta (la genera el dueño en el SQL Editor con
+-- public.generar_clave_agente) para que ningún móvil pueda hacerse pasar por «agente» y saltarse el límite.
+--
 -- La tienda NO puede quitar dispositivos ni cambiar el límite: lo hacen los admins (tabla «admins»).
 -- El agente Bohao (ordenador de la caja) se registra como «agente»: no cuenta para el límite y solo
 -- puede haber uno por cuenta.
@@ -18,6 +21,8 @@
 create table if not exists public.cuentas_limite (
   user_id uuid primary key,
   max_dispositivos integer not null default 1 check (max_dispositivos between 0 and 100),
+  -- sha256 de la clave del agente Bohao de esta cuenta ('' = sin clave: el agente no puede registrarse)
+  clave_agente_hash text not null default '',
   actualizado timestamptz not null default now()
 );
 alter table public.cuentas_limite enable row level security;
@@ -72,7 +77,7 @@ $$;
 
 -- Registrar este dispositivo (la app lo llama al iniciar sesión y al abrirse).
 -- Devuelve {ok, limite, usados, otros: [{nombre, visto}]}.
-create or replace function public.dispositivo_registrar(p_dispositivo text, p_nombre text default '', p_tipo text default 'app')
+create or replace function public.dispositivo_registrar(p_dispositivo text, p_nombre text default '', p_tipo text default 'app', p_clave text default '')
 returns jsonb
 language plpgsql
 security definer
@@ -90,6 +95,14 @@ begin
   end if;
   if p_tipo not in ('app', 'agente') then
     raise exception 'tipo no valido';
+  end if;
+  -- Solo el agente Bohao real (con la clave de la cuenta) puede registrarse como «agente»
+  if p_tipo = 'agente' and not exists (
+    select 1 from public.cuentas_limite c
+    where c.user_id = uid and c.clave_agente_hash <> ''
+      and c.clave_agente_hash = encode(sha256(convert_to(coalesce(p_clave, ''), 'UTF8')), 'hex')
+  ) then
+    raise exception 'agente_clave_no_valida';
   end if;
   -- Evitar que dos registros a la vez se cuelen los dos
   perform pg_advisory_xact_lock(hashtext(uid::text));
@@ -184,12 +197,32 @@ end;
 $$;
 
 revoke all on function public.dispositivo_ok() from public, anon;
-revoke all on function public.dispositivo_registrar(text, text, text) from public, anon;
+-- Genera (o cambia) la clave del agente Bohao de una cuenta. SOLO desde el SQL Editor (no desde la app).
+--   select public.generar_clave_agente((select id from auth.users where email = 'tienda@email.com'));
+-- Devuelve la clave: se pega en supabase.txt del agente (clave_agente=...). Solo se guarda su hash.
+create or replace function public.generar_clave_agente(p_user uuid)
+returns text
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  k text := replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '');
+begin
+  insert into public.cuentas_limite (user_id, clave_agente_hash)
+  values (p_user, encode(sha256(convert_to(k, 'UTF8')), 'hex'))
+  on conflict (user_id) do update set clave_agente_hash = excluded.clave_agente_hash, actualizado = now();
+  return k;
+end;
+$$;
+revoke all on function public.generar_clave_agente(uuid) from public, anon, authenticated;
+
+revoke all on function public.dispositivo_registrar(text, text, text, text) from public, anon;
 revoke all on function public.admin_cuentas() from public, anon;
 revoke all on function public.admin_limite(uuid, integer) from public, anon;
 revoke all on function public.admin_quitar_dispositivo(uuid) from public, anon;
 grant execute on function public.dispositivo_ok() to authenticated;
-grant execute on function public.dispositivo_registrar(text, text, text) to authenticated;
+grant execute on function public.dispositivo_registrar(text, text, text, text) to authenticated;
 grant execute on function public.admin_cuentas() to authenticated;
 grant execute on function public.admin_limite(uuid, integer) to authenticated;
 grant execute on function public.admin_quitar_dispositivo(uuid) to authenticated;

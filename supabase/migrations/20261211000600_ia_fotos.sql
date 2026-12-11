@@ -56,8 +56,37 @@ as $$
   where u.uid is not null;
 $$;
 
--- La llama la función leer-albaran antes de mandar una foto o un PDF a la IA. Da error si la cuenta
--- no tiene el extra o ya ha gastado sus lecturas del mes; si no, suma una y devuelve cuántas lleva.
+-- La llama la función leer-albaran ANTES de mandar una foto o un PDF a la IA: da error si la cuenta no
+-- tiene el extra o ya ha gastado sus lecturas del mes. No suma nada: la lectura se descuenta después,
+-- con ia_contar_foto, solo si la IA ha leído el documento (si falla, la tienda no pierde la lectura).
+create or replace function public.ia_comprobar_foto()
+returns void
+language plpgsql
+stable
+security definer
+set search_path = ''
+as $$
+declare
+  uid uuid := auth.uid();
+  c public.cuentas_ia%rowtype;
+  usadas integer;
+begin
+  if uid is null then
+    raise exception 'sin sesion';
+  end if;
+  select * into c from public.cuentas_ia where user_id = uid;
+  if not found or not c.fotos then
+    raise exception 'ia_fotos_no_activada';
+  end if;
+  select coalesce((select m.lecturas from public.ia_fotos_mes m where m.shop_id = uid and m.mes = public.mes_actual()), 0) into usadas;
+  if usadas >= c.limite_mes then
+    raise exception 'ia_fotos_limite_mes';
+  end if;
+end;
+$$;
+
+-- Descuenta una lectura (la función leer-albaran la llama cuando la IA ya ha leído el documento).
+-- Da el mismo error si no hay extra o no quedan lecturas; si no, suma una y devuelve cuántas lleva.
 create or replace function public.ia_contar_foto()
 returns integer
 language plpgsql
@@ -125,11 +154,13 @@ $$;
 
 revoke all on function public.mes_actual() from public, anon;
 revoke all on function public.ia_fotos_estado() from public, anon;
+revoke all on function public.ia_comprobar_foto() from public, anon;
 revoke all on function public.ia_contar_foto() from public, anon;
 revoke all on function public.admin_ia_cuentas() from public, anon;
 revoke all on function public.admin_ia_fotos(uuid, boolean, integer) from public, anon;
 grant execute on function public.mes_actual() to authenticated;
 grant execute on function public.ia_fotos_estado() to authenticated;
+grant execute on function public.ia_comprobar_foto() to authenticated;
 grant execute on function public.ia_contar_foto() to authenticated;
 grant execute on function public.admin_ia_cuentas() to authenticated;
 grant execute on function public.admin_ia_fotos(uuid, boolean, integer) to authenticated;

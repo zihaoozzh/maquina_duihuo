@@ -9,7 +9,7 @@
  * - «excel»: recibe los títulos y unas pocas filas de un Excel y dice qué columna es cada dato. Gratis.
  * - «documento»: recibe un PDF o una o varias fotos (páginas de un mismo albarán) y devuelve las líneas
  *   de producto. Es el extra «IA para fotos»: solo si la cuenta lo tiene activado y le quedan lecturas
- *   este mes (lo comprueba la base de datos con ia_contar_foto; una lectura = un albarán).
+ *   este mes (lo comprueba la base de datos con ia_comprobar_foto y se descuenta con ia_contar_foto al leerlo bien; una lectura = un albarán).
  *
  * Secretos (Supabase → Edge Functions → Secrets):
  * - ANTHROPIC_API_KEY (obligatorio)
@@ -184,9 +184,10 @@ Deno.serve(async (req) => {
     return json({ error: "Petición no válida" }, 400);
   }
 
-  // 4b. Fotos y PDF: el extra «IA para fotos» (permiso de la cuenta y lecturas del mes)
+  // 4b. Fotos y PDF: el extra «IA para fotos» (permiso de la cuenta y lecturas del mes).
+  // Aquí solo se COMPRUEBA; la lectura se descuenta al final, solo si la IA ha leído el documento.
   if (body.kind === "documento") {
-    const { error: photoError } = await sb.rpc("ia_contar_foto");
+    const { error: photoError } = await sb.rpc("ia_comprobar_foto");
     // Si la base de datos todavía no tiene el extra (migración sin aplicar), se sigue como antes
     const missing = photoError && (photoError.code === "PGRST202" || /could not find the function/i.test(photoError.message));
     if (photoError && !missing) {
@@ -223,7 +224,14 @@ Deno.serve(async (req) => {
     if (response.stop_reason === "max_tokens") return json({ error: "Documento demasiado largo para la IA" }, 422);
     const out = response.content.find((b) => b.type === "text");
     if (!out || out.type !== "text") return json({ error: "La IA no ha respondido" }, 502);
-    return json({ result: JSON.parse(out.text), usage: response.usage, calls_today: count });
+    const result = JSON.parse(out.text);
+    // La IA ha leído el documento: ahora sí se descuenta la lectura de pago
+    if (body.kind === "documento") {
+      const { error: chargeError } = await sb.rpc("ia_contar_foto");
+      const missingCharge = chargeError && (chargeError.code === "PGRST202" || /could not find the function/i.test(chargeError.message));
+      if (chargeError && !missingCharge) console.error("No se pudo descontar la lectura", chargeError.message);
+    }
+    return json({ result, usage: response.usage, calls_today: count });
   } catch (e) {
     if (e instanceof Anthropic.RateLimitError) return json({ error: "La IA está ocupada, inténtalo en un momento" }, 429);
     if (e instanceof Anthropic.APIError) return json({ error: `Error de la IA (${e.status})` }, 502);

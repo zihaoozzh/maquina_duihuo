@@ -133,9 +133,11 @@ class Supabase:
             import socket
             equipo = socket.gethostname() or "PC"
             self._req("POST", "/rest/v1/rpc/dispositivo_registrar",
-                      {"p_dispositivo": "agente-bohao-" + equipo, "p_nombre": "Agente Bohao (" + equipo + ")", "p_tipo": "agente"})
+                      {"p_dispositivo": "agente-bohao-" + equipo, "p_nombre": "Agente Bohao (" + equipo + ")", "p_tipo": "agente",
+                       "p_clave": self.cfg.get("clave_agente", "")})
         except RuntimeError as e:
-            if "dispositivo_registrar" not in str(e) and "PGRST202" not in str(e):
+            # Solo se ignora que la función no exista (migración sin aplicar). Una clave mala sí es error.
+            if "PGRST202" not in str(e):
                 raise
 
     def upsert(self, tabla, filas, conflicto):

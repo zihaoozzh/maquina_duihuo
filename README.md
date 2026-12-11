@@ -53,7 +53,10 @@ cantidades y precios**, y luego se escanea el producto con el móvil para ver su
 > - `20261211000400_admin_catalogo.sql` (cuentas admin, formatos verificados y retirar)
 > - `20261211000500_limite_dispositivos.sql` (límite de dispositivos por cuenta). **Esta va al final, cuando la app
 >   nueva ya esté publicada y el agente Bohao actualizado**: una app o un agente antiguos no se registran como
->   dispositivo y, con ella aplicada, dejarían de ver los datos. Las cuentas que ya existen se quedan con 5
+>   dispositivo y, con ella aplicada, dejarían de ver los datos. **El agente Bohao necesita una clave por cuenta**
+>   (para que ningún móvil pueda hacerse pasar por agente y saltarse el límite). Después de aplicarla, en el SQL
+>   Editor: `select public.generar_clave_agente((select id from auth.users where email = 'tienda@email.com'));`
+>   y pega la clave que devuelve en `supabase.txt` del agente como `clave_agente=...`. Las cuentas que ya existen se quedan con 5
 >   dispositivos; las nuevas empiezan con 1.
 > - `20261211000600_ia_fotos.sql` (extra de pago «IA para fotos»: permiso por cuenta y lecturas al mes). Va con la
 >   función `leer-albaran` nueva. Las cuentas que ya existen quedan activadas con 100 lecturas al mes; las nuevas,
