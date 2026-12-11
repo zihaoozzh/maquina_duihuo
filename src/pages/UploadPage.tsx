@@ -169,9 +169,10 @@ export default function UploadPage() {
       }
       if (kind === "photo" && (await tryAiDocument(picked.filter((f) => kindOf(f) === "photo"), "photo"))) return;
       if (kind === "pdf") {
-        // PDF con texto que cuadra con sus totales: se lee como siempre (sin gastar IA)
+        // PDF con texto: se lee siempre primero con el lector propio, sin IA (aunque los totales no cuadren:
+        // en la revisión sale el aviso). La IA solo es el respaldo si es escaneado (sin texto) o no se lee ninguna línea.
         const quick = await readTextPdf(picked[0]).catch(() => null);
-        const good = quick && quick.lines.length > 0 && checkTotals(quick.lines, quick.footerTotals, quick.adjustments)?.kind !== "mismatch";
+        const good = !!quick && quick.lines.length > 0;
         if (!good && (await tryAiDocument([picked[0]], "pdf"))) return;
       }
       setStep({ kind: "reading", progress: 0 });
