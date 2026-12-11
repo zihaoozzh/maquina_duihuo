@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import LinesEditor, { emptyLine, fromEditable, toEditable, type EditableLine } from "../components/LinesEditor";
-import { parseDocument, type ParsedDocument } from "../lib/parse";
+import { parseDocument, type ParsedDocument, type Row } from "../lib/parse";
+import { planPdf, withLearnedLayout } from "../lib/pdfTemplate";
 import { formatEur } from "../lib/num";
 import { checkTotals, type TotalsCheck } from "../lib/totals";
 import PricingControls from "../components/PricingControls";
@@ -34,11 +35,11 @@ async function readExcel(file: File, useAi: boolean, supplier?: Supplier): Promi
   return prepareExcel(readSheets(await file.arrayBuffer()), { useAi, supplier });
 }
 
-/** PDF con texto leído sin IA (null si es escaneado: no tiene texto) */
-async function readTextPdf(file: File): Promise<ParsedDocument | null> {
+/** Texto de un PDF con sus posiciones (null si es escaneado: no tiene texto) */
+async function readPdfRows(file: File): Promise<Row[] | null> {
   const { readPdf } = await import("../lib/pdf");
   const pdf = await readPdf((await file.arrayBuffer()).slice(0));
-  return pdf.scanned ? null : parseDocument(pdf.rows);
+  return pdf.scanned ? null : pdf.rows;
 }
 
 function kindOf(file: File): DocSource {
@@ -125,7 +126,8 @@ export default function UploadPage() {
   const blockedRef = useRef<AiBlock | null>(null);
 
   /** PDF escaneado o fotos leídos con IA: misma pantalla que un Excel. false si la IA no ha podido. */
-  async function tryAiDocument(picked: File[], kind: "pdf" | "photo"): Promise<boolean> {
+  /** `rows`: texto del PDF (si lo tiene): de lo que lea la IA se aprende una plantilla para leer este proveedor sin IA la próxima vez */
+  async function tryAiDocument(picked: File[], kind: "pdf" | "photo", rows?: Row[]): Promise<boolean> {
     blockedRef.current = null;
     if (!(await allowAi())) return false;
     setStep({ kind: "reading", progress: 0, ai: true });
@@ -136,7 +138,9 @@ export default function UploadPage() {
       return false;
     }
     setNotice("");
-    setStep({ kind: "map", excel: await prepareAiDocument(r.doc, chosen?.name) });
+    const excel = await prepareAiDocument(r.doc, chosen?.name);
+    if (rows) excel.mapping = withLearnedLayout(excel.mapping, rows, r.doc.lines, excel.footerTotals);
+    setStep({ kind: "map", excel });
     return true;
   }
 
@@ -152,6 +156,16 @@ export default function UploadPage() {
   // Si la suma no cuadra (falta alguna fila o hay algo mal leído), no se suma el IVA por adivinar.
   const suggestedWithIva = excelChoice ? !!excelChoice.mapping.pricesWithIva : check?.kind === "mismatch" || (check?.kind === "final" && !check.withIva);
   const pricing: Pricing = pricingEdit ?? { pricesWithIva: suggestedWithIva, ivaRate: excelChoice?.mapping.ivaRate ?? 21, discountOff: false };
+
+  /** Pantalla de revisión común (Excel, PDF y foto) con un documento ya leído */
+  function showReview(doc: ParsedDocument, notice = "") {
+    if (notice) setNotice(notice);
+    setFooter({ totals: doc.footerTotals, adjustments: doc.adjustments });
+    setLines(doc.lines.length ? doc.lines.map(toEditable) : [emptyLine()]);
+    setMeta({ supplier: chosen?.name || doc.supplier, number: doc.number, date: doc.date || new Date().toISOString().slice(0, 10) });
+    setPricingEdit(null);
+    setStep({ kind: "review" });
+  }
 
   async function onFiles(list: FileList | File[] | null | undefined) {
     const picked = list ? Array.from(list) : [];
@@ -169,11 +183,17 @@ export default function UploadPage() {
       }
       if (kind === "photo" && (await tryAiDocument(picked.filter((f) => kindOf(f) === "photo"), "photo"))) return;
       if (kind === "pdf") {
-        // PDF con texto: se lee siempre primero con el lector propio, sin IA (aunque los totales no cuadren:
-        // en la revisión sale el aviso). La IA solo es el respaldo si es escaneado (sin texto) o no se lee ninguna línea.
-        const quick = await readTextPdf(picked[0]).catch(() => null);
-        const good = !!quick && quick.lines.length > 0;
-        if (!good && (await tryAiDocument([picked[0]], "pdf"))) return;
+        // PDF con texto: 1) plantilla guardada del proveedor, 2) lector de siempre. La IA solo entra si ninguno lo lee
+        // bien (sin líneas o la suma no cuadra) y de su lectura se aprende la plantilla de este proveedor.
+        const rows = await readPdfRows(picked[0]).catch(() => null);
+        if (rows) {
+          const plan = await planPdf(rows, chosen?.name);
+          if (plan.kind === "local") {
+            showReview(plan.doc, plan.doc.dropped > 0 ? `${t("Filas sin código de barras descartadas (revísalas en el documento)")}: ${plan.doc.dropped}` : "");
+            return;
+          }
+          if (await tryAiDocument([picked[0]], "pdf", rows)) return;
+        } else if (await tryAiDocument([picked[0]], "pdf")) return; // escaneado: la IA es la lectura (o el OCR de respaldo)
       }
       setStep({ kind: "reading", progress: 0 });
       const { doc, notice } = await readFiles(picked, (progress) => setStep({ kind: "reading", progress }));
@@ -185,11 +205,7 @@ export default function UploadPage() {
             ? `${t("Ya has usado las lecturas con IA de este mes. Se ha leído con el lector básico.")} ${notice}`
             : notice,
       );
-      setFooter({ totals: doc.footerTotals, adjustments: doc.adjustments });
-      setLines(doc.lines.length ? doc.lines.map(toEditable) : [emptyLine()]);
-      setMeta({ supplier: chosen?.name || doc.supplier, number: doc.number, date: doc.date || new Date().toISOString().slice(0, 10) });
-      setPricingEdit(null);
-      setStep({ kind: "review" });
+      showReview(doc);
     } catch (e) {
       console.error(e);
       setNotice(`${t("No se pudo leer el archivo.")} ${e instanceof Error ? t(e.message) : ""}`);

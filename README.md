@@ -110,6 +110,21 @@ Excel de proveedor nuevo, unas centésimas de céntimo (solo la primera vez); un
 0,3 céntimos (unas 10 veces menos que con `gpt-6.1-terra`). Si algún proveedor se lee mal, sube de modelo sin tocar el
 código: `OPENAI_MODEL=gpt-6.1-terra`. Se puede apagar en Ajustes → «Leer albaranes con IA».
 
+### Cómo se usa la IA: solo para aprender cada tipo de documento
+
+La IA no es el lector habitual, es el «profesor» de la primera vez:
+
+- **Excel:** se usan las columnas recordadas del proveedor (por los títulos o su nombre), luego el catálogo común y,
+  solo si no hay nada, la IA propone las columnas. Se guardan al importar y la próxima vez no hace falta.
+- **PDF con texto:** 1) plantilla guardada del proveedor, 2) lector de siempre, 3) IA solo si ninguno lo lee bien
+  (no saca líneas o la suma no cuadra con el total). De lo que lee la IA se aprende una **plantilla** (en qué zona de la
+  página va cada columna), que se guarda al importar en la tienda y en el catálogo común. Desde entonces ese proveedor
+  se lee sin IA. Si la plantilla falla con un documento nuevo, se vuelve a aprender con la IA y se actualiza.
+  La plantilla solo lleva zonas de columnas y títulos de la cabecera, nunca precios ni artículos.
+- **Fotos y PDF escaneados:** siguen usando la IA (extra de pago) o el OCR de respaldo: las posiciones dependen de
+  cada foto, así que no hay plantilla que reutilizar.
+- Una lectura de IA solo se cobra (del cupo mensual) si la IA ha leído bien el documento.
+
 ## Desarrollo
 
 ```bash

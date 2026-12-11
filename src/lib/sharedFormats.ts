@@ -59,6 +59,8 @@ export function shareablePart(m: ExcelMapping): Partial<ExcelMapping> {
     ivaMode: m.ivaMode ?? "auto",
     // En «auto» el IVA lo decide cada archivo con sus totales: no es parte del formato
     ...(m.ivaMode && m.ivaMode !== "auto" ? { pricesWithIva: m.pricesWithIva } : {}),
+    // Plantilla de PDF: solo zonas de columnas y títulos de la cabecera (nunca precios ni artículos)
+    ...(m.layout ? { layout: m.layout } : {}),
   };
   return JSON.parse(JSON.stringify(out));
 }
@@ -119,7 +121,7 @@ export async function shareFormat(
       p_tipo: kind,
       p_proveedor: info.supplierKey,
       p_nombre: info.supplierName,
-      p_huella: kind === "excel" ? info.fingerprint : "",
+      p_huella: kind === "excel" || mapping.layout ? info.fingerprint : "",
       p_formato: shareablePart(mapping),
     });
   } catch (e) {

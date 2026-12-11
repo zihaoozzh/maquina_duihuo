@@ -33,9 +33,19 @@ export async function findSavedDocChoice(supplier: string): Promise<SavedMapping
   return key ? usable(await db.mappings.get(key)) : undefined;
 }
 
+/** Plantilla de PDF recordada: primero por los títulos de la cabecera, luego por el nombre del proveedor */
+export async function findSavedDocLayout(head: string, names: string[]): Promise<SavedMapping | undefined> {
+  const keys = [head ? `dochead:${head}` : "", ...names.map(docKey)].filter(Boolean);
+  for (const key of keys) {
+    const m = usable(await db.mappings.get(key));
+    if (m?.mapping.layout) return m;
+  }
+  return undefined;
+}
+
 /** Claves con las que se guarda: títulos y proveedor (Excel) o solo el proveedor (PDF y fotos) */
 export const mappingKeys = (matrix: string[][], mapping: ExcelMapping, supplier: string, fromDocument = false) =>
-  (fromDocument ? [docKey(supplier)] : [headerFingerprint(matrix, mapping.headerRow), supplierKey(supplier)]).filter(Boolean);
+  (fromDocument ? [docKey(supplier), mapping.layout?.head ? `dochead:${mapping.layout.head}` : "", mapping.layout?.sup ? docKey(mapping.layout.sup) : ""] : [headerFingerprint(matrix, mapping.headerRow), supplierKey(supplier)]).filter(Boolean);
 
 /**
  * Guarda el mapeo usado (al pulsar «Importar», nunca antes) en los Proveedores de la tienda y
@@ -56,7 +66,7 @@ export async function saveMapping(
   notifyLocalChange();
   void shareFormat(
     fromDocument ? "doc" : "excel",
-    { supplierKey: supplierKey(supplier), supplierName: supplier.trim(), fingerprint: fromDocument ? "" : headerFingerprint(matrix, mapping.headerRow) },
+    { supplierKey: supplierKey(supplier), supplierName: supplier.trim(), fingerprint: fromDocument ? (mapping.layout?.head ?? "") : headerFingerprint(matrix, mapping.headerRow) },
     mapping,
     fromShared,
   );

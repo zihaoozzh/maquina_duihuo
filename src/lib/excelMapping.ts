@@ -12,6 +12,17 @@ import { findHeader, LINE_HEADER_MATCHERS, normalizeText, parseDocument, stripCj
 export type MapField = "ean" | "ref" | "description" | "qty" | "price" | "discount" | "total";
 export const MAP_FIELDS: MapField[] = ["ean", "description", "qty", "price", "total", "discount", "ref"];
 
+/** Plantilla de un PDF con texto aprendida de la IA (ver pdfTemplate.ts): zonas horizontales de cada columna */
+export interface PdfLayout {
+  cols: Partial<Record<"ean" | "ref" | "description" | "qty" | "price" | "discount" | "total", [number, number]>>;
+  /** Columnas sin interés (%IVA, cajas…) */
+  sinks?: [number, number][];
+  /** Huella de los títulos de la cabecera del PDF */
+  head?: string;
+  /** Nombre del proveedor tal como lo lee el lector en la cabecera (para reconocerlo la próxima vez) */
+  sup?: string;
+}
+
 export interface ExcelMapping {
   /** Hoja del Excel */
   sheet: string;
@@ -29,6 +40,8 @@ export interface ExcelMapping {
   excluded?: string[];
   /** Lo que ha visto la IA sobre el IVA (se usa solo si los totales no lo aclaran) */
   aiPricesWithIva?: boolean;
+  /** Solo PDF con texto: dónde está cada dato en la página, para leerlo sin IA la próxima vez */
+  layout?: PdfLayout;
 }
 
 export interface Sheet {

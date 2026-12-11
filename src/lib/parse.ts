@@ -438,18 +438,25 @@ export function parseRows(rows: Row[]): ParsedLine[] {
   return parseRowsDetailed(rows).lines;
 }
 
+/** Columnas fijadas desde fuera (plantilla aprendida de un proveedor): sustituyen a la cabecera detectada. */
+export type ForcedColumns = Partial<Record<LineField | `x${number}`, Cell>>;
+
 /**
  * Como `parseRows`, y además devuelve los ajustes (descuentos globales, líneas con importe
  * negativo y sin código de barras) que no se guardan como producto pero cuentan en el total.
  */
-export function parseRowsDetailed(rows: Row[]): { lines: ParsedLine[]; adjustments: number; dropped: number } {
-  const res = parseRowsRaw(rows);
+export function parseRowsDetailed(rows: Row[], forced?: ForcedColumns): { lines: ParsedLine[]; adjustments: number; dropped: number } {
+  const res = parseRowsRaw(rows, forced);
   for (const l of res.lines) l.description = cutAtEllipsis(l.description);
   return res;
 }
 
-function parseRowsRaw(rows: Row[]): { lines: ParsedLine[]; adjustments: number; dropped: number } {
-  const header = findHeader<LineField>(rows, LINE_HEADER_MATCHERS, { minFields: 3, required: ["qty", "price", "total"] });
+function parseRowsRaw(rows: Row[], forced?: ForcedColumns): { lines: ParsedLine[]; adjustments: number; dropped: number } {
+  const detected = findHeader<LineField>(rows, LINE_HEADER_MATCHERS, { minFields: 3, required: ["qty", "price", "total"] });
+  // Con plantilla: las columnas son las aprendidas; la cabecera detectada (si la hay) solo marca dónde empiezan las líneas
+  const header: HeaderMatch<LineField> | null = forced
+    ? { rowIndex: detected?.rowIndex ?? -1, columns: Object.fromEntries(Object.entries(forced).filter(([k]) => !/^x\d+$/.test(k))) as Partial<Record<LineField, Cell>> }
+    : detected;
   // "Artículo" como única columna de texto es la descripción; si además hay "Descripción", es la referencia/código
   if (header && header.columns.ref && !header.columns.description && /^art/.test(normalizeText(header.columns.ref.text))) {
     header.columns.description = header.columns.ref;
@@ -460,7 +467,9 @@ function parseRowsRaw(rows: Row[]): { lines: ParsedLine[]; adjustments: number; 
   // Las columnas de la cabecera que no nos interesan (U/B, %IVA, Caja…) también reciben sus
   // celdas, para que no se mezclen con la columna reconocida más cercana.
   const columnsWithSinks: Partial<Record<LineField | `x${number}`, Cell>> = { ...(header?.columns ?? {}) };
-  if (header) {
+  if (forced) {
+    for (const [k, c] of Object.entries(forced)) if (/^x\d+$/.test(k)) columnsWithSinks[k as `x${number}`] = c;
+  } else if (header) {
     const known = new Set(Object.values(header.columns));
     rows[header.rowIndex].forEach((c, i) => {
       if (!known.has(c)) columnsWithSinks[`x${i}`] = c;
@@ -523,7 +532,9 @@ function parseRowsRaw(rows: Row[]): { lines: ParsedLine[]; adjustments: number; 
       continue;
     }
 
-    const line = hasNumber ? finishLine(fields, tokens) : null;
+    // Con plantilla, solo es una línea si hay cantidad e importe/precio en sus zonas (nada de títulos ni cabeceras del documento)
+    const looksLikeLine = !forced || (parseNumber(fields.qty ?? "") != null && (parseNumber(fields.price ?? "") != null || parseNumber(fields.total ?? "") != null));
+    const line = hasNumber && looksLikeLine ? finishLine(fields, tokens) : null;
     if (line) {
       lines.push(line);
       last = line;
@@ -687,8 +698,8 @@ export function findFooterBlockTotals(rows: Row[]): number[] {
   return finals.length > 1 ? finals : [];
 }
 
-export function parseDocument(rows: Row[]): ParsedDocument {
-  const { lines, adjustments, dropped } = parseRowsDetailed(rows);
+export function parseDocument(rows: Row[], forced?: ForcedColumns): ParsedDocument {
+  const { lines, adjustments, dropped } = parseRowsDetailed(rows, forced);
   const header = findHeader<LineField>(rows, LINE_HEADER_MATCHERS, { minFields: 3, required: ["qty", "price", "total"] });
   const allText = rows.map(rowText).join("\n");
   // El pie del documento empieza después de la fila de la última línea de producto
