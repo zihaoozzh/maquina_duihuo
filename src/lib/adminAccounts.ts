@@ -7,8 +7,6 @@ export interface AdminDevice {
   kind: "app" | "agente";
   created: string;
   seen: string;
-  /** Última IP pública vista por el servidor ('' si no se sabe). Solo informativa */
-  ip: string;
 }
 
 export interface AdminAccount {
@@ -16,8 +14,6 @@ export interface AdminAccount {
   email: string;
   limit: number;
   devices: AdminDevice[];
-  /** IPs públicas distintas de los móviles en las últimas 24 h (aviso si es más que dispositivos permitidos) */
-  ips24h: number;
   /** Extra «IA para fotos» (null si la base de datos todavía no lo tiene) */
   photoAi: { enabled: boolean; limit: number; used: number } | null;
 }
@@ -32,8 +28,7 @@ interface Row {
   user_id: string;
   email: string | null;
   limite: number;
-  dispositivos: { id: string; nombre: string; tipo: "app" | "agente"; creado: string; visto: string; ip?: string }[] | null;
-  ips_24h?: number | null;
+  dispositivos: { id: string; nombre: string; tipo: "app" | "agente"; creado: string; visto: string }[] | null;
 }
 
 export function toAccounts(rows: Row[]): AdminAccount[] {
@@ -41,8 +36,7 @@ export function toAccounts(rows: Row[]): AdminAccount[] {
     userId: r.user_id,
     email: r.email ?? "",
     limit: Number(r.limite) || 0,
-    devices: (r.dispositivos ?? []).map((d) => ({ id: d.id, name: d.nombre, kind: d.tipo, created: d.creado, seen: d.visto, ip: d.ip ?? "" })),
-    ips24h: Number(r.ips_24h) || 0,
+    devices: (r.dispositivos ?? []).map((d) => ({ id: d.id, name: d.nombre, kind: d.tipo, created: d.creado, seen: d.visto })),
     photoAi: null,
   }));
 }
@@ -90,6 +84,3 @@ export async function removeDevice(id: string): Promise<void> {
   const { error } = await client().rpc("admin_quitar_dispositivo", { p_id: id });
   if (error) throw new Error(error.message);
 }
-
-/** ¿Hay más IPs distintas que dispositivos permitidos (más una de margen: wifi + datos)? Solo un aviso, nunca bloquea. */
-export const manyIps = (a: AdminAccount) => a.ips24h > a.limit + 1;

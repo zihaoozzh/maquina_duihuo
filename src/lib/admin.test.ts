@@ -202,14 +202,3 @@ describe("tiendas (admin)", () => {
     expect(p).not.toMatch(/[0OIl1]/);
   });
 });
-
-describe("IP de dispositivos", () => {
-  it("avisa solo si hay muchas más IPs que dispositivos permitidos", async () => {
-    const { toAccounts, manyIps } = await import("./adminAccounts");
-    const mk = (limit: number, ips: number) => toAccounts([{ user_id: "u", email: "a@x.es", limite: limit, dispositivos: [{ id: "d", nombre: "m", tipo: "app", creado: "", visto: "", ip: "1.2.3.4" }], ips_24h: ips }])[0];
-    expect(mk(2, 3).devices[0].ip).toBe("1.2.3.4");
-    expect(manyIps(mk(2, 3))).toBe(false);
-    expect(manyIps(mk(2, 4))).toBe(true);
-    expect(manyIps(toAccounts([{ user_id: "u", email: "", limite: 1, dispositivos: [] }])[0])).toBe(false);
-  });
-});

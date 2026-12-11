@@ -34,22 +34,10 @@ create table if not exists public.dispositivos (
   nombre text not null default '',
   tipo text not null default 'app' check (tipo in ('app', 'agente')),
   sesion text not null default '',
-  -- Última IP pública vista (la ve el servidor, no la manda la app). Solo informativa: nunca bloquea.
-  ip text not null default '',
   creado timestamptz not null default now(),
   visto timestamptz not null default now(),
   unique (user_id, dispositivo)
 );
--- IPs distintas por dispositivo en los últimos 30 días (para avisar al admin si una cuenta se comparte).
--- Se borran solas a los 30 días, o al quitar el dispositivo.
-create table if not exists public.dispositivos_ips (
-  dispositivo_id uuid not null references public.dispositivos (id) on delete cascade,
-  ip text not null,
-  visto timestamptz not null default now(),
-  primary key (dispositivo_id, ip)
-);
-alter table public.dispositivos_ips enable row level security;
-
 create index if not exists dispositivos_sesion on public.dispositivos (user_id, sesion);
 alter table public.dispositivos enable row level security;
 -- Sin políticas en las dos tablas: solo se usan con las funciones de abajo.
@@ -87,37 +75,6 @@ as $$
   );
 $$;
 
--- IP pública de quien hace la petición, leída de las cabeceras que pone el servidor (Cloudflare/Supabase),
--- nunca de lo que mande la app. '' si no se puede saber.
-create or replace function public.ip_cliente()
-returns text
-language plpgsql
-stable
-set search_path = ''
-as $$
-declare
-  h json;
-  v text;
-begin
-  begin
-    h := nullif(current_setting('request.headers', true), '')::json;
-  exception when others then
-    return '';
-  end;
-  if h is null then
-    return '';
-  end if;
-  -- cf-connecting-ip lo pone Cloudflare y no se puede falsear; x-forwarded-for puede llevar una lista
-  v := coalesce(nullif(h ->> 'cf-connecting-ip', ''), nullif(h ->> 'x-real-ip', ''), nullif(split_part(coalesce(h ->> 'x-forwarded-for', ''), ',', 1), ''), '');
-  begin
-    return host(trim(v)::inet);
-  exception when others then
-    return '';
-  end;
-end;
-$$;
-revoke all on function public.ip_cliente() from public, anon, authenticated;
-
 -- Registrar este dispositivo (la app lo llama al iniciar sesión y al abrirse).
 -- Devuelve {ok, limite, usados, otros: [{nombre, visto}]}.
 create or replace function public.dispositivo_registrar(p_dispositivo text, p_nombre text default '', p_tipo text default 'app', p_clave text default '')
@@ -129,8 +86,6 @@ as $$
 declare
   uid uuid := auth.uid();
   ses text := coalesce(auth.jwt() ->> 'session_id', '');
-  mi_ip text := public.ip_cliente();
-  did uuid;
   lim integer;
   usados integer;
   ok boolean := false;
@@ -155,31 +110,22 @@ begin
 
   if exists (select 1 from public.dispositivos where user_id = uid and dispositivo = p_dispositivo) then
     update public.dispositivos
-      set sesion = ses, visto = now(), ip = mi_ip, nombre = left(coalesce(nullif(p_nombre, ''), nombre), 60)
+      set sesion = ses, visto = now(), nombre = left(coalesce(nullif(p_nombre, ''), nombre), 60)
       where user_id = uid and dispositivo = p_dispositivo;
     ok := true;
   elsif p_tipo = 'agente' then
     -- Un solo agente por cuenta: el nuevo sustituye al anterior
     delete from public.dispositivos where user_id = uid and tipo = 'agente';
-    insert into public.dispositivos (user_id, dispositivo, nombre, tipo, sesion, ip)
-      values (uid, p_dispositivo, left(coalesce(p_nombre, ''), 60), 'agente', ses, mi_ip);
+    insert into public.dispositivos (user_id, dispositivo, nombre, tipo, sesion)
+      values (uid, p_dispositivo, left(coalesce(p_nombre, ''), 60), 'agente', ses);
     ok := true;
   else
     select count(*) into usados from public.dispositivos where user_id = uid and tipo = 'app';
     if usados < lim then
-      insert into public.dispositivos (user_id, dispositivo, nombre, tipo, sesion, ip)
-        values (uid, p_dispositivo, left(coalesce(p_nombre, ''), 60), 'app', ses, mi_ip);
+      insert into public.dispositivos (user_id, dispositivo, nombre, tipo, sesion)
+        values (uid, p_dispositivo, left(coalesce(p_nombre, ''), 60), 'app', ses);
       ok := true;
     end if;
-  end if;
-
-  -- Historial mínimo de IPs: solo de dispositivos registrados, y se borra a los 30 días
-  delete from public.dispositivos_ips i using public.dispositivos d
-    where i.dispositivo_id = d.id and d.user_id = uid and i.visto < now() - interval '30 days';
-  if ok and mi_ip <> '' then
-    select id into did from public.dispositivos where user_id = uid and dispositivo = p_dispositivo;
-    insert into public.dispositivos_ips (dispositivo_id, ip) values (did, mi_ip)
-    on conflict (dispositivo_id, ip) do update set visto = now();
   end if;
 
   select count(*) into usados from public.dispositivos where user_id = uid and tipo = 'app';
@@ -198,7 +144,7 @@ $$;
 
 -- Admin: todas las cuentas con su límite y sus dispositivos
 create or replace function public.admin_cuentas()
-returns table (user_id uuid, email text, limite integer, dispositivos jsonb, ips_24h integer)
+returns table (user_id uuid, email text, limite integer, dispositivos jsonb)
 language plpgsql
 stable
 security definer
@@ -211,11 +157,9 @@ begin
   return query
     select u.id, u.email::text, public.limite_de(u.id),
            coalesce((
-             select jsonb_agg(jsonb_build_object('id', d.id, 'nombre', d.nombre, 'tipo', d.tipo, 'creado', d.creado, 'visto', d.visto, 'ip', d.ip) order by d.tipo, d.visto desc)
+             select jsonb_agg(jsonb_build_object('id', d.id, 'nombre', d.nombre, 'tipo', d.tipo, 'creado', d.creado, 'visto', d.visto) order by d.tipo, d.visto desc)
              from public.dispositivos d where d.user_id = u.id
-           ), '[]'::jsonb),
-           (select count(distinct i.ip)::integer from public.dispositivos_ips i join public.dispositivos d on d.id = i.dispositivo_id
-            where d.user_id = u.id and d.tipo = 'app' and i.visto > now() - interval '24 hours')
+           ), '[]'::jsonb)
     from auth.users u
     order by u.email;
 end;

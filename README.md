@@ -157,13 +157,3 @@ El registro público sigue desactivado: esta función es la única forma de crea
 desactivada no puede iniciar sesión y sus dispositivos dejan de ver datos al momento. Las tiendas nuevas empiezan con
 1 dispositivo y sin «IA para fotos» (se cambia en la misma pantalla de administración). Para que su agente Bohao
 funcione hay que generarle la clave del agente (ver `20261211000500`).
-
-## IP de los dispositivos (privacidad)
-
-Al registrarse, cada dispositivo guarda la **IP pública que ve el servidor** (cabecera `cf-connecting-ip` y, si no
-existe, `x-real-ip` o `x-forwarded-for`; nunca un dato que mande la app). Se usa solo para ayudar al admin: se ve junto
-a cada dispositivo y salta un **aviso** si una cuenta se ha usado desde más IPs distintas en 24 h que dispositivos
-permitidos más uno. **La IP nunca bloquea a nadie**: varios móviles de una tienda comparten wifi y los datos móviles
-cambian de IP, así que el límite lo sigue marcando el id de dispositivo. La IP es un dato personal: solo se guarda la
-última de cada dispositivo y un historial de IPs distintas de los últimos 30 días (se borra solo al registrarse, o al
-quitar el dispositivo), y solo la ven los admins.
