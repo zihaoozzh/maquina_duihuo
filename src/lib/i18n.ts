@@ -31,6 +31,7 @@ const ZH: Record<string, string> = {
   "Actualizar también en Bohao": "同时更新到博浩",
   "Guardar": "保存",
   "Cancelar": "取消",
+  "Opciones avanzadas": "高级选项",
   "Hacer fotos": "拍照",
   "Más opciones": "更多选项",
   "¿Lo tienes en WeChat?": "是在微信里收到的？",

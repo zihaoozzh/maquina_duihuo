@@ -5,6 +5,7 @@ import Scanner from "../components/Scanner";
 import CheckSheet from "../components/CheckSheet";
 import BohaoPanel from "../components/BohaoPanel";
 import LinesEditor, { fromEditable, toEditable, type EditableLine } from "../components/LinesEditor";
+import MoreOptions from "../components/MoreOptions";
 import PricingControls from "../components/PricingControls";
 import { checkLine, db, deleteDocument, updateDocument, updatePricing, type DocLine } from "../lib/db";
 import { barcodeKey } from "../lib/ean";
@@ -42,7 +43,6 @@ export default function DocDetailPage() {
       setError(`${t("No se pudo guardar. Inténtalo de nuevo.")} ${e instanceof Error ? e.message : ""}`);
     }
   }
-  const [showPricing, setShowPricing] = useState(false);
 
   if (doc === undefined || lines === undefined) return <div className="card text-slate-500">…</div>;
   if (!doc) return <div className="card">—</div>;
@@ -166,18 +166,6 @@ export default function DocDetailPage() {
             <h1 className="text-xl font-bold leading-tight tracking-tight">{doc.supplier || doc.fileName}</h1>
             <p className="mt-0.5 text-sm text-slate-500">{[doc.number, doc.date].filter(Boolean).join(" · ") || "—"}</p>
           </div>
-          <div className="flex shrink-0 gap-1">
-            <button
-              type="button"
-              className="btn-ghost"
-              onClick={() => setEditing({ meta: { supplier: doc.supplier, number: doc.number, date: doc.date }, lines: lines.map(toEditable) })}
-            >
-              <Icon name="edit" className="h-4 w-4" /> {t("Editar")}
-            </button>
-            <button type="button" className="btn-ghost text-red-600" onClick={removeDoc}>
-              <Icon name="trash" className="h-4 w-4" /> {t("Borrar")}
-            </button>
-          </div>
         </div>
         <div className={`grid gap-2 text-center ${showsIva(pricing) ? "grid-cols-3" : "grid-cols-2"}`}>
           <div className="rounded-xl bg-slate-50 px-2 py-2">
@@ -211,22 +199,11 @@ export default function DocDetailPage() {
         </div>
       </div>
 
-      <button type="button" className="btn-secondary w-full" onClick={() => setShowPricing(!showPricing)}>
-        <Icon name="settings" /> {t("Ajustes de precios")}
-      </button>
-      {showPricing && <PricingControls value={pricing} onChange={(patch) => void attempt(() => updatePricing(doc.id, patch))} />}
-
-      {!checking && <BohaoPanel doc={doc} lines={lines} />}
-
-      <button type="button" className={checking ? "btn-secondary w-full" : "btn-primary w-full"} onClick={() => setChecking(!checking)}>
+      <button type="button" className={checking ? "btn-secondary w-full py-5 text-lg" : "btn-primary w-full py-6 text-xl"} onClick={() => setChecking(!checking)}>
         {checking ? (
-          <>
-            <Icon name="x" /> {t("Terminar de comprobar")}
-          </>
+          t("Terminar de comprobar")
         ) : (
-          <>
-            <Icon name="scan" /> {t("Comprobar mercancía")}
-          </>
+          t("Comprobar mercancía")
         )}
       </button>
 
@@ -361,16 +338,32 @@ export default function DocDetailPage() {
         })}
       </ul>
 
-      <div className="grid grid-cols-2 gap-2">
-        {(doc.filePath || hasLocalFile) && (
-          <button type="button" className="btn-secondary col-span-2" onClick={openOriginal}>
-            <Icon name="file" /> {t("Ver documento original")}
+      {!checking && (
+        <MoreOptions>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => setEditing({ meta: { supplier: doc.supplier, number: doc.number, date: doc.date }, lines: lines.map(toEditable) })}
+            >
+              {t("Editar")}
+            </button>
+            <button type="button" className="btn-danger" onClick={removeDoc}>
+              {t("Borrar")}
+            </button>
+          </div>
+          <PricingControls value={pricing} onChange={(patch) => void attempt(() => updatePricing(doc.id, patch))} />
+          <BohaoPanel doc={doc} lines={lines} />
+          {(doc.filePath || hasLocalFile) && (
+            <button type="button" className="btn-secondary w-full" onClick={openOriginal}>
+              {t("Ver documento original")}
+            </button>
+          )}
+          <button type="button" className="btn-secondary w-full" onClick={() => attempt(() => exportDocToExcel(doc, lines))}>
+            {t("Exportar a Excel")}
           </button>
-        )}
-        <button type="button" className="btn-secondary col-span-2" onClick={() => attempt(() => exportDocToExcel(doc, lines))}>
-          <Icon name="download" /> {t("Exportar a Excel")}
-        </button>
-      </div>
+        </MoreOptions>
+      )}
 
       {open && (
         <CheckSheet

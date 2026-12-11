@@ -5,6 +5,9 @@ import { syncNow, useSyncState } from "../lib/sync";
 import { t } from "../lib/i18n";
 import { exportAllToExcel } from "../lib/export";
 import Icon from "../components/Icon";
+import MoreOptions from "../components/MoreOptions";
+import { useLiveQuery } from "dexie-react-hooks";
+import { db } from "../lib/db";
 import { setWorkerName, useWorkerName } from "../lib/worker";
 import { aiSettingOn, setAiSetting } from "../lib/ai";
 import { isAdmin, setSharedSetting, sharedSettingOn } from "../lib/sharedFormats";
@@ -18,6 +21,11 @@ export default function SettingsPage() {
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const worker = useWorkerName();
+  // Cambios hechos en este móvil que todavía no están en la base de datos compartida
+  const pending = useLiveQuery(
+    async () => (await db.docs.where("dirty").equals(1).count()) + (await db.lines.where("dirty").equals(1).count()) + (await db.tombstones.count()),
+    [],
+  );
   const [ai, setAi] = useState(aiSettingOn());
   const [shared, setShared] = useState(sharedSettingOn());
   const [admin, setAdmin] = useState(false);
@@ -101,6 +109,11 @@ export default function SettingsPage() {
                 {sync.status === "syncing" ? t("sincronizando…") : sync.status === "error" ? `${t("error")}: ${t(sync.error)}` : sync.lastSync ? new Date(sync.lastSync).toLocaleTimeString() : "—"}
               </b>
             </p>
+            {(pending ?? 0) > 0 && (
+              <p className="rounded-xl bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-900">
+                {t("Cambios sin subir")}: {pending}
+              </p>
+            )}
             <button type="button" className="btn-secondary w-full" onClick={() => syncNow()}>
               <Icon name="refresh" /> {t("Sincronizar ahora")}
             </button>
@@ -112,93 +125,98 @@ export default function SettingsPage() {
         {message && <p className="text-sm font-semibold text-red-700">{message}</p>}
       </div>
 
-      <div className="card space-y-3">
-        <div className="flex items-center justify-between gap-3">
-          <h2 className="flex items-center gap-2 text-lg font-bold">
-            <Icon name="sparkle" className="text-violet-600" /> {t("Leer albaranes con IA")}
-          </h2>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={ai}
-            aria-label={t("Leer albaranes con IA")}
-            className={`relative h-8 w-14 shrink-0 rounded-full transition ${ai ? "bg-[var(--brand)]" : "bg-slate-300"}`}
-            onClick={() => {
-              setAiSetting(!ai);
-              setAi(!ai);
-            }}
-          >
-            <span className={`absolute top-1 h-6 w-6 rounded-full bg-white shadow transition-all ${ai ? "left-7" : "left-1"}`} />
-          </button>
-        </div>
-        <p className="text-sm text-slate-600">
-          {t("Solo con proveedores nuevos, fotos y PDF escaneados: se envían unas filas del albarán (o la foto) a la IA (OpenAI) para reconocer los productos. Lo aprendido se recuerda en todos los móviles.")}
-        </p>
-        {!session && <p className="text-xs text-slate-500">{t("Necesita la base de datos compartida (sesión iniciada).")}</p>}
-      </div>
-
-      <div className="card space-y-3">
-        <div className="flex items-center justify-between gap-3">
-          <h2 className="flex items-center gap-2 text-lg font-bold">
-            <Icon name="globe" className="text-sky-600" /> {t("Catálogo común de proveedores")}
-          </h2>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={shared}
-            aria-label={t("Catálogo común de proveedores")}
-            className={`relative h-8 w-14 shrink-0 rounded-full transition ${shared ? "bg-[var(--brand)]" : "bg-slate-300"}`}
-            onClick={() => {
-              setSharedSetting(!shared);
-              setShared(!shared);
-            }}
-          >
-            <span className={`absolute top-1 h-6 w-6 rounded-full bg-white shadow transition-all ${shared ? "left-7" : "left-1"}`} />
-          </button>
-        </div>
-        <p className="text-sm text-slate-600">
-          {t("Si otra tienda ya ha importado un proveedor, su formato (qué columna es cada dato y si lleva IVA) se usa aquí sin IA, y el tuyo ayuda a las demás. Nunca se comparten precios, artículos ni albaranes.")}
-        </p>
-      </div>
-
-      {admin && (
-        <Link to="/admin" className="card flex items-center gap-3 transition active:scale-[0.99]">
-          <span className="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-blue-50 text-[var(--brand)]">
-            <Icon name="shield" className="h-6 w-6" />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="block text-lg font-bold">{t("Administración")}</span>
-            <span className="block text-sm text-slate-500">{t("Catálogo común de proveedores, cuentas y dispositivos")}</span>
-          </span>
-          <Icon name="chevron" className="text-slate-400" />
+      <MoreOptions title="Opciones avanzadas">
+        <Link to="/proveedores" className="btn-secondary w-full">
+          {t("Proveedores")}
         </Link>
-      )}
+        <div className="card space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="flex items-center gap-2 text-lg font-bold">
+              <Icon name="sparkle" className="text-violet-600" /> {t("Leer albaranes con IA")}
+            </h2>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={ai}
+              aria-label={t("Leer albaranes con IA")}
+              className={`relative h-8 w-14 shrink-0 rounded-full transition ${ai ? "bg-[var(--brand)]" : "bg-slate-300"}`}
+              onClick={() => {
+                setAiSetting(!ai);
+                setAi(!ai);
+              }}
+            >
+              <span className={`absolute top-1 h-6 w-6 rounded-full bg-white shadow transition-all ${ai ? "left-7" : "left-1"}`} />
+            </button>
+          </div>
+          <p className="text-sm text-slate-600">
+            {t("Solo con proveedores nuevos, fotos y PDF escaneados: se envían unas filas del albarán (o la foto) a la IA (OpenAI) para reconocer los productos. Lo aprendido se recuerda en todos los móviles.")}
+          </p>
+          {!session && <p className="text-xs text-slate-500">{t("Necesita la base de datos compartida (sesión iniciada).")}</p>}
+        </div>
 
-      <div className="card space-y-3">
-        <h2 className="flex items-center gap-2 text-lg font-bold">
-          <Icon name="download" className="text-[var(--brand)]" /> {t("Copia de seguridad")}
-        </h2>
-        <p className="text-sm text-slate-600">{t("Descarga en un Excel todos los albaranes, sus líneas y los productos de la caja.")}</p>
-        <button
-          type="button"
-          className="btn-secondary w-full"
-          disabled={busy}
-          onClick={async () => {
-            setBusy(true);
-            setMessage("");
-            try {
-              await exportAllToExcel();
-            } catch (e) {
-              console.error(e);
-              setMessage(`${t("No se pudo exportar.")} ${e instanceof Error ? e.message : ""}`);
-            } finally {
-              setBusy(false);
-            }
-          }}
-        >
-          <Icon name="download" /> {t("Descargar copia (Excel)")}
-        </button>
-      </div>
+        <div className="card space-y-3">
+          <div className="flex items-center justify-between gap-3">
+            <h2 className="flex items-center gap-2 text-lg font-bold">
+              <Icon name="globe" className="text-sky-600" /> {t("Catálogo común de proveedores")}
+            </h2>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={shared}
+              aria-label={t("Catálogo común de proveedores")}
+              className={`relative h-8 w-14 shrink-0 rounded-full transition ${shared ? "bg-[var(--brand)]" : "bg-slate-300"}`}
+              onClick={() => {
+                setSharedSetting(!shared);
+                setShared(!shared);
+              }}
+            >
+              <span className={`absolute top-1 h-6 w-6 rounded-full bg-white shadow transition-all ${shared ? "left-7" : "left-1"}`} />
+            </button>
+          </div>
+          <p className="text-sm text-slate-600">
+            {t("Si otra tienda ya ha importado un proveedor, su formato (qué columna es cada dato y si lleva IVA) se usa aquí sin IA, y el tuyo ayuda a las demás. Nunca se comparten precios, artículos ni albaranes.")}
+          </p>
+        </div>
+
+        {admin && (
+          <Link to="/admin" className="card flex items-center gap-3 transition active:scale-[0.99]">
+            <span className="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-blue-50 text-[var(--brand)]">
+              <Icon name="shield" className="h-6 w-6" />
+            </span>
+            <span className="min-w-0 flex-1">
+              <span className="block text-lg font-bold">{t("Administración")}</span>
+              <span className="block text-sm text-slate-500">{t("Catálogo común de proveedores, cuentas y dispositivos")}</span>
+            </span>
+            <Icon name="chevron" className="text-slate-400" />
+          </Link>
+        )}
+
+        <div className="card space-y-3">
+          <h2 className="flex items-center gap-2 text-lg font-bold">
+            <Icon name="download" className="text-[var(--brand)]" /> {t("Copia de seguridad")}
+          </h2>
+          <p className="text-sm text-slate-600">{t("Descarga en un Excel todos los albaranes, sus líneas y los productos de la caja.")}</p>
+          <button
+            type="button"
+            className="btn-secondary w-full"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              setMessage("");
+              try {
+                await exportAllToExcel();
+              } catch (e) {
+                console.error(e);
+                setMessage(`${t("No se pudo exportar.")} ${e instanceof Error ? e.message : ""}`);
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            <Icon name="download" /> {t("Descargar copia (Excel)")}
+          </button>
+        </div>
+      </MoreOptions>
     </div>
   );
 }
