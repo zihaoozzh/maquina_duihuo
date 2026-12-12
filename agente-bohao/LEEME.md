@@ -31,3 +31,12 @@ python servicio.py                                                              
 ```
 `instalar_agente.bat` (como administrador) lo deja arrancando solo; `desinstalar_agente.bat` lo quita.
 `vendor/pymysql` es PyMySQL (MIT).
+
+## Escritura real (desactivada por defecto)
+`escritura.py` escribe en Bohao el albarán de proveedor, los productos nuevos, el stock y (si se marca) coste y PVP, en una sola
+transacción (o entra todo o nada), solo con SELECT/INSERT/UPDATE. Solo funciona si se cumplen las tres condiciones:
+1. la persona pulsó «Aprobar y escribir en Bohao» en la web tras ver la simulación;
+2. existe el archivo `D:\duihuo_agente\ESCRITURA_ACTIVADA.txt` (lo crea la tienda tras dar su ok por escrito; borrarlo la apaga);
+3. la simulación repetida justo antes da el mismo resumen que la aprobada (si otro sistema cambió Bohao, no escribe).
+Cada escritura deja `D:\duihuo_agente\escrituras\<trabajo>.json` con los valores de antes. El agente no puede borrar: para deshacer
+un albarán hay que restaurar la copia de seguridad o anularlo desde Bohao.
