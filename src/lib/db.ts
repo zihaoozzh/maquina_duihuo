@@ -18,13 +18,15 @@ export interface DeliveryDoc {
   createdAt: number;
   lineCount: number;
   total: number;
-  /** Ajustes de precios (ver pricing.ts). Se guardan con el albarán y se sincronizan. */
+  /** Ajustes de precios (ver pricing.ts). Se guardan con el albarán y se sincronizan (tabla meta, docopts:<id>). */
   /** Los precios del albarán ya llevan IVA (no se suma). */
   pricesWithIva?: boolean;
   /** Tipo de IVA en % (por defecto 21; 0 = no se añade IVA) */
   ivaRate?: number;
   /** Obsoleto: siempre false (el precio unitario es siempre sin descuento) */
   discountOff?: boolean;
+  /** Ruta del archivo original en Supabase Storage ("" o ausente = todavía no subido) */
+  filePath?: string;
   /** 1 = cambios pendientes de subir a la base de datos compartida */
   dirty?: number;
   rev?: number;
@@ -46,6 +48,12 @@ export interface DocLine {
   received: number;
   /** Momento en que se dio por comprobada (对过了); null/undefined = sin comprobar */
   checkedAt?: number | null;
+  /** Nombre de quien la comprobó (el que se escribe en el móvil) */
+  checkedBy?: string | null;
+  /** 1 = lo comprobado en 对货 (received / checkedAt) ha cambiado aquí y falta subirlo.
+   *  Si es 0, al subir la línea no se tocan esos dos campos en el servidor, para no pisar
+   *  lo que otro móvil haya comprobado mientras tanto. */
+  checkDirty?: number;
   dirty?: number;
   rev?: number;
 }
@@ -54,6 +62,29 @@ export interface DocLine {
 export interface Tombstone {
   id: string;
   table: "docs" | "lines";
+}
+
+/**
+ * Archivo original de un albarán guardado en el móvil. Se borra del móvil en cuanto se sube a la
+ * base de datos compartida (para no llenar la memoria); sin sesión iniciada se queda aquí.
+ */
+export interface StoredFile {
+  docId: string;
+  name: string;
+  type: string;
+  blob: Blob;
+}
+
+/** Columnas recordadas de un proveedor (ver excelMapping.ts). key = huella de títulos o nombre */
+export interface SavedMapping {
+  key: string;
+  supplier: string;
+  mapping: import("./excelMapping").ExcelMapping;
+  updatedAt: number;
+  /** La persona pidió olvidarlo (se guarda así para que los demás móviles también lo olviden) */
+  forgotten?: boolean;
+  /** 1 = falta subirlo a la base de datos compartida */
+  dirty?: number;
 }
 
 export interface MetaEntry {
@@ -67,6 +98,8 @@ export const db = new Dexie("maquina-duihuo") as Dexie & {
   catalog: EntityTable<CatalogProduct, "key">;
   meta: EntityTable<MetaEntry, "key">;
   tombstones: EntityTable<Tombstone, "id">;
+  files: EntityTable<StoredFile, "docId">;
+  mappings: EntityTable<SavedMapping, "key">;
 };
 
 db.version(1).stores({
@@ -139,6 +172,17 @@ db.version(5)
       }),
   );
 
+// v6: archivos originales de los albaranes y columnas recordadas de cada proveedor al importar Excel
+db.version(6).stores({
+  docs: "id, createdAt, date, supplier, dirty",
+  lines: "id, docId, key, ref, dirty",
+  catalog: "key, ref, name",
+  meta: "key",
+  tombstones: "id",
+  files: "docId",
+  mappings: "key, dirty",
+});
+
 let revCounter = 0;
 /** Marca un registro como modificado en este móvil (pendiente de subir). */
 export const touched = () => ({ dirty: 1, rev: Date.now() * 1000 + (revCounter++ % 1000) });
@@ -161,10 +205,15 @@ export const uuid = () =>
 
 export type NewLine = Omit<DocLine, "id" | "docId" | "pos" | "key" | "received" | "checkedAt">;
 
-export async function saveDocument(doc: Omit<DeliveryDoc, "id" | "createdAt" | "lineCount" | "total">, lines: NewLine[]): Promise<string> {
+export async function saveDocument(
+  doc: Omit<DeliveryDoc, "id" | "createdAt" | "lineCount" | "total">,
+  lines: NewLine[],
+  file?: Blob & { name?: string },
+): Promise<string> {
   const id = uuid();
   const total = lines.reduce((s, l) => s + (l.total ?? 0), 0);
-  await db.transaction("rw", db.docs, db.lines, async () => {
+  await db.transaction("rw", db.docs, db.lines, db.files, async () => {
+    if (file) await db.files.put({ docId: id, name: file.name || doc.fileName || "albaran", type: file.type || "application/octet-stream", blob: file });
     await db.docs.add({ ...doc, id, createdAt: Date.now(), lineCount: lines.length, total: Math.round(total * 100) / 100, ...touched() });
     await db.lines.bulkAdd(
       lines.map((l, pos) => ({ ...l, id: uuid(), docId: id, pos, key: l.ean ? barcodeKey(l.ean) : "", received: 0, checkedAt: null, ...touched() })),
@@ -181,7 +230,8 @@ export async function updatePricing(id: string, patch: Pick<DeliveryDoc, "prices
 }
 
 export async function deleteDocument(id: string): Promise<void> {
-  await db.transaction("rw", [db.docs, db.lines, db.tombstones], async () => {
+  await db.transaction("rw", [db.docs, db.lines, db.tombstones, db.files], async () => {
+    await db.files.delete(id);
     const lineIds = (await db.lines.where("docId").equals(id).primaryKeys()) as string[];
     await db.tombstones.bulkPut([{ id, table: "docs" }, ...lineIds.map((l) => ({ id: l, table: "lines" as const }))]);
     await db.lines.bulkDelete(lineIds);
@@ -220,13 +270,14 @@ export async function mergeDocuments(ids: string[]): Promise<string> {
   const docs = (await db.docs.bulkGet(ids)).filter((d): d is DeliveryDoc => !!d).sort((a, b) => a.createdAt - b.createdAt);
   if (docs.length < 2) throw new Error("Elige al menos dos albaranes");
   const [target, ...others] = docs;
-  await db.transaction("rw", [db.docs, db.lines, db.tombstones], async () => {
+  await db.transaction("rw", [db.docs, db.lines, db.tombstones, db.files], async () => {
     const all: DocLine[] = [];
     for (const d of docs) all.push(...(await db.lines.where("docId").equals(d.id).sortBy("pos")));
     const rows = all.map((l, pos) => ({ ...l, docId: target.id, pos, ...touched() }));
     await db.lines.bulkPut(rows);
     await db.tombstones.bulkPut(others.map((d) => ({ id: d.id, table: "docs" as const })));
     await db.docs.bulkDelete(others.map((d) => d.id));
+    await db.files.bulkDelete(others.map((d) => d.id));
     const total = rows.reduce((s, l) => s + (l.total ?? 0), 0);
     await db.docs.update(target.id, { ...mergedMeta(docs), ...mergedPricing(docs), lineCount: rows.length, total: Math.round(total * 100) / 100, ...touched() });
   });
@@ -235,10 +286,12 @@ export async function mergeDocuments(ids: string[]): Promise<string> {
 }
 
 /** 对货: guarda la cantidad que ha llegado y marca la línea como comprobada (o la desmarca con null). */
-export async function checkLine(lineId: string, received: number | null): Promise<void> {
+export async function checkLine(lineId: string, received: number | null, by = ""): Promise<void> {
   await db.lines.update(lineId, {
     received: received == null ? 0 : Math.max(0, received),
     checkedAt: received == null ? null : Date.now(),
+    checkedBy: received == null ? null : by.trim() || null,
+    checkDirty: 1,
     ...touched(),
   });
   notifyLocalChange();
@@ -260,30 +313,46 @@ export async function updateDocument(
     const existing = await db.lines.where("docId").equals(id).toArray();
     const byId = new Map(existing.map((l) => [l.id, l]));
     const keep = new Set<string>();
-    const rows: DocLine[] = lines.map((l, pos) => {
+    const changed: DocLine[] = [];
+    let total = 0;
+    lines.forEach((l, pos) => {
       const prev = l.id ? byId.get(l.id) : undefined;
       if (prev) keep.add(prev.id);
       const { id: _id, ...data } = l;
       void _id;
-      return {
+      total += l.total ?? 0;
+      const key = l.ean ? barcodeKey(l.ean) : "";
+      // Solo se marcan como cambiadas las líneas que de verdad han cambiado: así, al subir,
+      // no se pisa lo que otro móvil haya hecho en las demás.
+      if (prev && !lineDataChanged(prev, { ...data, pos, key })) return;
+      changed.push({
         ...data,
         id: prev?.id ?? uuid(),
         docId: id,
         pos,
-        key: l.ean ? barcodeKey(l.ean) : "",
+        key,
+        // Lo comprobado (对货) se conserva tal cual; editar no lo cambia
         received: prev?.received ?? 0,
         checkedAt: prev?.checkedAt ?? null,
+        checkedBy: prev?.checkedBy ?? null,
+        checkDirty: prev?.checkDirty ?? 0,
         ...touched(),
-      };
+      });
     });
     const removed = existing.filter((l) => !keep.has(l.id)).map((l) => l.id);
     await db.tombstones.bulkPut(removed.map((l) => ({ id: l, table: "lines" as const })));
     await db.lines.bulkDelete(removed);
-    await db.lines.bulkPut(rows);
-    const total = rows.reduce((s, l) => s + (l.total ?? 0), 0);
-    await db.docs.update(id, { ...meta, lineCount: rows.length, total: Math.round(total * 100) / 100, ...touched() });
+    await db.lines.bulkPut(changed);
+    await db.docs.update(id, { ...meta, lineCount: lines.length, total: Math.round(total * 100) / 100, ...touched() });
   });
   notifyLocalChange();
+}
+
+const LINE_DATA_FIELDS = ["pos", "key", "ean", "ref", "description", "qty", "price", "discount", "total"] as const;
+
+/** ¿Ha cambiado algo de la línea (sin contar lo comprobado en 对货)? */
+function lineDataChanged(prev: DocLine, next: Pick<DocLine, (typeof LINE_DATA_FIELDS)[number]>): boolean {
+  return LINE_DATA_FIELDS.some((f) => (prev[f] ?? null) !== (next[f] ?? null));
 }
 
 export interface LineWithDoc extends DocLine {

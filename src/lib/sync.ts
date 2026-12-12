@@ -8,7 +8,7 @@
  */
 import { useSyncExternalStore } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { db, getMeta, onLocalChange, type CatalogMeta, type DeliveryDoc, type DocLine } from "./db";
+import { db, getMeta, onLocalChange, type CatalogMeta, type DeliveryDoc, type DocLine, type SavedMapping } from "./db";
 import { getClient, getUserId, isReady, subscribeCloud } from "./cloud";
 import type { CatalogProduct } from "./catalog";
 
@@ -30,6 +30,8 @@ type RemoteDoc = {
   created_at: number;
   line_count: number;
   total: number;
+  /** Ruta del archivo original en Storage (ausente si la base de datos todavía no tiene la columna) */
+  file_path?: string;
   deleted: boolean;
   updated_at?: string;
 };
@@ -46,8 +48,9 @@ type RemoteLine = {
   price: number | null;
   discount: number | null;
   total: number | null;
-  received: number;
-  checked_at: number | null;
+  received?: number;
+  checked_at?: number | null;
+  checked_by?: string | null;
   deleted: boolean;
   updated_at?: string;
 };
@@ -78,6 +81,8 @@ export const docToRemote = (d: DeliveryDoc): RemoteDoc => ({
   created_at: d.createdAt,
   line_count: d.lineCount,
   total: d.total,
+  // Solo si ya se conoce: así un móvil que aún no lo sabe no lo borra al subir el albarán
+  ...(d.filePath ? { file_path: d.filePath } : {}),
   deleted: false,
 });
 
@@ -91,10 +96,26 @@ export const docFromRemote = (r: RemoteDoc): DeliveryDoc => ({
   createdAt: Number(r.created_at),
   lineCount: r.line_count,
   total: Number(r.total),
+  ...(r.file_path ? { filePath: r.file_path } : {}),
   dirty: 0,
 });
 
-export const lineToRemote = (l: DocLine): RemoteLine => ({
+/**
+ * Línea para subir. Lo comprobado en 对货 (received / checked_at) solo se envía si ha cambiado
+ * en este móvil (checkDirty): si no, editar la descripción aquí pisaría el recuento que otro
+ * móvil acaba de hacer. En una línea nueva, el servidor pone sus valores por defecto (0 / null).
+ */
+export const lineToRemote = (l: DocLine): RemoteLine => {
+  const r = lineToRemoteFull(l);
+  if (!l.checkDirty) {
+    delete r.received;
+    delete r.checked_at;
+    delete r.checked_by;
+  }
+  return r;
+};
+
+const lineToRemoteFull = (l: DocLine): RemoteLine => ({
   id: l.id,
   doc_id: l.docId,
   pos: l.pos,
@@ -108,6 +129,7 @@ export const lineToRemote = (l: DocLine): RemoteLine => ({
   total: l.total,
   received: l.received,
   checked_at: l.checkedAt ?? null,
+  checked_by: l.checkedBy ?? null,
   deleted: false,
 });
 
@@ -125,6 +147,7 @@ export const lineFromRemote = (r: RemoteLine): DocLine => ({
   total: num(r.total),
   received: Number(r.received ?? 0),
   checkedAt: r.checked_at == null ? null : Number(r.checked_at),
+  checkedBy: r.checked_by ?? null,
   dirty: 0,
 });
 
@@ -161,7 +184,7 @@ async function clearDirty(table: typeof db.docs | typeof db.lines, sent: { id: s
   await db.transaction("rw", table, async () => {
     for (const s of sent) {
       const cur = await table.get(s.id);
-      if (cur && cur.rev === s.rev) await table.update(s.id, { dirty: 0 });
+      if (cur && cur.rev === s.rev) await table.update(s.id, table === db.lines ? { dirty: 0, checkDirty: 0 } : { dirty: 0 });
     }
   });
 }
@@ -190,9 +213,17 @@ async function push(sb: SupabaseClient) {
   const lines = await db.lines.where("dirty").equals(1).toArray();
   for (let i = 0; i < lines.length; i += BATCH) {
     const chunk = lines.slice(i, i + BATCH);
-    check(await sb.from("lines").upsert(chunk.map(lineToRemote)));
+    // Se suben por separado las que llevan recuento y las que no: en una misma petición todas
+    // las filas deben tener las mismas columnas.
+    const withCheck = chunk.filter((l) => l.checkDirty);
+    const withoutCheck = chunk.filter((l) => !l.checkDirty);
+    if (withCheck.length) check(await sb.from("lines").upsert(withCheck.map(lineToRemote)));
+    if (withoutCheck.length) check(await sb.from("lines").upsert(withoutCheck.map(lineToRemote)));
     await clearDirty(db.lines, chunk);
   }
+
+  await pushFiles(sb);
+  await pushMappings(sb);
 
   // Productos de la caja (importación de Bohao hecha en este móvil)
   const cat = await getMeta<CatalogMeta>("catalog");
@@ -210,6 +241,83 @@ async function push(sb: SupabaseClient) {
     const now = await getMeta<CatalogMeta>("catalog");
     if (now?.importId === cat.importId) await db.meta.put({ key: "catalog", value: { ...cat, pushed: true } });
   }
+}
+
+// ---------------------------------------------------------------------------
+// Archivos originales de los albaranes (Supabase Storage)
+
+export const FILES_BUCKET = "albaranes";
+
+/** Ruta en el bucket: <id de la tienda>/<id del albarán>/<nombre del archivo> */
+export function filePathFor(shopId: string, docId: string, name: string): string {
+  const clean = name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^\w.-]+/g, "_").replace(/^_+|_+$/g, "") || "albaran";
+  return `${shopId}/${docId}/${clean}`;
+}
+
+async function pushFiles(sb: SupabaseClient) {
+  const shop = getUserId();
+  if (!shop) return;
+  for (const f of await db.files.toArray()) {
+    const doc = await db.docs.get(f.docId);
+    if (!doc || doc.dirty) continue; // primero tiene que estar subido el albarán
+    const path = filePathFor(shop, f.docId, f.name);
+    const up = await sb.storage.from(FILES_BUCKET).upload(path, f.blob, { contentType: f.type, upsert: true });
+    if (up.error) throw new Error(up.error.message);
+    check(await sb.from("docs").update({ file_path: path }).eq("id", f.docId));
+    await db.transaction("rw", db.docs, db.files, async () => {
+      await db.docs.update(f.docId, { filePath: path });
+      await db.files.delete(f.docId); // ya está en la nube: se libera espacio en el móvil
+    });
+  }
+}
+
+/** Abre el archivo original: el del móvil si aún no se ha subido, o el de la nube. */
+export async function originalFileUrl(doc: DeliveryDoc): Promise<string | null> {
+  const local = await db.files.get(doc.id);
+  if (local) return URL.createObjectURL(local.blob);
+  const sb = getClient();
+  if (!doc.filePath || !sb || !isReady()) return null;
+  const res = await sb.storage.from(FILES_BUCKET).createSignedUrl(doc.filePath, 120);
+  if (res.error) throw new Error(res.error.message);
+  return res.data.signedUrl;
+}
+
+// ---------------------------------------------------------------------------
+// Columnas recordadas de cada proveedor (se guardan en la tabla meta como «mapping:<clave>»)
+
+const MAPPING_PREFIX = "mapping:";
+
+async function pushMappings(sb: SupabaseClient) {
+  const dirty = await db.mappings.where("dirty").equals(1).toArray();
+  if (dirty.length === 0) return;
+  check(
+    await sb.from("meta").upsert(
+      dirty.map((m) => ({ key: MAPPING_PREFIX + m.key, value: { supplier: m.supplier, mapping: m.mapping, updatedAt: m.updatedAt, ...(m.forgotten ? { forgotten: true } : {}) } })),
+      { onConflict: "shop_id,key" },
+    ),
+  );
+  await db.transaction("rw", db.mappings, async () => {
+    for (const m of dirty) {
+      const cur = await db.mappings.get(m.key);
+      if (cur && cur.updatedAt === m.updatedAt) await db.mappings.update(m.key, { dirty: 0 });
+    }
+  });
+}
+
+async function pullMappings(sb: SupabaseClient) {
+  const rows = check(await sb.from("meta").select("key,value").like("key", `${MAPPING_PREFIX}%`)) as {
+    key: string;
+    value: Omit<SavedMapping, "key" | "dirty">;
+  }[];
+  await db.transaction("rw", db.mappings, async () => {
+    for (const r of rows) {
+      const key = r.key.slice(MAPPING_PREFIX.length);
+      const local = await db.mappings.get(key);
+      // Gana el más reciente; lo cambiado aquí y sin subir no se pisa
+      if (local && (local.dirty || local.updatedAt >= r.value.updatedAt)) continue;
+      await db.mappings.put({ key, supplier: r.value.supplier, mapping: r.value.mapping, updatedAt: r.value.updatedAt, ...(r.value.forgotten ? { forgotten: true } : {}), dirty: 0 });
+    }
+  });
 }
 
 // ---------------------------------------------------------------------------
@@ -276,6 +384,8 @@ async function pull(sb: SupabaseClient) {
     });
   }
   await db.meta.put({ key: "pulledAt", value: { docs: maxUpdated(remoteDocs, marks.docs), lines: maxUpdated(remoteLines, marks.lines) } });
+
+  await pullMappings(sb);
 
   // Productos de la caja: si otro móvil (o el agente de Bohao) ha subido un catálogo más nuevo, bajarlo
   const metaRow = check(await sb.from("meta").select("value").eq("key", "catalog").maybeSingle()) as { value: Omit<CatalogMeta, "pushed"> } | null;
@@ -361,8 +471,8 @@ export async function ensureAccount(): Promise<boolean> {
     await db.meta.put({ key: "accountId", value: id });
     return false;
   }
-  await db.transaction("rw", [db.docs, db.lines, db.catalog, db.tombstones, db.meta], async () => {
-    await Promise.all([db.docs.clear(), db.lines.clear(), db.catalog.clear(), db.tombstones.clear(), db.meta.clear()]);
+  await db.transaction("rw", [db.docs, db.lines, db.catalog, db.tombstones, db.meta, db.files, db.mappings], async () => {
+    await Promise.all([db.docs.clear(), db.lines.clear(), db.catalog.clear(), db.tombstones.clear(), db.meta.clear(), db.files.clear(), db.mappings.clear()]);
     await db.meta.put({ key: "accountId", value: id });
   });
   return true;

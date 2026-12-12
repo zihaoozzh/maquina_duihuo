@@ -5,10 +5,10 @@ import { useCloud } from "../lib/cloud";
 import { useSyncState } from "../lib/sync";
 
 const NAV = [
-  { to: "/", label: "Inicio", icon: "⌂" },
-  { to: "/escanear", label: "Escanear", icon: "▥" },
-  { to: "/subir", label: "Subir albarán", icon: "⇪" },
-  { to: "/albaranes", label: "Albaranes", icon: "☰" },
+  { to: "/", label: "Inicio" },
+  { to: "/escanear", label: "Escanear" },
+  { to: "/subir", label: "Subir albarán" },
+  { to: "/albaranes", label: "Albaranes" },
 ];
 
 export default function Layout({ children }: { children: ReactNode }) {
@@ -25,29 +25,30 @@ export default function Layout({ children }: { children: ReactNode }) {
           {!isHome && (
             <button
               type="button"
-              className="rounded-lg bg-white/15 px-3 py-1.5 text-sm font-semibold"
+              className="rounded-lg bg-white/15 px-3 py-2 text-lg font-semibold"
               onClick={() => (window.history.state?.idx > 0 ? navigate(-1) : navigate("/"))}
               aria-label={t("Volver")}
             >
               ←
             </button>
           )}
-          <Link to="/" className="text-lg font-bold tracking-wide">
-            对货 · {t("Albaranes")}
+          <Link to="/" className="whitespace-nowrap text-lg font-bold tracking-wide">
+            对货<span className="hidden min-[420px]:inline"> · {t("Albaranes")}</span>
           </Link>
         </div>
         <div className="flex items-center gap-2">
-        <Link to="/ajustes" className="flex items-center gap-1.5 rounded-lg bg-white/15 px-3 py-1.5 text-sm font-semibold" aria-label={t("Ajustes")}>
-          <span className={`inline-block h-2.5 w-2.5 rounded-full ${dot}`} />⚙
-        </Link>
-        <button
-          type="button"
-          className="rounded-lg bg-white/15 px-3 py-1.5 text-sm font-semibold"
-          onClick={() => setLang(getLang() === "es" ? "zh" : "es")}
-          aria-label={t("Idioma")}
-        >
-          {getLang() === "es" ? "中文" : "Español"}
-        </button>
+          <Link to="/ajustes" className="flex items-center gap-2 whitespace-nowrap rounded-lg bg-white/15 px-3 py-2 text-base font-semibold" aria-label={t("Ajustes")}>
+            <span className={`inline-block h-3 w-3 rounded-full ${dot}`} />
+            {t("Ajustes")}
+          </Link>
+          <button
+            type="button"
+            className="whitespace-nowrap rounded-lg bg-white/15 px-3 py-2 text-base font-semibold"
+            onClick={() => setLang(getLang() === "es" ? "zh" : "es")}
+            aria-label={t("Idioma")}
+          >
+            {getLang() === "es" ? "中文" : "Español"}
+          </button>
         </div>
       </header>
       <main className="flex-1 px-4 py-4 pb-28">{children}</main>
@@ -59,9 +60,8 @@ export default function Layout({ children }: { children: ReactNode }) {
               <Link
                 key={n.to}
                 to={n.to}
-                className={`flex flex-col items-center gap-0.5 py-2 text-xs font-semibold ${active ? "text-blue-700" : "text-slate-500"}`}
+                className={`flex items-center justify-center px-1 py-4 text-center text-base font-bold leading-tight ${active ? "bg-blue-50 text-blue-700" : "text-slate-600"}`}
               >
-                <span className="text-xl leading-none">{n.icon}</span>
                 {t(n.label)}
               </Link>
             );

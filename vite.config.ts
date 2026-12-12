@@ -22,9 +22,38 @@ export default defineConfig({
         display: "standalone",
         orientation: "portrait",
         background_color: "#f5f7fb",
-        theme_color: "#1d4ed8",
+        theme_color: "#ffffff",
         start_url: base,
         scope: base,
+        // Android: la app sale en el menú «Compartir» / «Abrir con» de otras apps (Weixin, Archivos…)
+        // y recibe el archivo (ver public/share-target.js). En iPhone Apple no lo permite.
+        share_target: {
+          action: `${base}compartir`,
+          method: "POST",
+          enctype: "multipart/form-data",
+          params: {
+            files: [
+              {
+                name: "file",
+                accept: [
+                  "application/pdf",
+                  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                  "application/vnd.ms-excel",
+                  "application/vnd.oasis.opendocument.spreadsheet",
+                  "text/csv",
+                  "text/comma-separated-values",
+                  "application/octet-stream", // Weixin a veces no dice qué tipo de archivo es
+                  "image/*",
+                  ".pdf",
+                  ".xlsx",
+                  ".xls",
+                  ".ods",
+                  ".csv",
+                ],
+              },
+            ],
+          },
+        },
         icons: [
           { src: "icon-192.png", sizes: "192x192", type: "image/png" },
           { src: "icon-512.png", sizes: "512x512", type: "image/png" },
@@ -32,6 +61,8 @@ export default defineConfig({
         ],
       },
       workbox: {
+        // «Compartir → 对货» desde otras apps (Android): ver public/share-target.js
+        importScripts: ["share-target.js"],
         globPatterns: ["**/*.{js,css,html,svg,png,mjs,wasm}"],
         maximumFileSizeToCacheInBytes: 8 * 1024 * 1024,
         navigateFallback: `${base}index.html`,
@@ -40,6 +71,6 @@ export default defineConfig({
   ],
   test: {
     environment: "node",
-    include: ["src/**/*.test.ts"], // las pruebas de supabase/functions son de Deno
+    include: ["src/**/*.test.ts"],
   },
 });

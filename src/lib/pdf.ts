@@ -1,50 +1,16 @@
 /** Extrae el texto de un PDF con sus posiciones y lo agrupa en filas/celdas. */
 import * as pdfjs from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
-import type { Cell, Row } from "./parse";
+import type { Row } from "./parse";
+import { itemsToRows, type Item } from "./rows";
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
-
-interface Item {
-  text: string;
-  x0: number;
-  x1: number;
-  y: number;
-  h: number;
-}
 
 export interface PdfText {
   rows: Row[];
   pages: number;
   /** true si casi no hay texto (PDF escaneado → hace falta leerlo como foto) */
   scanned: boolean;
-}
-
-export function itemsToRows(items: Item[]): Row[] {
-  // Agrupar por línea: misma altura (y) con tolerancia según el tamaño de letra
-  const sorted = [...items].sort((a, b) => b.y - a.y || a.x0 - b.x0);
-  const lines: Item[][] = [];
-  for (const it of sorted) {
-    const line = lines[lines.length - 1];
-    const ref = line?.[0];
-    if (line && Math.abs(ref.y - it.y) <= Math.max(2, Math.min(ref.h, it.h) * 0.45)) line.push(it);
-    else lines.push([it]);
-  }
-  return lines.map((line) => {
-    line.sort((a, b) => a.x0 - b.x0);
-    const cells: Cell[] = [];
-    for (const it of line) {
-      const prev = cells[cells.length - 1];
-      const gap = prev ? it.x0 - prev.x1 : Infinity;
-      if (prev && gap < it.h * 0.8) {
-        prev.text = gap > it.h * 0.15 ? `${prev.text} ${it.text}` : `${prev.text}${it.text}`;
-        prev.x1 = Math.max(prev.x1, it.x1);
-      } else {
-        cells.push({ text: it.text, x0: it.x0, x1: it.x1 });
-      }
-    }
-    return cells.map((c) => ({ ...c, text: c.text.replace(/\s+/g, " ").trim() })).filter((c) => c.text);
-  });
 }
 
 export async function readPdf(data: ArrayBuffer): Promise<PdfText> {
@@ -80,3 +46,27 @@ export async function readPdf(data: ArrayBuffer): Promise<PdfText> {
   return { rows, pages, scanned: chars < 30 * Math.max(1, pages) };
 }
 
+
+/** Dibuja las páginas de un PDF escaneado como imágenes, para leerlas con OCR (máximo `maxPages`). */
+export async function renderPdfPages(data: ArrayBuffer, maxPages = 5): Promise<HTMLCanvasElement[]> {
+  const task = pdfjs.getDocument({ data: new Uint8Array(data) });
+  const doc = await task.promise;
+  const out: HTMLCanvasElement[] = [];
+  try {
+    for (let p = 1; p <= Math.min(doc.numPages, maxPages); p++) {
+      const page = await doc.getPage(p);
+      // Unos 2.000 px de ancho: suficiente para que el OCR lea letra pequeña
+      const base = page.getViewport({ scale: 1 });
+      const viewport = page.getViewport({ scale: Math.min(4, 2000 / base.width) });
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.ceil(viewport.width);
+      canvas.height = Math.ceil(viewport.height);
+      await page.render({ canvas, viewport }).promise;
+      out.push(canvas);
+      page.cleanup();
+    }
+  } finally {
+    await task.destroy();
+  }
+  return out;
+}

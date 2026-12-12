@@ -7,6 +7,7 @@
 import { useEffect, useRef, useState } from "react";
 import { listBackCameras, openCamera, refocus, saveCamera, savedCamera, tuneTrack, type CameraInfo } from "../lib/camera";
 import { t } from "../lib/i18n";
+import Icon from "./Icon";
 import { createDedupe } from "../lib/scanDedupe";
 
 interface Props {
@@ -143,7 +144,7 @@ export default function Scanner({ onCode, paused }: Props) {
       <p className="pointer-events-none absolute inset-x-0 bottom-2 text-center text-xs text-white/80">{t("Toca la imagen para enfocar")}</p>
       {cameras.length > 1 && (
         <button type="button" className="absolute right-2 top-2 rounded-lg bg-black/60 px-3 py-1.5 text-sm font-semibold text-white" onClick={nextCamera}>
-          ⟳ {t("Cambiar lente")}
+          <Icon name="refresh" className="h-4 w-4" /> {t("Cambiar lente")}
         </button>
       )}
       {error && <div className="absolute inset-0 flex items-center justify-center bg-black/80 p-6 text-center text-white">{t(error)}</div>}

@@ -4,6 +4,7 @@ import type { DocLine } from "../lib/db";
 import { formatEur, formatQty, parseNumber } from "../lib/num";
 import { showsIva, unitPrice, withVat, type Pricing } from "../lib/pricing";
 import { t } from "../lib/i18n";
+import Icon from "./Icon";
 
 interface Props {
   line: DocLine;
@@ -37,6 +38,7 @@ export default function CheckSheet({ line, pricing, onConfirm, onUncheck, onClos
           if (valid) onConfirm(n);
         }}
       >
+        <div className="mx-auto -mt-2 h-1.5 w-10 rounded-full bg-slate-200" />
         <div>
           <div className="text-xl font-bold">{line.description || "—"}</div>
           <div className="font-mono text-sm text-slate-500">
@@ -93,7 +95,7 @@ export default function CheckSheet({ line, pricing, onConfirm, onUncheck, onClos
             {t("Cancelar")}
           </button>
           <button type="submit" className="btn-primary flex-[2] py-4 text-lg" disabled={!valid}>
-            ✓ {t("Aceptar")}
+            <Icon name="check" /> {t("Aceptar")}
           </button>
         </div>
         {line.checkedAt ? (

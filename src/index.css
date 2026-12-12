@@ -44,3 +44,14 @@ body {
 @utility label {
   @apply mb-1 block text-sm font-semibold text-slate-600;
 }
+
+/* Utilidades usadas por las pantallas nuevas */
+@utility btn-ghost {
+  @apply btn bg-slate-100 text-slate-700;
+}
+@utility chip {
+  @apply inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold;
+}
+@utility section-title {
+  @apply px-1 text-sm font-semibold text-slate-500;
+}
