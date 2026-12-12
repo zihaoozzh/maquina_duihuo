@@ -471,11 +471,11 @@ export default function UploadPage() {
           </button>
         )}
       </MoreOptions>
-      <div className="sticky bottom-[calc(4.6rem+env(safe-area-inset-bottom))] -mx-4 space-y-2 bg-[var(--bg)]/90 px-4 py-3 backdrop-blur-md">
+      <div className="sticky bottom-[calc(4.6rem+env(safe-area-inset-bottom))] -mx-4 bg-[var(--bg)]/90 px-4 py-2 backdrop-blur-md">
         <button type="button" className="btn-primary w-full py-5 text-xl" disabled={saving} onClick={save}>
           {t("Guardar albarán")}
         </button>
-        <button type="button" className="w-full py-2 text-base font-semibold text-slate-500 underline" onClick={() => setStep({ kind: "pick" })}>
+        <button type="button" className="w-full pt-2 text-sm font-semibold text-slate-500 underline" onClick={() => setStep({ kind: "pick" })}>
           {t("Cancelar")}
         </button>
       </div>

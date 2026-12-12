@@ -32,18 +32,18 @@ export default function Layout({ children }: { children: ReactNode }) {
               ←
             </button>
           )}
-          <Link to="/" className="text-lg font-bold tracking-wide">
-            对货 · {t("Albaranes")}
+          <Link to="/" className="whitespace-nowrap text-lg font-bold tracking-wide">
+            对货<span className="hidden min-[420px]:inline"> · {t("Albaranes")}</span>
           </Link>
         </div>
         <div className="flex items-center gap-2">
-          <Link to="/ajustes" className="flex items-center gap-2 rounded-lg bg-white/15 px-3 py-2 text-base font-semibold" aria-label={t("Ajustes")}>
+          <Link to="/ajustes" className="flex items-center gap-2 whitespace-nowrap rounded-lg bg-white/15 px-3 py-2 text-base font-semibold" aria-label={t("Ajustes")}>
             <span className={`inline-block h-3 w-3 rounded-full ${dot}`} />
             {t("Ajustes")}
           </Link>
           <button
             type="button"
-            className="rounded-lg bg-white/15 px-3 py-2 text-base font-semibold"
+            className="whitespace-nowrap rounded-lg bg-white/15 px-3 py-2 text-base font-semibold"
             onClick={() => setLang(getLang() === "es" ? "zh" : "es")}
             aria-label={t("Idioma")}
           >

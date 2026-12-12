@@ -166,6 +166,13 @@ export default function DocDetailPage() {
             <h1 className="text-xl font-bold leading-tight tracking-tight">{doc.supplier || doc.fileName}</h1>
             <p className="mt-0.5 text-sm text-slate-500">{[doc.number, doc.date].filter(Boolean).join(" · ") || "—"}</p>
           </div>
+          <button
+            type="button"
+            className="btn-secondary shrink-0 px-4 py-2"
+            onClick={() => setEditing({ meta: { supplier: doc.supplier, number: doc.number, date: doc.date }, lines: lines.map(toEditable) })}
+          >
+            {t("Editar")}
+          </button>
         </div>
         <div className={`grid gap-2 text-center ${showsIva(pricing) ? "grid-cols-3" : "grid-cols-2"}`}>
           <div className="rounded-xl bg-slate-50 px-2 py-2">
@@ -261,6 +268,23 @@ export default function DocDetailPage() {
         </div>
       )}
 
+      {!checking && (
+        <MoreOptions>
+          <button type="button" className="btn-danger w-full" onClick={removeDoc}>
+            {t("Borrar")}
+          </button>
+          <BohaoPanel doc={doc} lines={lines} />
+          {(doc.filePath || hasLocalFile) && (
+            <button type="button" className="btn-secondary w-full" onClick={openOriginal}>
+              {t("Ver documento original")}
+            </button>
+          )}
+          <button type="button" className="btn-secondary w-full" onClick={() => attempt(() => exportDocToExcel(doc, lines))}>
+            {t("Exportar a Excel")}
+          </button>
+        </MoreOptions>
+      )}
+
       <ul className="space-y-2">
         {lines.map((l) => {
           const diff = l.qty == null ? 0 : l.received - l.qty;
@@ -339,32 +363,6 @@ export default function DocDetailPage() {
           );
         })}
       </ul>
-
-      {!checking && (
-        <MoreOptions>
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={() => setEditing({ meta: { supplier: doc.supplier, number: doc.number, date: doc.date }, lines: lines.map(toEditable) })}
-            >
-              {t("Editar")}
-            </button>
-            <button type="button" className="btn-danger" onClick={removeDoc}>
-              {t("Borrar")}
-            </button>
-          </div>
-          <BohaoPanel doc={doc} lines={lines} />
-          {(doc.filePath || hasLocalFile) && (
-            <button type="button" className="btn-secondary w-full" onClick={openOriginal}>
-              {t("Ver documento original")}
-            </button>
-          )}
-          <button type="button" className="btn-secondary w-full" onClick={() => attempt(() => exportDocToExcel(doc, lines))}>
-            {t("Exportar a Excel")}
-          </button>
-        </MoreOptions>
-      )}
 
       {open && (
         <CheckSheet

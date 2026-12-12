@@ -1,5 +1,6 @@
 import { lazy, Suspense } from "react";
-import { Route, Routes } from "react-router-dom";
+import { useEffect } from "react";
+import { Route, Routes, useLocation } from "react-router-dom";
 import Layout from "./components/Layout";
 import ErrorBoundary from "./components/ErrorBoundary";
 import HomePage from "./pages/HomePage";
@@ -18,6 +19,13 @@ const SupplierPage = lazy(() => import("./pages/SupplierPage"));
 const AdminPage = lazy(() => import("./pages/AdminPage"));
 const PhotoPage = lazy(() => import("./pages/PhotoPage"));
 
+/** Al cambiar de pantalla se vuelve arriba (si no, el albarán se abría a mitad de la lista de la pantalla anterior). */
+function ScrollToTop() {
+  const { pathname } = useLocation();
+  useEffect(() => window.scrollTo(0, 0), [pathname]);
+  return null;
+}
+
 export default function App() {
   useLang(); // volver a pintar al cambiar de idioma
   const { session, device } = useCloud();
@@ -29,6 +37,7 @@ export default function App() {
     );
   return (
     <Layout>
+      <ScrollToTop />
       <ErrorBoundary>
       <Suspense fallback={<div className="p-8 text-center text-slate-500">…</div>}>
         <Routes>
