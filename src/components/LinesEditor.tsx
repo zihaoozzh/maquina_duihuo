@@ -1,8 +1,10 @@
 import { parseNumber, formatEur, round } from "../lib/num";
+import { parseSalePrice } from "../lib/salePrice";
 import { docTotal, showsIva, unitPrice, withVat, type Pricing } from "../lib/pricing";
 import { t } from "../lib/i18n";
 import { DOUBTFUL } from "../lib/parse";
 import { looksLikeBarcode, cleanBarcode } from "../lib/ean";
+import Icon from "./Icon";
 
 export interface EditableLine {
   /** Solo al editar un albarán ya guardado: id de la línea existente */
@@ -14,7 +16,11 @@ export interface EditableLine {
   price: string;
   discount: string;
   total: string;
+  /** Precio de venta (opcional) */
+  salePrice: string;
   warnings: string[];
+  /** Fila desplegada para corregirla. Sin marcar: solo se despliega si tiene avisos (o si hay pocas líneas). */
+  open?: boolean;
 }
 
 const fmt = (n: number | null) => (n == null ? "" : String(n).replace(".", ","));
@@ -28,6 +34,7 @@ export function toEditable(l: {
   price: number | null;
   discount: number | null;
   total: number | null;
+  salePrice?: number | null;
   warnings?: string[];
 }): EditableLine {
   return {
@@ -39,12 +46,13 @@ export function toEditable(l: {
     price: fmt(l.price),
     discount: fmt(l.discount),
     total: fmt(l.total),
+    salePrice: fmt(l.salePrice ?? null),
     warnings: l.warnings ?? [],
   };
 }
 
 export function emptyLine(): EditableLine {
-  return { ean: "", ref: "", description: "", qty: "", price: "", discount: "", total: "", warnings: [] };
+  return { ean: "", ref: "", description: "", qty: "", price: "", discount: "", total: "", salePrice: "", warnings: [], open: true };
 }
 
 export function fromEditable(l: EditableLine) {
@@ -53,7 +61,8 @@ export function fromEditable(l: EditableLine) {
   const discount = parseNumber(l.discount);
   let total = parseNumber(l.total);
   if (total == null && qty != null && price != null) total = round(qty * price * (1 - (discount ?? 0) / 100));
-  return { id: l.id, ean: cleanBarcode(l.ean), ref: l.ref.trim(), description: l.description.trim(), qty, price, discount, total };
+  const sp = parseSalePrice(l.salePrice);
+  return { id: l.id, ean: cleanBarcode(l.ean), ref: l.ref.trim(), description: l.description.trim(), qty, price, discount, total, salePrice: sp.ok ? sp.value : null };
 }
 
 interface Props {
@@ -65,50 +74,90 @@ interface Props {
 
 export default function LinesEditor({ lines, onChange, pricing }: Props) {
   const update = (i: number, patch: Partial<EditableLine>) =>
-    onChange(lines.map((l, j) => (j === i ? { ...l, ...patch, warnings: [] } : l)));
+    onChange(lines.map((l, j) => (j === i ? { ...l, ...patch, warnings: [], open: true } : l)));
   const remove = (i: number) => onChange(lines.filter((_, j) => j !== i));
 
+  const toReview = lines.filter((l) => l.warnings.length > 0).length;
+  // Con muchas líneas, solo se despliegan las que tienen avisos; el resto, en una fila que se toca para corregir
+  const fold = lines.length > 6;
+  // Si más de la mitad tienen aviso, no se despliegan todas (obligaría a un scroll enorme)
+  const many = fold && toReview > lines.length / 2;
   return (
     <div className="space-y-2">
+      {toReview > 0 && (
+        <p className="flex gap-2 rounded-2xl bg-amber-50 px-3 py-2 text-base font-semibold text-amber-900">
+          <Icon name="alert" className="mt-0.5" /> {toReview} {t("líneas por revisar")}
+        </p>
+      )}
+      {many && <p className="px-1 text-base font-semibold text-amber-900">{t("Muchas líneas con aviso: revisa los precios y códigos")}</p>}
+      {fold && (toReview === 0 || many) && <p className="px-1 text-sm text-slate-600">{t("Toca una línea para corregirla")}</p>}
       {lines.map((l, i) => {
         const eanBad = l.ean !== "" && !looksLikeBarcode(l.ean);
         const doubtful = l.warnings.includes(DOUBTFUL);
+        const expanded = l.open ?? (!fold || (l.warnings.length > 0 && !many));
+        if (!expanded) {
+          const f = fromEditable(l);
+          return (
+            <button
+              key={i}
+              type="button"
+              onClick={() => update(i, {})}
+              className="card flex w-full items-center gap-3 p-3 text-left active:scale-[0.99]"
+            >
+              <span className="grid h-7 w-7 shrink-0 place-items-center rounded-full bg-slate-100 text-sm font-bold text-slate-600">{i + 1}</span>
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-semibold">{l.description || "—"}</span>
+                <span className="block text-sm text-slate-600">
+                  {l.qty || "—"} × {l.price || "—"} = <b>{formatEur(f.total)}</b>
+                </span>
+              </span>
+              <span className="shrink-0 text-sm font-semibold text-blue-700">{t("Editar")}</span>
+            </button>
+          );
+        }
         return (
-          <div key={i} className={`card space-y-2 p-3 ${doubtful ? "bg-amber-50 ring-2 ring-amber-400" : l.warnings.length ? "ring-2 ring-amber-300" : ""}`}>
+          <div key={i} className={`card space-y-2 p-3 ${doubtful ? "bg-amber-50 ring-2 ring-amber-400" : l.warnings.length ? "ring-2 ring-amber-200" : ""}`}>
             <div className="flex items-start gap-2">
-              <span className="mt-2 w-6 shrink-0 text-right text-xs font-bold text-slate-400">{i + 1}</span>
+              <span className="mt-2 grid h-6 w-6 shrink-0 place-items-center rounded-full bg-slate-100 text-sm font-bold text-slate-600">{i + 1}</span>
               <input
                 className="input font-semibold"
                 value={l.description}
                 placeholder={t("Descripción")}
                 onChange={(e) => update(i, { description: e.target.value })}
               />
-              <button type="button" className="mt-1 shrink-0 rounded-lg px-2 py-1.5 text-red-600" onClick={() => remove(i)} aria-label={t("Quitar")}>
-                ✕
+              <button type="button" className="mt-0.5 grid h-10 w-10 shrink-0 place-items-center rounded-2xl text-slate-400 hover:bg-red-50 hover:text-red-600" onClick={() => remove(i)} aria-label={t("Quitar")}>
+                <Icon name="trash" />
               </button>
             </div>
             <div className="grid grid-cols-2 gap-2 pl-8">
               <Field label={t("Código de barras")} value={l.ean} onChange={(v) => update(i, { ean: v })} mono bad={eanBad} inputMode="numeric" />
               <Field label={t("Referencia")} value={l.ref} onChange={(v) => update(i, { ref: v })} mono />
             </div>
-            <div className="grid grid-cols-4 gap-2 pl-8">
+            <div className="grid grid-cols-2 gap-2 pl-8 min-[420px]:grid-cols-4">
               <Field label={t("Cantidad")} value={l.qty} onChange={(v) => update(i, { qty: v })} inputMode="decimal" />
               <Field label={t("Precio")} value={l.price} onChange={(v) => update(i, { price: v })} inputMode="decimal" />
               <Field label={t("Dto %")} value={l.discount} onChange={(v) => update(i, { discount: v })} inputMode="decimal" />
               <Field label={t("Importe")} value={l.total} onChange={(v) => update(i, { total: v })} inputMode="decimal" />
             </div>
+            <div className="grid grid-cols-2 gap-2 pl-8">
+              <Field label={t("Precio de venta")} value={l.salePrice} onChange={(v) => update(i, { salePrice: v })} inputMode="decimal" placeholder={t("Opcional")} bad={!parseSalePrice(l.salePrice).ok} />
+            </div>
             {showsIva(pricing) && (
-              <p className="pl-8 text-sm">
+              <p className="pl-8 text-sm text-slate-600">
                 {t("Precio unitario con IVA")}{pricing.pricesWithIva ? "" : ` (${pricing.ivaRate ?? 21}%)`}: <b className="text-blue-700">{formatEur(withVat(unitPrice(fromEditable(l), pricing), pricing))}</b>
               </p>
             )}
-            {l.warnings.length > 0 && <p className="pl-8 text-sm font-semibold text-amber-700">⚠ {l.warnings.map(t).join(" · ")}</p>}
+            {l.warnings.length > 0 && (
+              <p className="ml-8 flex gap-1.5 rounded-lg bg-amber-50 px-2 py-1.5 text-sm font-semibold text-amber-800">
+                <Icon name="alert" className="mt-0.5 h-4 w-4" /> {l.warnings.map(t).join(" · ")}
+              </p>
+            )}
           </div>
         );
       })}
       <div className="flex items-center justify-between">
         <button type="button" className="btn-secondary" onClick={() => onChange([...lines, emptyLine()])}>
-          + {t("Añadir línea")}
+          <Icon name="plus" /> {t("Añadir línea")}
         </button>
         <span className="text-sm text-slate-600">
           {lines.length} {t("líneas")} · {t("Total")}: <b>{formatEur(docTotal(lines.map(fromEditable), pricing))}</b>
@@ -125,14 +174,16 @@ function Field(props: {
   mono?: boolean;
   bad?: boolean;
   inputMode?: "numeric" | "decimal";
+  placeholder?: string;
 }) {
   return (
     <label className="block">
-      <span className="text-[11px] font-semibold text-slate-500">{props.label}</span>
+      <span className="text-sm font-semibold text-slate-600">{props.label}</span>
       <input
-        className={`input px-2 py-1.5 text-sm ${props.mono ? "font-mono" : ""} ${props.bad ? "border-amber-500 bg-amber-50" : ""}`}
+        className={`input px-2 py-2 text-base ${props.mono ? "font-mono" : ""} ${props.bad ? "border-amber-500 bg-amber-50" : ""}`}
         value={props.value}
         inputMode={props.inputMode}
+        placeholder={props.placeholder}
         onChange={(e) => props.onChange(e.target.value)}
       />
     </label>

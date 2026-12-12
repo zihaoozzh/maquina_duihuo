@@ -13,7 +13,8 @@ export type TotalsCheck =
   | { kind: "mismatch"; calculated: number; calculatedIva: number; final: number };
 
 const TOL = 0.1;
-const near = (a: number, b: number) => Math.abs(a - b) <= TOL;
+// Redondeos: unos céntimos de diferencia (más en albaranes grandes) no cambian nada
+const near = (a: number, b: number) => Math.abs(a - b) <= Math.max(TOL, Math.abs(b) * 0.001);
 
 /** Importe de una línea calculado con cantidad × precio (− descuento); si falta algo, el importe de la línea. */
 export function lineAmount(l: TotalLine): number {

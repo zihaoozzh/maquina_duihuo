@@ -4,6 +4,7 @@ import { HashRouter } from "react-router-dom";
 import { registerSW } from "virtual:pwa-register";
 import App from "./App";
 import { startSync } from "./lib/sync";
+import "./lib/install"; // escuchar pronto el aviso de «se puede instalar»
 import { getLang } from "./lib/i18n";
 import "./index.css";
 

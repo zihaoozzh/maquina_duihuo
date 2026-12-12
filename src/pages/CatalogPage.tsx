@@ -51,6 +51,9 @@ export default function CatalogPage() {
       setMessage(`${t("Productos importados")}: ${products.length}`);
       setFile(null);
       setMatrix([]);
+    } catch (e) {
+      console.error(e);
+      setMessage(`${t("No se pudo guardar. Inténtalo de nuevo.")} ${e instanceof Error ? e.message : ""}`);
     } finally {
       setBusy(false);
     }
@@ -62,7 +65,7 @@ export default function CatalogPage() {
   return (
     <div className="space-y-4">
       <div className="card space-y-2">
-        <h2 className="text-lg font-bold">{t("Productos de la caja")}</h2>
+        <h2 className="text-lg font-bold">{t("Productos de la tienda")}</h2>
         <p className="text-sm text-slate-600">
           {t("Exporta los productos desde Bohao Market a Excel y súbelo aquí. Cada importación sustituye a la anterior.")}
         </p>

@@ -1,68 +1,74 @@
 import type { ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { getLang, setLang, t } from "../lib/i18n";
-import { useCloud } from "../lib/cloud";
-import { useSyncState } from "../lib/sync";
+import { t } from "../lib/i18n";
+import Icon, { type IconName } from "./Icon";
 
-const NAV = [
-  { to: "/", label: "Inicio", icon: "⌂" },
-  { to: "/escanear", label: "Escanear", icon: "▥" },
-  { to: "/subir", label: "Subir albarán", icon: "⇪" },
-  { to: "/albaranes", label: "Albaranes", icon: "☰" },
+const NAV: { to: string; label: string; icon: IconName }[] = [
+  { to: "/", label: "Inicio", icon: "home" },
+  { to: "/escanear", label: "Escanear", icon: "scan" },
+  { to: "/subir", label: "Subir", icon: "upload" },
+  { to: "/albaranes", label: "Albaranes", icon: "file" },
+  { to: "/ajustes", label: "Ajustes", icon: "settings" },
 ];
+
+const ROOTS = NAV.map((n) => n.to);
+
+/** Título de la cabecera según la pantalla */
+function titleFor(pathname: string): string {
+  if (pathname === "/") return "对货";
+  if (pathname.startsWith("/albaranes/")) return t("Albarán");
+  const map: [string, string][] = [
+    ["/escanear", "Escanear"],
+    ["/subir", "Subir albarán"],
+    ["/fotos", "Foto de albarán"],
+    ["/albaranes", "Albaranes"],
+    ["/ajustes", "Ajustes"],
+    ["/mis-proveedores", "Mis proveedores"],
+    ["/productos", "Productos de la tienda"],
+    ["/proveedores", "Proveedores"],
+    ["/admin", "Administración"],
+  ];
+  const hit = map.find(([p]) => pathname.startsWith(p));
+  return hit ? t(hit[1]) : "对货";
+}
 
 export default function Layout({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
   const navigate = useNavigate();
-  const isHome = pathname === "/";
-  const { session } = useCloud();
-  const sync = useSyncState();
-  const dot = !session ? "bg-slate-300" : sync.status === "error" ? "bg-red-400" : sync.status === "syncing" ? "bg-yellow-300" : "bg-green-400";
+  // En las pestañas principales no hace falta «volver»
+  const showBack = !ROOTS.includes(pathname);
   return (
     <div className="mx-auto flex min-h-dvh max-w-3xl flex-col">
-      <header className="sticky top-0 z-20 flex items-center justify-between bg-blue-700 px-4 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] text-white">
-        <div className="flex items-center gap-2">
-          {!isHome && (
-            <button
-              type="button"
-              className="rounded-lg bg-white/15 px-3 py-1.5 text-sm font-semibold"
-              onClick={() => (window.history.state?.idx > 0 ? navigate(-1) : navigate("/"))}
-              aria-label={t("Volver")}
-            >
-              ←
-            </button>
-          )}
-          <Link to="/" className="text-lg font-bold tracking-wide">
-            对货 · {t("Albaranes")}
-          </Link>
-        </div>
-        <div className="flex items-center gap-2">
-        <Link to="/ajustes" className="flex items-center gap-1.5 rounded-lg bg-white/15 px-3 py-1.5 text-sm font-semibold" aria-label={t("Ajustes")}>
-          <span className={`inline-block h-2.5 w-2.5 rounded-full ${dot}`} />⚙
-        </Link>
-        <button
-          type="button"
-          className="rounded-lg bg-white/15 px-3 py-1.5 text-sm font-semibold"
-          onClick={() => setLang(getLang() === "es" ? "zh" : "es")}
-          aria-label={t("Idioma")}
-        >
-          {getLang() === "es" ? "中文" : "Español"}
-        </button>
-        </div>
+      <header className="sticky top-0 z-20 grid h-14 grid-cols-[3rem_1fr_3rem] items-center border-b border-slate-200 bg-white px-2 pt-[env(safe-area-inset-top)] box-content">
+        {showBack ? (
+          <button
+            type="button"
+            className="grid h-11 w-11 place-items-center text-blue-900"
+            onClick={() => (window.history.state?.idx > 0 ? navigate(-1) : navigate("/"))}
+            aria-label={t("Volver")}
+          >
+            <Icon name="back" className="h-7 w-7" />
+          </button>
+        ) : (
+          <span />
+        )}
+        <div className="truncate text-center text-[19px] font-bold text-blue-900">{titleFor(pathname)}</div>
+        <span />
       </header>
-      <main className="flex-1 px-4 py-4 pb-28">{children}</main>
+      <main className="flex-1 px-4 pt-4 pb-[calc(var(--nav-h)+1.5rem)]">{children}</main>
       <nav className="fixed inset-x-0 bottom-0 z-20 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)]">
-        <div className="mx-auto grid max-w-3xl grid-cols-4">
+        <div className="mx-auto grid max-w-3xl grid-cols-5">
           {NAV.map((n) => {
             const active = n.to === "/" ? pathname === "/" : pathname.startsWith(n.to);
             return (
               <Link
                 key={n.to}
                 to={n.to}
-                className={`flex flex-col items-center gap-0.5 py-2 text-xs font-semibold ${active ? "text-blue-700" : "text-slate-500"}`}
+                aria-current={active ? "page" : undefined}
+                className={`flex h-16 flex-col items-center justify-center gap-0.5 ${active ? "font-bold text-blue-700" : "font-medium text-slate-600"}`}
               >
-                <span className="text-xl leading-none">{n.icon}</span>
-                {t(n.label)}
+                <Icon name={n.icon} className="h-[26px] w-[26px]" />
+                <span className="whitespace-nowrap text-[13px] leading-none">{t(n.label)}</span>
               </Link>
             );
           })}

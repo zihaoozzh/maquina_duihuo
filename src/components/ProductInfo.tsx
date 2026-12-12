@@ -10,7 +10,7 @@ import { t } from "../lib/i18n";
 export default function ProductInfo({ code }: { code: string }) {
   const product = useLiveQuery(() => db.catalog.get(barcodeKey(code)), [code]);
   const lines = useLiveQuery(() => findLinesByCode(code), [code]);
-  if (lines === undefined) return <div className="card text-slate-500">…</div>;
+  if (lines === undefined) return <div className="card text-slate-600">…</div>;
 
   const latest = lines[0];
   const name = product?.name || latest?.description || "";
@@ -24,7 +24,7 @@ export default function ProductInfo({ code }: { code: string }) {
   return (
     <div className="space-y-3">
       <div className="card">
-        <div className="font-mono text-sm text-slate-500">{code}</div>
+        <div className="font-mono text-sm text-slate-600">{code}</div>
         <div className="text-xl font-bold">{name || "—"}</div>
         {product ? (
           <div className="mt-3 grid grid-cols-3 gap-2 text-center">
@@ -44,7 +44,7 @@ export default function ProductInfo({ code }: { code: string }) {
           </>
         )}
         {margin != null && (
-          <p className="mt-2 text-xs text-slate-500">
+          <p className="mt-2 text-sm text-slate-600">
             {t("Margen")}: {margin.toFixed(0)}% ({t("PVP sin IVA 21%")})
           </p>
         )}
@@ -57,7 +57,7 @@ export default function ProductInfo({ code }: { code: string }) {
             <Stat label={t("Último coste con IVA")} value={formatEur(latest ? withVat(lastCost, latestPricing) : withVat(lastCost, {}))} />
             <Stat label={t("PVP con IVA")} value={formatEur(product?.pvp ?? null)} strong />
           </div>
-          <p className="mt-2 text-xs text-slate-500">
+          <p className="mt-2 text-sm text-slate-600">
             {t("Coste sin IVA")}: {formatEur(costNoIva)} · {t("PVP sin IVA")}:{" "}
             {formatEur(product?.pvp ? Math.round((product.pvp / 1.21) * 100) / 100 : null)}
           </p>
@@ -67,7 +67,7 @@ export default function ProductInfo({ code }: { code: string }) {
       <div className="card">
         <h3 className="mb-2 font-bold">{t("En albaranes")}</h3>
         {lines.length === 0 ? (
-          <p className="text-slate-500">{t("No aparece en ningún albarán.")}</p>
+          <p className="text-slate-600">{t("No aparece en ningún albarán.")}</p>
         ) : (
           <ul className="divide-y divide-slate-100">
             {lines.map((l) => (
@@ -75,7 +75,7 @@ export default function ProductInfo({ code }: { code: string }) {
                 <Link to={`/albaranes/${l.docId}`} className="block">
                   <div className="flex items-baseline justify-between gap-2">
                     <span className="truncate font-semibold">{l.doc?.supplier || "—"}</span>
-                    <span className="shrink-0 text-sm text-slate-500">{l.doc?.date || ""}</span>
+                    <span className="shrink-0 text-sm text-slate-600">{l.doc?.date || ""}</span>
                   </div>
                   <div className="text-sm text-slate-600">{l.description}</div>
                   <div className="mt-1 flex flex-wrap gap-x-4 text-sm">
@@ -105,8 +105,8 @@ export default function ProductInfo({ code }: { code: string }) {
 
 function Stat({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
   return (
-    <div className="rounded-xl bg-slate-50 p-2">
-      <div className="text-xs font-semibold text-slate-500">{label}</div>
+    <div className="rounded-2xl bg-slate-50 p-2">
+      <div className="text-sm font-semibold text-slate-600">{label}</div>
       <div className={strong ? "text-xl font-bold text-blue-700" : "text-lg font-semibold"}>{value}</div>
     </div>
   );

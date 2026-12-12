@@ -15,6 +15,9 @@ Bohao se lee siempre con el usuario `duihuo_agent` y una sesión `READ ONLY`.
 - PVP (con IVA): el de la línea si lo escribes en la web; si no, solo para productos **nuevos**: coste × (1 + margen %) × 1,21.
 - Un producto que ya existe solo cambia de PVP si la línea trae PVP propio y la opción «actualizar precios» está marcada.
 
+## PVP escrito en la web
+Al comprobar la mercancía se puede apuntar un precio de venta por línea: columna `lines.precio_venta` (migración `20261212000000_precio_venta.sql`, con IVA, vacío = sin precio). El agente todavía no la lee; sigue usando `options.pvp` de la cola.
+
 ## Archivos de claves (solo en la caja, nunca en el repositorio)
 - `D:\duihuo_agente\bohao_db.txt`: host, port, database, user, password de `duihuo_agent`.
 - `D:\duihuo_agente\supabase.txt`: ver `supabase.txt.ejemplo` (cuenta de la tienda).
