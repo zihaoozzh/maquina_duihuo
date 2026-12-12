@@ -62,7 +62,9 @@ export default function SettingsPage() {
       </div>
 
       <div className="card space-y-3">
-        <h2 className="text-xl font-bold">{t("Iniciar sesión de la tienda")}</h2>
+        <h2 className="flex items-center gap-2 text-xl font-bold">
+          <Icon name="cloud" className="text-[var(--brand)]" /> {t("Iniciar sesión de la tienda")}
+        </h2>
         {!session && (
           <form className="space-y-3" onSubmit={login}>
             <p className="text-base text-slate-600">{t("Con la sesión iniciada, tus datos se comparten entre tus móviles")}</p>
