@@ -22,11 +22,13 @@ const sentSet = (): Set<string> => {
 
 /** Solo los albaranes subidos desde que se activó el envío automático (los antiguos ya se metieron a mano en Bohao). */
 export const AUTO_DESDE = Date.parse("2026-12-12T20:20:00Z");
-export const esAlbaranNuevo = (doc: DeliveryDoc) => doc.createdAt >= AUTO_DESDE;
+/** (o aquellos para los que se ha elegido proveedor de Bohao a mano: eso los apunta al envío automático) */
+export const esAlbaranNuevo = (doc: DeliveryDoc) => doc.createdAt >= AUTO_DESDE || doc.bohaoId != null;
 
 /** Proveedor de Bohao (EmpresaID) del albarán: el enlazado en «Mis proveedores» o, si no hay, el que se parece
  *  sin dudas (nombre igual o único parecido), que además se deja enlazado para los próximos albaranes. */
 export async function resolverProveedor(doc: DeliveryDoc): Promise<number | null> {
+  if (doc.bohaoId != null) return doc.bohaoId; // elegido para este albarán
   const key = supplierKey(doc.supplier);
   const mine = (await listSuppliers()).find((s) => supplierKey(s.name) === key);
   if (mine?.bohaoId != null) return mine.bohaoId;

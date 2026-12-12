@@ -76,7 +76,7 @@ function client() {
 }
 
 /** Filtro: los trabajos de alta de un producto (kind = producto) no cuentan como envío del albarán. */
-const NOT_PRODUCT = "options->>kind.is.null,options->>kind.neq.producto";
+const NOT_PRODUCT = "options->>kind.is.null";
 
 /** Último trabajo de un albarán (o null). */
 export async function latestJob(docId: string): Promise<BohaoJob | null> {
@@ -163,5 +163,11 @@ export interface BohaoProductJob {
 /** Pide al agente dar de alta ya un producto nuevo (sin esperar al final del albarán). */
 export async function enqueueProduct(docId: string, job: BohaoProductJob): Promise<void> {
   const { error } = await client().from("bohao_queue").insert({ doc_id: docId, status: "pendiente", options: job });
+  if (error) throw error;
+}
+
+/** Pide al agente cambiar el proveedor de un albarán que ya está escrito en Bohao. */
+export async function enqueueSupplierChange(docId: string, supplierId: number): Promise<void> {
+  const { error } = await client().from("bohao_queue").insert({ doc_id: docId, status: "pendiente", options: { kind: "cambiar_proveedor", supplier_id: supplierId } });
   if (error) throw error;
 }

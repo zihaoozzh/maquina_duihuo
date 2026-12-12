@@ -60,15 +60,16 @@ type RemoteLine = {
 /** Ajustes de precios de cada albarán: van en la tabla `meta` (clave `docopts:<id>`), que ya existe
  *  en todas las tiendas, así que no hace falta cambiar la base de datos. */
 const OPTS_PREFIX = "docopts:";
-type DocOpts = Pick<DeliveryDoc, "pricesWithIva" | "ivaRate" | "discountOff">;
+type DocOpts = Pick<DeliveryDoc, "pricesWithIva" | "ivaRate" | "discountOff"> & { bohaoId?: number | null };
 export const docOptsOf = (d: DeliveryDoc): Required<DocOpts> => ({
+  bohaoId: d.bohaoId ?? null,
   pricesWithIva: !!d.pricesWithIva,
   ivaRate: d.ivaRate ?? 21,
   discountOff: !!d.discountOff,
 });
 const optsFromRemote = (v: unknown): DocOpts => {
   const o = (v ?? {}) as Partial<DocOpts>;
-  return { pricesWithIva: !!o.pricesWithIva, ivaRate: typeof o.ivaRate === "number" ? o.ivaRate : 21, discountOff: !!o.discountOff };
+  return { bohaoId: typeof o.bohaoId === "number" ? o.bohaoId : null, pricesWithIva: !!o.pricesWithIva, ivaRate: typeof o.ivaRate === "number" ? o.ivaRate : 21, discountOff: !!o.discountOff };
 };
 
 const num = (v: unknown): number | null => (v == null ? null : Number(v));
@@ -399,7 +400,7 @@ async function pull(sb: SupabaseClient) {
         const local = await db.docs.get(r.key.slice(OPTS_PREFIX.length));
         if (!local || local.dirty) continue; // lo de este móvil se subirá y ganará
         const o = optsFromRemote(r.value);
-        if (o.pricesWithIva !== !!local.pricesWithIva || o.ivaRate !== (local.ivaRate ?? 21) || o.discountOff !== !!local.discountOff) await db.docs.update(local.id, o);
+        if (o.pricesWithIva !== !!local.pricesWithIva || o.ivaRate !== (local.ivaRate ?? 21) || o.discountOff !== !!local.discountOff || (o.bohaoId ?? null) !== (local.bohaoId ?? null)) await db.docs.update(local.id, o);
       }
     });
   }
