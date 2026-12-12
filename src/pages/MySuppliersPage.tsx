@@ -4,7 +4,7 @@
  */
 import { useEffect, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { createSupplier, listSuppliers, setBohaoLink, updateSupplier, type Supplier } from "../lib/suppliers";
+import { createSupplier, importBohaoSuppliers, listSuppliers, setBohaoLink, updateSupplier, type Supplier } from "../lib/suppliers";
 import { loadBohaoSuppliers, suggestBohaoSuppliers, type BohaoSupplier } from "../lib/bohao";
 import { supplierKey } from "../lib/excelMapping";
 import { t } from "../lib/i18n";
@@ -16,6 +16,7 @@ export default function MySuppliersPage() {
   const [name, setName] = useState("");
   const [editing, setEditing] = useState<{ id: string; value: string } | null>(null);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [bohao, setBohao] = useState<BohaoSupplier[]>([]);
   useEffect(() => {
     void loadBohaoSuppliers().then(setBohao).catch(() => {});
@@ -30,6 +31,18 @@ export default function MySuppliersPage() {
       await createSupplier(name);
       setName("");
       setAdding(false);
+    } catch (e) {
+      console.error(e);
+      setError(t("No se ha podido guardar. Inténtalo de nuevo."));
+    }
+  }
+
+  async function importAll() {
+    setError("");
+    setNotice("");
+    try {
+      const r = await importBohaoSuppliers(bohao);
+      setNotice(`${t("Listo")}: ${r.created} ${t("proveedores añadidos")}, ${r.linked} ${t("enlazados")}.`);
     } catch (e) {
       console.error(e);
       setError(t("No se ha podido guardar. Inténtalo de nuevo."));
@@ -98,6 +111,12 @@ export default function MySuppliersPage() {
         </button>
       )}
 
+      {notice && <p className="card bg-green-50 text-base font-semibold text-green-800">{notice}</p>}
+      {bohao.length > 0 && (suppliers ?? []).length < bohao.length && (
+        <button type="button" className="btn-primary w-full py-4 text-lg" onClick={() => void importAll()}>
+          ⇄ {t("Traer proveedores de Bohao")} ({bohao.length})
+        </button>
+      )}
       {bohao.length > 0 && (
         <div className="card space-y-1">
           <label className="label" htmlFor="desde-bohao">
