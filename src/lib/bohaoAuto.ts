@@ -20,7 +20,7 @@ const sent = (): Record<string, number> => {
 };
 
 /** Llamar cuando cambia el albarán o sus líneas. Idempotente y sin lanzar errores. */
-export async function sincronizarConBohao(doc: DeliveryDoc, lines: DocLine[]): Promise<void> {
+export async function sincronizarConBohao(doc: DeliveryDoc, lines: DocLine[], proveedor?: number): Promise<void> {
   try {
     if (lines.length === 0 || !esAlbaranNuevo(doc)) return;
     for (const l of lines) await altaSiProcede(doc, l, l.salePrice ?? null);
@@ -49,7 +49,7 @@ export async function sincronizarConBohao(doc: DeliveryDoc, lines: DocLine[]): P
       iva_rate: rateOf(pricing),
       unit,
       pvp,
-      supplier_id: await resolverProveedor(doc),
+      supplier_id: proveedor ?? (await resolverProveedor(doc)),
     };
     await enqueue(doc.id, options);
     done[doc.id] = firma;
@@ -60,9 +60,9 @@ export async function sincronizarConBohao(doc: DeliveryDoc, lines: DocLine[]): P
 }
 
 /** «Reintentar» tras un error (por ejemplo, proveedor sin enlazar): vuelve a enviar con lo que haya ahora. */
-export async function reintentarEnvio(doc: DeliveryDoc, lines: DocLine[]): Promise<void> {
+export async function reintentarEnvio(doc: DeliveryDoc, lines: DocLine[], proveedor?: number): Promise<void> {
   const done = sent();
   delete done[doc.id];
   localStorage.setItem(SENT_KEY, JSON.stringify(done));
-  await sincronizarConBohao(doc, lines);
+  await sincronizarConBohao(doc, lines, proveedor);
 }

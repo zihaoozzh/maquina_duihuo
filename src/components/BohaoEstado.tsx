@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { type DeliveryDoc, type DocLine } from "../lib/db";
 import { latestJob, loadBohaoSuppliers, type BohaoJob, type BohaoSupplier } from "../lib/bohao";
 import { reintentarEnvio } from "../lib/bohaoAuto";
+import { esAlbaranNuevo } from "../lib/bohaoAlta";
 import { createSupplier, listSuppliers, setBohaoLink } from "../lib/suppliers";
 import { supplierKey } from "../lib/excelMapping";
 import { useCloud } from "../lib/cloud";
@@ -29,7 +30,11 @@ export default function BohaoEstado({ doc, lines }: { doc: DeliveryDoc; lines: D
     void loadBohaoSuppliers().then(setList).catch(() => {});
   }, []);
 
-  if (!session || !job) return null;
+  if (!session) return null;
+  if (!job) {
+    const listo = esAlbaranNuevo(doc) && lines.length > 0 && lines.every((l) => l.checkedAt);
+    return listo ? <div className="rounded-2xl bg-slate-50 p-3 text-sm text-slate-600">{t("Actualizando Bohao…")}</div> : null;
+  }
   const hecho = job.status === "hecho";
   const error = job.status === "error";
   const sinProveedor = error && job.options.supplier_id == null;
@@ -46,7 +51,7 @@ export default function BohaoEstado({ doc, lines }: { doc: DeliveryDoc; lines: D
         }
         if (s) await setBohaoLink(s, { id: p.id, name: p.name || p.nameCn });
       }
-      await reintentarEnvio(doc, lines);
+      await reintentarEnvio(doc, lines, id);
     } finally {
       setBusy(false);
     }
