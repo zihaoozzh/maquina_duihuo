@@ -21,7 +21,7 @@ const sentSet = (): Set<string> => {
 };
 
 /** Solo los albaranes subidos desde que se activó el envío automático (los antiguos ya se metieron a mano en Bohao). */
-export const AUTO_DESDE = Date.parse("2026-12-12T20:30:00Z");
+export const AUTO_DESDE = Date.parse("2026-12-12T20:20:00Z");
 export const esAlbaranNuevo = (doc: DeliveryDoc) => doc.createdAt >= AUTO_DESDE;
 
 /** Proveedor de Bohao (EmpresaID) del albarán: el enlazado en «Mis proveedores» o, si no hay, el que se parece
