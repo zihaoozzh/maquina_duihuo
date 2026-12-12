@@ -199,6 +199,8 @@ export default function DocDetailPage() {
         </div>
       </div>
 
+      <PricingControls value={pricing} onChange={(patch) => void attempt(() => updatePricing(doc.id, patch))} />
+
       <button type="button" className={checking ? "btn-secondary w-full py-5 text-lg" : "btn-primary w-full py-6 text-xl"} onClick={() => setChecking(!checking)}>
         {checking ? (
           t("Terminar de comprobar")
@@ -352,7 +354,6 @@ export default function DocDetailPage() {
               {t("Borrar")}
             </button>
           </div>
-          <PricingControls value={pricing} onChange={(patch) => void attempt(() => updatePricing(doc.id, patch))} />
           <BohaoPanel doc={doc} lines={lines} />
           {(doc.filePath || hasLocalFile) && (
             <button type="button" className="btn-secondary w-full" onClick={openOriginal}>

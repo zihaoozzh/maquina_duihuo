@@ -424,21 +424,19 @@ export default function UploadPage() {
           </span>
         </div>
         <div className="space-y-2">
-          <label className="label text-base">{t("Proveedor")}</label>
-          {(suppliers?.length ?? 0) > 0 && (
-            <select
-              className="input py-3 text-lg"
-              value={suppliers?.find((s) => supplierKey(s.name) === supplierKey(meta.supplier))?.id ?? ""}
-              onChange={(e) => changeSupplier(e.target.value)}
-            >
-              <option value="">{t("Proveedor nuevo")}</option>
-              {suppliers?.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name || t("Sin nombre")}
-                </option>
-              ))}
-            </select>
-          )}
+          <label className="block text-lg font-bold text-slate-700">{t("Proveedor")}</label>
+          <select
+            className="input py-3 text-lg"
+            value={suppliers?.find((s) => supplierKey(s.name) === supplierKey(meta.supplier))?.id ?? ""}
+            onChange={(e) => changeSupplier(e.target.value)}
+          >
+            <option value="">{t("Proveedor nuevo")}</option>
+            {suppliers?.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.name || t("Sin nombre")}
+              </option>
+            ))}
+          </select>
           {!suppliers?.some((s) => supplierKey(s.name) === supplierKey(meta.supplier)) && (
             <input className="input py-3 text-lg" placeholder={t("Nombre del proveedor")} value={meta.supplier} onChange={(e) => setMeta({ ...meta, supplier: e.target.value })} />
           )}
@@ -454,6 +452,7 @@ export default function UploadPage() {
           </div>
         </div>
       </div>
+      <PricingControls value={pricing} onChange={setPricingEdit} />
       {notice && (
         <p className="card flex gap-2 bg-amber-50 text-amber-800 ring-amber-200">
           <Icon name="alert" className="mt-0.5" /> {notice}
@@ -466,7 +465,6 @@ export default function UploadPage() {
       </div>
       <LinesEditor lines={lines} onChange={setLines} pricing={pricing} />
       <MoreOptions open={check?.kind === "mismatch"}>
-        <PricingControls value={pricing} onChange={setPricingEdit} />
         {excelRead && excelChoice && (
           <button type="button" className="btn-secondary w-full" onClick={() => setStep({ kind: "map", excel: excelRead, manual: true })}>
             {t("Cambiar columnas")}
