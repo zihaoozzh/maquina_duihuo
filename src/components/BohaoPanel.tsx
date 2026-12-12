@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db, type DeliveryDoc, type DocLine } from "../lib/db";
-import { approve, costNoIva, enqueue, latestJob, loadMargin, saveMargin, suggestedPvp, lineKey, type BohaoJob, type BohaoStatus } from "../lib/bohao";
+import { approve, costNoIva, enqueue, latestJob, loadBohaoSuppliers, loadMargin, saveMargin, suggestBohaoSuppliers, suggestedPvp, lineKey, type BohaoJob, type BohaoStatus, type BohaoSupplier } from "../lib/bohao";
+import { createSupplier, listSuppliers, setBohaoLink } from "../lib/suppliers";
+import { supplierKey } from "../lib/excelMapping";
 import { pricingOf, rateOf, unitPrice } from "../lib/pricing";
 import { useCloud } from "../lib/cloud";
 import { formatEur, formatQty, parseNumber } from "../lib/num";
@@ -26,6 +28,12 @@ export default function BohaoPanel({ doc, lines }: { doc: DeliveryDoc; lines: Do
   const [job, setJob] = useState<BohaoJob | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [bohaoList, setBohaoList] = useState<BohaoSupplier[]>([]);
+  const [chosen, setChosen] = useState<number | null | undefined>(undefined);
+  const mine = useLiveQuery(listSuppliers, []);
+  const mySupplier = (mine ?? []).find((x) => supplierKey(x.name) === supplierKey(doc.supplier));
+  const supplierId = chosen !== undefined ? chosen : (mySupplier?.bohaoId ?? null);
+  const suggestions = suggestBohaoSuppliers(doc.supplier, bohaoList);
   const catalog = useLiveQuery(() => db.catalog.toArray(), []);
   const byKey = new Map((catalog ?? []).map((p) => [p.key, p]));
   const pricing = pricingOf(doc);
@@ -33,6 +41,24 @@ export default function BohaoPanel({ doc, lines }: { doc: DeliveryDoc; lines: Do
   const ivaRate = rateOf(pricing);
   const unitOf = (l: DocLine) => unitPrice(l, pricing);
   const marginPct = parseNumber(margin);
+
+  useEffect(() => {
+    void loadBohaoSuppliers().then(setBohaoList).catch(() => {});
+  }, []);
+
+  /** Elige el proveedor de Bohao y lo recuerda en «Mis proveedores» para los próximos albaranes. */
+  async function chooseSupplier(id: number | null) {
+    setChosen(id);
+    const p = bohaoList.find((x) => x.id === id);
+    try {
+      if (!supplierKey(doc.supplier)) return;
+      if (!mySupplier && id != null) await createSupplier(doc.supplier);
+      const s = (await listSuppliers()).find((x) => supplierKey(x.name) === supplierKey(doc.supplier));
+      if (s) await setBohaoLink(s, p ? { id: p.id, name: p.name || p.nameCn } : null);
+    } catch (e) {
+      console.error(e);
+    }
+  }
 
   // Estado del último trabajo (se refresca mientras el agente no ha terminado)
   useEffect(() => {
@@ -55,18 +81,19 @@ export default function BohaoPanel({ doc, lines }: { doc: DeliveryDoc; lines: Do
     setBusy(true);
     setError("");
     try {
+      if (bohaoList.length > 0 && supplierId == null) throw new Error(t("Elige primero el proveedor de Bohao."));
       saveMargin(margin);
       const pvp: Record<string, number> = {};
-      for (const [id, v] of Object.entries(pvps)) {
-        const n = parseNumber(v);
-        if (n != null && n > 0) pvp[id] = n;
+      for (const l of lines) {
+        const n = pvps[l.id] !== undefined ? parseNumber(pvps[l.id]) : (l.salePrice ?? null);
+        if (n != null && n > 0) pvp[l.id] = n;
       }
       const unit: Record<string, number> = {};
       for (const l of lines) {
         const u = unitOf(l);
         if (u != null) unit[l.id] = u;
       }
-      await enqueue(doc.id, { update_prices: updatePrices, margin_pct: marginPct, prices_with_iva: withIva, iva_rate: ivaRate, unit, pvp });
+      await enqueue(doc.id, { update_prices: updatePrices, margin_pct: marginPct, prices_with_iva: withIva, iva_rate: ivaRate, unit, supplier_id: supplierId, pvp });
       setJob(await latestJob(doc.id));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -114,6 +141,28 @@ export default function BohaoPanel({ doc, lines }: { doc: DeliveryDoc; lines: Do
 
       {open && (
         <div className="space-y-3">
+          <div>
+            <label className="label" htmlFor="bohao-proveedor">
+              {t("Proveedor en Bohao")}
+            </label>
+            <select id="bohao-proveedor" className="input" value={supplierId ?? ""} onChange={(e) => void chooseSupplier(e.target.value ? Number(e.target.value) : null)}>
+              <option value="">{bohaoList.length ? t("Elige el proveedor") : t("Lista de Bohao aún no disponible")}</option>
+              {bohaoList.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {(p.name || p.nameCn) + " · nº " + p.id}
+                </option>
+              ))}
+            </select>
+            {supplierId == null && suggestions.length > 0 && (
+              <div className="mt-1 flex flex-wrap gap-2 text-sm">
+                {suggestions.map((p) => (
+                  <button key={p.id} type="button" className="font-semibold text-sky-700 underline" onClick={() => void chooseSupplier(p.id)}>
+                    {t("Usar")} {p.name || p.nameCn} (nº {p.id})
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
           <label className="flex items-start gap-2 text-sm">
             <input type="checkbox" className="mt-1" checked={updatePrices} onChange={(e) => setUpdatePrices(e.target.checked)} />
             <span>{t("Actualizar también el coste y el PVP de los productos que ya existen en Bohao")}</span>
@@ -142,7 +191,7 @@ export default function BohaoPanel({ doc, lines }: { doc: DeliveryDoc; lines: Do
                       className="input ml-auto !w-24 !py-1 text-right"
                       inputMode="decimal"
                       placeholder={sug != null ? String(sug) : t("PVP")}
-                      value={pvps[l.id] ?? ""}
+                      value={pvps[l.id] ?? (l.salePrice != null ? String(l.salePrice) : "")}
                       onChange={(e) => setPvps({ ...pvps, [l.id]: e.target.value })}
                     />
                   </div>

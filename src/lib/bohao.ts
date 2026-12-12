@@ -20,6 +20,8 @@ export interface BohaoOptions {
   iva_rate: number;
   /** Precio unitario de cada línea según los ajustes del albarán (descuento aplicado o no); id de línea → precio */
   unit: Record<string, number>;
+  /** Proveedor de Bohao (EmpresaID) con el que se inyecta el albarán */
+  supplier_id: number | null;
   /** PVP escrito a mano por línea (id de línea → PVP) */
   pvp: Record<string, number>;
 }
@@ -91,4 +93,31 @@ export async function enqueue(docId: string, options: BohaoOptions): Promise<voi
 export async function approve(jobId: string): Promise<void> {
   const { error } = await client().from("bohao_queue").update({ status: "aprobado" }).eq("id", jobId).eq("status", "simulado");
   if (error) throw error;
+}
+
+import type { BohaoSupplier } from "./bohaoSuppliers";
+export { suggestBohaoSuppliers, type BohaoSupplier } from "./bohaoSuppliers";
+
+const SUPPLIERS_KEY = "bohao-suppliers";
+
+/** Lista de proveedores de Bohao: la baja de la base de datos compartida y se guarda una copia en el móvil. */
+export async function loadBohaoSuppliers(): Promise<BohaoSupplier[]> {
+  const cached = (): BohaoSupplier[] => {
+    try {
+      return JSON.parse(localStorage.getItem(SUPPLIERS_KEY) ?? "[]") as BohaoSupplier[];
+    } catch {
+      return [];
+    }
+  };
+  const c = getClient();
+  if (!c) return cached();
+  const { data, error } = await c.from("meta").select("value").eq("key", "bohao_proveedores").limit(1);
+  if (error || !data?.length) return cached();
+  const list = ((data[0].value as { list?: BohaoSupplier[] } | null)?.list ?? []).filter((p) => typeof p.id === "number");
+  try {
+    localStorage.setItem(SUPPLIERS_KEY, JSON.stringify(list));
+  } catch {
+    /* ignorar */
+  }
+  return list;
 }

@@ -129,12 +129,41 @@ def pvp_propuesto(l, opciones, existente=False):
     return None, "sin PVP"
 
 
+def proximo_documento(cur, fecha):
+    """Numero que tendria el albaran de proveedor (AAAAMM + orden de 6 cifras), sin reservarlo."""
+    from datetime import date as _d
+    try:
+        f = _d.fromisoformat(str(fecha)[:10])
+    except ValueError:
+        f = _d.today()
+    mes = "%04d%02d" % (f.year, f.month)
+    cur.execute("SELECT No FROM documentono WHERE DocumentoTipo='albaranproveedor' AND ID=PERIOD_DIFF(%s,'000000')", (mes,))
+    r = cur.fetchone()
+    if r and r["No"] > 0:
+        orden = int(r["No"]) + 1
+    else:
+        cur.execute("SELECT MAX(DocumentoNo) AS m FROM albaranproveedor WHERE DATE_FORMAT(Fecha,'%%Y%%m')=%s", (mes,))
+        m = cur.fetchone()["m"]
+        orden = int(str(m)[6:]) + 1 if m and str(m)[:6] == mes else 1
+    return {"numero": int(mes) * 1000000 + orden, "fecha": f.isoformat()}
+
+
 def simular(con, albaran):
     opciones = albaran.get("options") or {}
     actualizar_precios = bool(opciones.get("update_prices"))
     informe = {"proveedor": None, "lineas": [], "avisos": [], "resumen": {}}
     with con.cursor() as cur:
-        provs = buscar_proveedor(cur, albaran.get("supplier"))
+        sid = opciones.get("supplier_id")
+        if sid not in (None, ""):
+            cur.execute("SELECT EmpresaID, NombreES, NombreCN, Bloqueado FROM proveedor WHERE EmpresaID=%s", (int(sid),))
+            provs = cur.fetchall()
+            if not provs:
+                informe["avisos"].append("El proveedor elegido (n.º %s) ya no existe en Bohao." % sid)
+            elif provs[0].get("Bloqueado"):
+                informe["avisos"].append("El proveedor de Bohao n.º %s esta BLOQUEADO." % sid)
+        else:
+            provs = buscar_proveedor(cur, albaran.get("supplier"))
+        informe["documento"] = proximo_documento(cur, albaran.get("date"))
         if not provs:
             informe["proveedor"] = {"estado": "NO ENCONTRADO", "nombre": albaran.get("supplier")}
             informe["avisos"].append("El proveedor no existe en Bohao: hay que elegir uno o crearlo antes de guardar el albaran.")
@@ -201,7 +230,8 @@ def simular(con, albaran):
 def texto(informe, albaran):
     o = ["SIMULACION (no se ha escrito nada en Bohao)",
          "Albaran: %s %s %s" % (albaran.get("supplier", ""), albaran.get("number", ""), albaran.get("date", "")),
-         "Proveedor en Bohao: %s" % json.dumps(informe["proveedor"], ensure_ascii=False), ""]
+         "Proveedor en Bohao: %s" % json.dumps(informe["proveedor"], ensure_ascii=False),
+         "N.o de albaran de proveedor que se crearia: %s" % informe.get("documento", {}).get("numero"), ""]
     r = informe["resumen"]
     o.append("Resumen: %d lineas | %d productos NUEVOS | %d existentes | %d con cambio de precio | %d omitidas | actualizar precios: %s" % (
         r["lineas"], r["productos_nuevos"], r["productos_existentes"], r["con_cambio_de_precio"], r["omitidas"], "SI" if r["actualizar_precios"] else "NO"))
