@@ -36,6 +36,22 @@ export default function MySuppliersPage() {
     }
   }
 
+  /** Crea un proveedor de la tienda a partir de uno de Bohao (mismo nombre) y los enlaza. */
+  async function addFromBohao(id: number) {
+    const p = bohao.find((x) => x.id === id);
+    const name = (p?.name || p?.nameCn || "").trim();
+    if (!p || !name) return;
+    setError("");
+    try {
+      if (!exists(name)) await createSupplier(name);
+      const s = (await listSuppliers()).find((x) => supplierKey(x.name) === supplierKey(name));
+      if (s) await setBohaoLink(s, { id: p.id, name });
+    } catch (e) {
+      console.error(e);
+      setError(t("No se ha podido guardar. Inténtalo de nuevo."));
+    }
+  }
+
   async function rename(s: Supplier, value: string) {
     setError("");
     if (exists(value, s.id)) return setError(t("Ese proveedor ya está en la lista."));
@@ -80,6 +96,24 @@ export default function MySuppliersPage() {
         <button type="button" className="btn-primary w-full py-4 text-lg" onClick={() => setAdding(true)}>
           {t("Añadir proveedor")}
         </button>
+      )}
+
+      {bohao.length > 0 && (
+        <div className="card space-y-1">
+          <label className="label" htmlFor="desde-bohao">
+            {t("Añadir desde Bohao")}
+          </label>
+          <select id="desde-bohao" className="input" value="" onChange={(e) => e.target.value && void addFromBohao(Number(e.target.value))}>
+            <option value="">{t("Elige un proveedor de Bohao")}</option>
+            {bohao
+              .filter((p) => !(suppliers ?? []).some((s) => s.bohaoId === p.id))
+              .map((p) => (
+                <option key={p.id} value={p.id}>
+                  {(p.name || p.nameCn) + " · nº " + p.id}
+                </option>
+              ))}
+          </select>
+        </div>
       )}
 
       {suppliers === undefined ? (
