@@ -54,6 +54,8 @@ export interface DocLine {
    *  Si es 0, al subir la línea no se tocan esos dos campos en el servidor, para no pisar
    *  lo que otro móvil haya comprobado mientras tanto. */
   checkDirty?: number;
+  /** Precio de venta (PVP, con IVA) escrito al comprobar; null/undefined = vacío */
+  salePrice?: number | null;
   dirty?: number;
   rev?: number;
 }
@@ -286,8 +288,9 @@ export async function mergeDocuments(ids: string[]): Promise<string> {
 }
 
 /** 对货: guarda la cantidad que ha llegado y marca la línea como comprobada (o la desmarca con null). */
-export async function checkLine(lineId: string, received: number | null, by = ""): Promise<void> {
+export async function checkLine(lineId: string, received: number | null, by = "", salePrice?: number | null): Promise<void> {
   await db.lines.update(lineId, {
+    ...(salePrice !== undefined ? { salePrice } : {}),
     received: received == null ? 0 : Math.max(0, received),
     checkedAt: received == null ? null : Date.now(),
     checkedBy: received == null ? null : by.trim() || null,
@@ -348,10 +351,10 @@ export async function updateDocument(
   notifyLocalChange();
 }
 
-const LINE_DATA_FIELDS = ["pos", "key", "ean", "ref", "description", "qty", "price", "discount", "total"] as const;
+const LINE_DATA_FIELDS = ["pos", "key", "ean", "ref", "description", "qty", "price", "discount", "total", "salePrice"] as const;
 
 /** ¿Ha cambiado algo de la línea (sin contar lo comprobado en 对货)? */
-function lineDataChanged(prev: DocLine, next: Pick<DocLine, (typeof LINE_DATA_FIELDS)[number]>): boolean {
+function lineDataChanged(prev: DocLine, next: Partial<Pick<DocLine, (typeof LINE_DATA_FIELDS)[number]>>): boolean {
   return LINE_DATA_FIELDS.some((f) => (prev[f] ?? null) !== (next[f] ?? null));
 }
 

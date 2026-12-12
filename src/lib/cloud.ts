@@ -5,6 +5,7 @@
  */
 import { createClient, type SupabaseClient, type Session } from "@supabase/supabase-js";
 import { useSyncExternalStore } from "react";
+import { readStoredSession } from "./authSession";
 import { deviceName, getDeviceId, interpretRegistration, lastKnownStatus, rememberStatus, type DeviceCheck } from "./device";
 
 export interface CloudConfig {
@@ -32,11 +33,13 @@ let session: Session | null = null;
 const listeners = new Set<() => void>();
 /** ¿Este dispositivo está entre los permitidos de la cuenta? (límite de dispositivos) */
 let device: DeviceCheck = { status: "pendiente", others: [] };
+/** false mientras se comprueba si hay una sesión guardada (arranque) */
+let loaded = false;
 const emit = () => {
-  snapshot = { config, session, device };
+  snapshot = { config, session, device, loaded };
   listeners.forEach((f) => f());
 };
-let snapshot: { config: CloudConfig; session: Session | null; device: DeviceCheck } = { config, session, device };
+let snapshot: { config: CloudConfig; session: Session | null; device: DeviceCheck; loaded: boolean } = { config, session, device, loaded };
 
 let checking: Promise<void> | null = null;
 /** Registra este dispositivo en la cuenta (al iniciar sesión y al volver a la app) */
@@ -77,7 +80,34 @@ function makeClient() {
   });
   session = null;
   if (client) {
-    client.auth.getSession().then(({ data }) => setSession(data.session));
+    const STORAGE_KEY = "tienda-auth";
+    const finish = (s: Session | null) => {
+      loaded = true;
+      setSession(s);
+    };
+    client.auth
+      .getSession()
+      .then(({ data }) => {
+        if (data.session) return finish(data.session);
+        // Sin internet no se puede renovar el token y getSession no devuelve nada, pero la sesión sigue guardada
+        // (si el servidor la hubiera rechazado, Supabase la habría borrado). Se abre con los datos locales.
+        let raw: string | null = null;
+        try {
+          raw = localStorage.getItem(STORAGE_KEY);
+        } catch {
+          /* ignorar */
+        }
+        finish(readStoredSession(raw) as Session | null);
+      })
+      .catch(() => {
+        let raw: string | null = null;
+        try {
+          raw = localStorage.getItem(STORAGE_KEY);
+        } catch {
+          /* ignorar */
+        }
+        finish(readStoredSession(raw) as Session | null);
+      });
     // La sesión solo se cierra con "Cerrar sesión" (SIGNED_OUT); cualquier otro evento
     // (refresco de token, falta de red al arrancar...) no debe sacar al usuario.
     client.auth.onAuthStateChange((event, s) => {

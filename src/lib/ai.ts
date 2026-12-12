@@ -16,33 +16,18 @@ import { getClient, isReady } from "./cloud";
 import { columnCount, type ExcelMapping, type MapField, type Sheet } from "./excelMapping";
 import { parseNumber } from "./num";
 
-const SETTING = "ia-activada";
 /** Filas que se mandan de un Excel (títulos + unas pocas líneas + algo del pie) */
 const HEAD_ROWS = 40;
 const TAIL_ROWS = 8;
 /** Lo más grande que se manda (PDF o foto ya reducida) */
 export const MAX_AI_BYTES = 9 * 1024 * 1024;
 
-const read = (k: string) => {
-  try {
-    return localStorage.getItem(k);
-  } catch {
-    return null;
-  }
-};
-const write = (k: string, v: string) => {
-  try {
-    localStorage.setItem(k, v);
-  } catch {
-    /* ignorar */
-  }
-};
-
-/** Interruptor de Ajustes (activado salvo que la persona lo apague) */
-export const aiSettingOn = () => read(SETTING) !== "0";
-export const setAiSetting = (on: boolean) => write(SETTING, on ? "1" : "0");
-/** Se puede usar la IA ahora mismo (activada, con sesión de la tienda y con internet) */
-export const aiAvailable = () => aiSettingOn() && isReady() && (typeof navigator === "undefined" || navigator.onLine !== false);
+/**
+ * Se puede intentar la IA ahora mismo (con sesión de la tienda y con internet). No hay interruptor en
+ * la tienda: lo que incluye cada cuenta (IA para fotos y lecturas al mes) lo decide el administrador
+ * y lo comprueba el servidor.
+ */
+export const aiAvailable = () => isReady() && (typeof navigator === "undefined" || navigator.onLine !== false);
 
 /** Llamada a la función de Supabase. Se puede cambiar en las pruebas automáticas. */
 export type AiCaller = (body: Record<string, unknown>) => Promise<unknown>;

@@ -1,0 +1,120 @@
+/**
+ * «Mis proveedores»: la lista sencilla de nombres de proveedor de la tienda, para que coincidan con
+ * los que tiene en Bohao. Solo nombres: las columnas, el IVA y las plantillas están en administración.
+ */
+import { useState } from "react";
+import { useLiveQuery } from "dexie-react-hooks";
+import { createSupplier, listSuppliers, updateSupplier, type Supplier } from "../lib/suppliers";
+import { supplierKey } from "../lib/excelMapping";
+import { t } from "../lib/i18n";
+import PageTitle from "../components/PageTitle";
+
+export default function MySuppliersPage() {
+  const suppliers = useLiveQuery(listSuppliers, []);
+  const [adding, setAdding] = useState(false);
+  const [name, setName] = useState("");
+  const [editing, setEditing] = useState<{ id: string; value: string } | null>(null);
+  const [error, setError] = useState("");
+
+  const exists = (n: string, exceptId?: string) => (suppliers ?? []).some((s) => s.id !== exceptId && supplierKey(s.name) === supplierKey(n));
+
+  async function add() {
+    setError("");
+    if (exists(name)) return setError(t("Ese proveedor ya está en la lista."));
+    try {
+      await createSupplier(name);
+      setName("");
+      setAdding(false);
+    } catch (e) {
+      console.error(e);
+      setError(t("No se ha podido guardar. Inténtalo de nuevo."));
+    }
+  }
+
+  async function rename(s: Supplier, value: string) {
+    setError("");
+    if (exists(value, s.id)) return setError(t("Ese proveedor ya está en la lista."));
+    if (!window.confirm(`${t("¿Cambiar el nombre de este proveedor?")}\n${s.name} → ${value.trim()}`)) return;
+    try {
+      await updateSupplier(s, { name: value });
+      setEditing(null);
+    } catch (e) {
+      console.error(e);
+      setError(t("No se ha podido guardar. Inténtalo de nuevo."));
+    }
+  }
+
+  return (
+    <div className="space-y-4">
+      <PageTitle>{t("Mis proveedores")}</PageTitle>
+      <p className="px-1 text-base text-slate-600">{t("Escribe los proveedores con el mismo nombre que tienen en Bohao. Esta lista sale al elegir el proveedor de cada albarán.")}</p>
+      {error && <p className="card bg-red-50 text-base font-semibold text-red-700 ring-red-200">{error}</p>}
+
+      {adding ? (
+        <form
+          className="card space-y-3"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void add();
+          }}
+        >
+          <label className="label" htmlFor="nuevo-proveedor">
+            {t("Nombre del proveedor")}
+          </label>
+          <input id="nuevo-proveedor" className="input py-3 text-lg" value={name} onChange={(e) => setName(e.target.value)} autoFocus />
+          <div className="flex gap-2">
+            <button type="button" className="btn-secondary flex-1" onClick={() => setAdding(false)}>
+              {t("Cancelar")}
+            </button>
+            <button type="submit" className="btn-primary flex-[2]" disabled={!name.trim()}>
+              {t("Guardar")}
+            </button>
+          </div>
+        </form>
+      ) : (
+        <button type="button" className="btn-primary w-full py-4 text-lg" onClick={() => setAdding(true)}>
+          {t("Añadir proveedor")}
+        </button>
+      )}
+
+      {suppliers === undefined ? (
+        <div className="card text-slate-600">…</div>
+      ) : suppliers.length === 0 ? (
+        <p className="card text-center text-base text-slate-600">{t("Todavía no hay proveedores. Pulsa «Añadir proveedor».")}</p>
+      ) : (
+        <ul className="space-y-2">
+          {suppliers.map((s) => (
+            <li key={s.id} className="card space-y-2">
+              {editing?.id === s.id ? (
+                <form
+                  className="space-y-2"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    void rename(s, editing.value);
+                  }}
+                >
+                  <input className="input py-3 text-lg" aria-label={t("Nombre del proveedor")} value={editing.value} onChange={(e) => setEditing({ id: s.id, value: e.target.value })} autoFocus />
+                  <div className="flex gap-2">
+                    <button type="button" className="btn-secondary flex-1" onClick={() => setEditing(null)}>
+                      {t("Cancelar")}
+                    </button>
+                    <button type="submit" className="btn-primary flex-[2]" disabled={!editing.value.trim() || editing.value.trim() === s.name}>
+                      {t("Guardar")}
+                    </button>
+                  </div>
+                </form>
+              ) : (
+                <div className="flex items-center justify-between gap-3">
+                  <span className="min-w-0 flex-1 text-lg font-bold">{s.name || t("Sin nombre")}</span>
+                  <button type="button" className="btn-secondary shrink-0" onClick={() => setEditing({ id: s.id, value: s.name })}>
+                    {t("Cambiar nombre")}
+                  </button>
+                </div>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}

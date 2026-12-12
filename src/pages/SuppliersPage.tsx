@@ -77,7 +77,7 @@ export default function SuppliersPage() {
           {suppliers.map((s) => (
             <li key={s.id}>
               <Link to={`/proveedores/${encodeURIComponent(s.id)}`} className="card flex items-center gap-3 transition active:scale-[0.99]">
-                <span className="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-blue-50 text-[var(--brand)]">
+                <span className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-blue-50 text-[var(--brand)]">
                   <Icon name="truck" className="h-6 w-6" />
                 </span>
                 <span className="min-w-0 flex-1">
@@ -86,7 +86,7 @@ export default function SuppliersPage() {
                     {s.excel && <span className="chip bg-emerald-50 text-emerald-800">Excel</span>}
                     {s.doc && <span className="chip bg-violet-50 text-violet-800">{t("PDF / foto")}</span>}
                     <span>
-                      {s.docCount} {t("albaranes")}
+                      {s.docCount} {s.docCount === 1 ? t("albarán") : t("albaranes")}
                     </span>
                     <span>· {new Date(s.updatedAt).toLocaleDateString()}</span>
                   </span>

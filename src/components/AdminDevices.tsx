@@ -9,13 +9,17 @@ export default function AdminDevices() {
   const [error, setError] = useState("");
   const [filter, setFilter] = useState("");
   const [confirm, setConfirm] = useState<string | null>(null);
+  // Valores pendientes de guardar (así un toque sin querer no cambia nada)
+  const [draft, setDraft] = useState<Record<string, number>>({});
+  const [draftAi, setDraftAi] = useState<Record<string, number>>({});
 
   async function load() {
     try {
       setError("");
       setAccounts(await listAccounts());
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      console.error(e);
+      setError(t("No se ha podido guardar. Inténtalo de nuevo."));
     }
   }
   useEffect(() => {
@@ -26,8 +30,11 @@ export default function AdminDevices() {
     try {
       await action();
       await load();
+      return true;
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      console.error(e);
+      setError(t("No se ha podido guardar. Inténtalo de nuevo."));
+      return false;
     }
   }
 
@@ -45,28 +52,44 @@ export default function AdminDevices() {
       <input className="input" placeholder={t("Buscar email")} value={filter} onChange={(e) => setFilter(e.target.value)} />
       {error && <p className="text-sm font-semibold text-red-700">{t(error)}</p>}
       {accounts === null ? (
-        <p className="text-slate-500">…</p>
+        <p className="text-slate-600">…</p>
       ) : (
         <ul className="space-y-3">
           {shown.map((a) => {
             const used = usedSlots(a);
+            const limit = draft[a.userId] ?? a.limit;
+            const aiLimit = draftAi[a.userId] ?? a.photoAi?.limit ?? 0;
             return (
-              <li key={a.userId} className="space-y-2 rounded-xl border border-slate-200 p-3">
+              <li key={a.userId} className="space-y-2 rounded-2xl border border-slate-200 p-3">
                 <div className="flex items-center justify-between gap-2">
                   <span className="min-w-0 truncate font-semibold">{a.email || a.userId}</span>
                   <span className={`chip shrink-0 ${used >= a.limit ? "bg-amber-50 text-amber-800" : "bg-emerald-50 text-emerald-800"}`}>
                     {used} / {a.limit}
                   </span>
                 </div>
-                <div className="flex items-center gap-2 text-sm">
-                  <span className="text-slate-500">{t("Dispositivos permitidos")}</span>
-                  <button type="button" className="btn-secondary px-3 py-1" aria-label="−" disabled={a.limit <= 0} onClick={() => void run(() => setDeviceLimit(a.userId, a.limit - 1))}>
+                <p className="text-base font-bold">{t("Lo que incluye la suscripción de esta tienda")}</p>
+                <div className="flex flex-wrap items-center gap-2 text-sm">
+                  <span className="text-slate-600">{t("Dispositivos permitidos")}</span>
+                  <button type="button" className="btn-secondary px-4" aria-label="−" disabled={limit <= 0} onClick={() => setDraft({ ...draft, [a.userId]: limit - 1 })}>
                     −
                   </button>
-                  <b className="w-6 text-center">{a.limit}</b>
-                  <button type="button" className="btn-secondary px-3 py-1" aria-label="+" onClick={() => void run(() => setDeviceLimit(a.userId, a.limit + 1))}>
+                  <b className="w-6 text-center">{limit}</b>
+                  <button type="button" className="btn-secondary px-4" aria-label="+" onClick={() => setDraft({ ...draft, [a.userId]: limit + 1 })}>
                     +
                   </button>
+                  {limit !== a.limit && (
+                    <button
+                      type="button"
+                      className="btn-primary px-4"
+                      onClick={() =>
+                        void run(() => setDeviceLimit(a.userId, limit)).then((ok) => {
+                          if (ok) setDraft(({ [a.userId]: _x, ...rest }) => (void _x, rest));
+                        })
+                      }
+                    >
+                      {t("Guardar cambios")}
+                    </button>
+                  )}
                 </div>
                 {a.photoAi && (
                   <div className="space-y-1.5 rounded-lg bg-violet-50 p-2 text-sm">
@@ -88,23 +111,36 @@ export default function AdminDevices() {
                     {a.photoAi.enabled && (
                       <div className="flex flex-wrap items-center gap-2">
                         <span className="text-violet-800">{t("Lecturas al mes")}</span>
-                        <button type="button" className="btn-secondary px-3 py-1" aria-label="−50" disabled={a.photoAi.limit <= 0} onClick={() => void run(() => setPhotoAi(a.userId, true, a.photoAi!.limit - 50))}>
+                        <button type="button" className="btn-secondary px-4" aria-label="−50" disabled={aiLimit <= 0} onClick={() => setDraftAi({ ...draftAi, [a.userId]: Math.max(0, aiLimit - 50) })}>
                           −
                         </button>
-                        <b className="w-10 text-center">{a.photoAi.limit}</b>
-                        <button type="button" className="btn-secondary px-3 py-1" aria-label="+50" onClick={() => void run(() => setPhotoAi(a.userId, true, a.photoAi!.limit + 50))}>
+                        <b className="w-10 text-center">{aiLimit}</b>
+                        <button type="button" className="btn-secondary px-4" aria-label="+50" onClick={() => setDraftAi({ ...draftAi, [a.userId]: aiLimit + 50 })}>
                           +
                         </button>
+                        {aiLimit !== a.photoAi.limit && (
+                          <button
+                            type="button"
+                            className="btn-primary px-4"
+                            onClick={() =>
+                              void run(() => setPhotoAi(a.userId, true, aiLimit)).then((ok) => {
+                                if (ok) setDraftAi(({ [a.userId]: _x, ...rest }) => (void _x, rest));
+                              })
+                            }
+                          >
+                            {t("Guardar cambios")}
+                          </button>
+                        )}
                       </div>
                     )}
-                    <p className="text-xs text-violet-800">
+                    <p className="text-sm text-violet-800">
                       {t("Usadas este mes")}: <b>{a.photoAi.used}</b>
                       {a.photoAi.enabled ? ` / ${a.photoAi.limit}` : ""}
                     </p>
                   </div>
                 )}
                 {a.devices.length === 0 ? (
-                  <p className="text-xs text-slate-500">{t("Ningún dispositivo todavía.")}</p>
+                  <p className="text-sm text-slate-600">{t("Ningún dispositivo todavía.")}</p>
                 ) : (
                   <ul className="divide-y divide-slate-100 text-sm">
                     {a.devices.map((d) => (
@@ -114,21 +150,21 @@ export default function AdminDevices() {
                             {d.kind === "agente" && !/bohao/i.test(d.name) ? `${t("Agente Bohao")} · ` : ""}
                             {d.name || t("Sin nombre")}
                           </span>
-                          <span className="block text-xs text-slate-500">
+                          <span className="block text-sm text-slate-600">
                             {t("Última vez")}: {new Date(d.seen).toLocaleString()}
                           </span>
                         </span>
                         {confirm === d.id ? (
-                          <span className="flex shrink-0 gap-2">
-                            <button type="button" className="font-semibold text-red-700" onClick={() => void run(() => removeDevice(d.id)).then(() => setConfirm(null))}>
+                          <span className="flex shrink-0 gap-1">
+                            <button type="button" className="min-h-11 px-3 font-semibold text-red-700" onClick={() => void run(() => removeDevice(d.id)).then(() => setConfirm(null))}>
                               {t("Sí, quitar")}
                             </button>
-                            <button type="button" className="text-slate-500" onClick={() => setConfirm(null)}>
+                            <button type="button" className="min-h-11 px-3 text-slate-600" onClick={() => setConfirm(null)}>
                               {t("Cancelar")}
                             </button>
                           </span>
                         ) : (
-                          <button type="button" className="shrink-0 font-semibold text-[var(--brand)]" onClick={() => setConfirm(d.id)}>
+                          <button type="button" className="min-h-11 shrink-0 px-3 font-semibold text-[var(--brand)]" onClick={() => setConfirm(d.id)}>
                             {t("Quitar")}
                           </button>
                         )}

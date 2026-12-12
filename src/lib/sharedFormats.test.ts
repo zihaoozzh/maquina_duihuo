@@ -18,7 +18,7 @@ const { setAiCaller } = await import("./ai");
 const { prepareExcel, prepareAiDocument } = await import("./importer");
 const { saveMapping } = await import("./mappings");
 const { applyMapping } = await import("./excelMapping");
-const { shareablePart, setSharedSetting } = await import("./sharedFormats");
+const { shareablePart } = await import("./sharedFormats");
 const { db } = await import("./db");
 
 const raro = [
@@ -43,7 +43,6 @@ beforeEach(async () => {
   calls.length = 0;
   online = true;
   aiCalls = 0;
-  setSharedSetting(true);
   await db.mappings.clear();
   setAiCaller(async () => {
     aiCalls++;
@@ -72,6 +71,14 @@ describe("Catálogo común de proveedores", () => {
     expect(read.mapping.columns.qty).toBe(2);
   });
 
+  it("un proveedor creado a mano (sin columnas) no impide usar el formato común de otras tiendas", async () => {
+    const manual = { id: "p:alias propio", name: "Mi alias", keys: ["p:alias propio"], excel: { key: "p:alias propio", supplier: "Mi alias", mapping: { sheet: "", headerRow: -1, columns: {}, pricesWithIva: false, ivaRate: 21, ivaMode: "auto" as const }, updatedAt: 1 }, updatedAt: 1, docCount: 0 };
+    const read = await prepareExcel([{ name: "Hoja1", matrix: raro }], { useAi: true, supplier: manual, findShared: async () => [common] });
+    expect(aiCalls).toBe(0);
+    expect(read.source).toBe("comun");
+    expect(read.meta.supplier).toBe("Mi alias");
+  });
+
   it("un formato común que no cuadra con el archivo no se usa", async () => {
     const malo = { ...common, mapping: { ...common.mapping, columns: { description: 1, qty: 2, price: 3 } } };
     const read = await prepareExcel([{ name: "Hoja1", matrix: raro }], { useAi: false, findShared: async () => [malo] });
@@ -97,11 +104,8 @@ describe("Catálogo común de proveedores", () => {
     expect(calls[0].args).toEqual({ p_id: "f1", p_voto: -1 });
   });
 
-  it("con el interruptor apagado o sin sesión no se comparte nada", async () => {
-    setSharedSetting(false);
-    await saveMapping(raro, common.mapping, "Yiwu");
+  it("sin sesión no se comparte nada", async () => {
     online = false;
-    setSharedSetting(true);
     await saveMapping(raro, common.mapping, "Yiwu");
     await new Promise((r) => setTimeout(r, 0));
     expect(calls).toEqual([]);

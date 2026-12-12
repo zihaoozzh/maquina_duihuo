@@ -4,9 +4,11 @@ import { Route, Routes, useLocation } from "react-router-dom";
 import Layout from "./components/Layout";
 import ErrorBoundary from "./components/ErrorBoundary";
 import HomePage from "./pages/HomePage";
-import { useLang } from "./lib/i18n";
+import { t, useLang } from "./lib/i18n";
 import { useCloud } from "./lib/cloud";
 import DeviceBlocked from "./components/DeviceBlocked";
+import AdminOnly from "./components/AdminOnly";
+import LoginPage from "./pages/LoginPage";
 
 const ScanPage = lazy(() => import("./pages/ScanPage"));
 const UploadPage = lazy(() => import("./pages/UploadPage"));
@@ -15,6 +17,7 @@ const DocDetailPage = lazy(() => import("./pages/DocDetailPage"));
 const CatalogPage = lazy(() => import("./pages/CatalogPage"));
 const SettingsPage = lazy(() => import("./pages/SettingsPage"));
 const SuppliersPage = lazy(() => import("./pages/SuppliersPage"));
+const MySuppliersPage = lazy(() => import("./pages/MySuppliersPage"));
 const SupplierPage = lazy(() => import("./pages/SupplierPage"));
 const AdminPage = lazy(() => import("./pages/AdminPage"));
 const PhotoPage = lazy(() => import("./pages/PhotoPage"));
@@ -22,13 +25,17 @@ const PhotoPage = lazy(() => import("./pages/PhotoPage"));
 /** Al cambiar de pantalla se vuelve arriba (si no, el albarán se abría a mitad de la lista de la pantalla anterior). */
 function ScrollToTop() {
   const { pathname } = useLocation();
-  useEffect(() => window.scrollTo(0, 0), [pathname]);
+  useEffect(() => { window.scrollTo(0, 0); }, [pathname]);
   return null;
 }
 
 export default function App() {
   useLang(); // volver a pintar al cambiar de idioma
-  const { session, device } = useCloud();
+  const { session, device, loaded } = useCloud();
+  // Arranque: se mira si hay una sesión guardada (sin parpadear el inicio de sesión)
+  if (!loaded) return <div className="grid min-h-dvh place-items-center text-xl font-semibold text-slate-600">{t("Cargando…")}</div>;
+  // Lo primero es iniciar sesión: sin sesión no se puede usar ninguna otra pantalla
+  if (!session) return <LoginPage />;
   if (session && device.status === "bloqueado")
     return (
       <Layout>
@@ -48,8 +55,9 @@ export default function App() {
           <Route path="/albaranes" element={<DocsPage />} />
           <Route path="/albaranes/:id" element={<DocDetailPage />} />
           <Route path="/productos" element={<CatalogPage />} />
-          <Route path="/proveedores" element={<SuppliersPage />} />
-          <Route path="/proveedores/:id" element={<SupplierPage />} />
+          <Route path="/mis-proveedores" element={<MySuppliersPage />} />
+          <Route path="/proveedores" element={<AdminOnly><SuppliersPage /></AdminOnly>} />
+          <Route path="/proveedores/:id" element={<AdminOnly><SupplierPage /></AdminOnly>} />
           <Route path="/ajustes" element={<SettingsPage />} />
           <Route path="/admin" element={<AdminPage />} />
           <Route path="*" element={<HomePage />} />

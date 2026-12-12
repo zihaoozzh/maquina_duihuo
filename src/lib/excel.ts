@@ -46,9 +46,36 @@ export function sheetMatrix(sheet: XLSX.WorkSheet): string[][] {
   return out;
 }
 
+/** ¿Son bytes de un libro de Excel (zip de .xlsx/.ods u OLE de .xls)? Si no, es texto (CSV). */
+function isBinaryWorkbook(b: Uint8Array): boolean {
+  const zip = b[0] === 0x50 && b[1] === 0x4b;
+  const ole = b[0] === 0xd0 && b[1] === 0xcf && b[2] === 0x11 && b[3] === 0xe0;
+  return zip || ole;
+}
+
+/**
+ * Texto de un CSV: UTF-8 (sin BOM) y, si no es UTF-8 válido, windows-1252 (Excel en español).
+ * Si no, las tildes y la ñ salen rotas («AlbarÃ¡n»).
+ */
+export function decodeCsv(b: Uint8Array): string {
+  const start = b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf ? 3 : 0;
+  const body = b.subarray(start);
+  try {
+    return new TextDecoder("utf-8", { fatal: true }).decode(body);
+  } catch {
+    return new TextDecoder("windows-1252").decode(body);
+  }
+}
+
+function readWorkbook(data: ArrayBuffer, cellStyles: boolean): XLSX.WorkBook {
+  const bytes = new Uint8Array(data);
+  if (!isBinaryWorkbook(bytes)) return XLSX.read(decodeCsv(bytes), { type: "string", cellStyles });
+  return XLSX.read(data, { type: "array", cellStyles });
+}
+
 /** Devuelve cada hoja como filas de celdas (x0 = índice de columna). */
 export function readSpreadsheet(data: ArrayBuffer): { name: string; rows: Row[] }[] {
-  const wb = XLSX.read(data, { type: "array", cellStyles: true });
+  const wb = readWorkbook(data, true);
   return wb.SheetNames.map((name) => ({
     name,
     rows: sheetMatrix(wb.Sheets[name]).filter((r) => r.some((c) => c)).map((r) =>
@@ -60,7 +87,7 @@ export function readSpreadsheet(data: ArrayBuffer): { name: string; rows: Row[] 
 /** Todas las hojas como matriz de texto (para elegir columnas al importar un albarán). */
 export function readSheets(data: ArrayBuffer): { name: string; matrix: string[][] }[] {
   // cellStyles: para saber qué filas y columnas están ocultas
-  const wb = XLSX.read(data, { type: "array", cellStyles: true });
+  const wb = readWorkbook(data, true);
   // Hojas ocultas fuera (suelen ser tablas auxiliares del proveedor)
   const hidden = new Set((wb.Workbook?.Sheets ?? []).filter((s) => s.Hidden).map((s) => s.name));
   return wb.SheetNames.filter((name) => !hidden.has(name))
@@ -70,7 +97,7 @@ export function readSheets(data: ArrayBuffer): { name: string; matrix: string[][
 
 /** Matriz de texto de la primera hoja con datos. */
 export function readMatrix(data: ArrayBuffer): string[][] {
-  const wb = XLSX.read(data, { type: "array" });
+  const wb = readWorkbook(data, false);
   for (const name of wb.SheetNames) {
     const m = sheetMatrix(wb.Sheets[name]).filter((r) => r.some((c) => c));
     if (m.length > 0) return m;

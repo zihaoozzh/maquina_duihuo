@@ -27,6 +27,7 @@ function lineRow(l: DocLine, pricing: Pricing) {
     [t("Diferencia")]: diff,
     [t("Comprobado")]: l.checkedAt ? new Date(l.checkedAt).toLocaleString() : "",
     [t("Comprobado por")]: l.checkedBy ?? "",
+    [t("Precio de venta")]: l.salePrice ?? null,
   };
 }
 

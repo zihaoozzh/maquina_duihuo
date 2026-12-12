@@ -10,6 +10,7 @@ import { useCloud } from "../lib/cloud";
 import { t } from "../lib/i18n";
 import { setPendingPhotos } from "../lib/pendingPhotos";
 import Icon from "../components/Icon";
+import PageTitle from "../components/PageTitle";
 
 export default function PhotoPage() {
   const navigate = useNavigate();
@@ -42,12 +43,13 @@ export default function PhotoPage() {
 
   return (
     <div className="space-y-4">
-      <p className="px-1 text-sm text-slate-500">
+      <PageTitle>{t("Foto de albarán")}</PageTitle>
+      <p className="px-1 text-base text-slate-600">
         {t("Para los proveedores que solo dan el albarán en papel. Haz una foto de cada página, bien recta y con luz.")}
       </p>
 
       {status && status.enabled && !noReadsLeft && (
-        <p className="flex items-center gap-2 rounded-xl bg-violet-50 px-3 py-2 text-sm font-semibold text-violet-800">
+        <p className="flex items-center gap-2 rounded-2xl bg-violet-50 px-3 py-2 text-sm font-semibold text-violet-800">
           <Icon name="sparkle" className="h-4 w-4" />
           {t("Lectura con IA")} · {t("te quedan")} {photoReadsLeft(status)} / {status.limit} {t("este mes")}
         </p>
@@ -63,23 +65,23 @@ export default function PhotoPage() {
               ? t("Con él, la app lee sola todas las líneas del albarán de papel (códigos, cantidades y precios). Si lo quieres, contacta con nosotros y lo activamos en tu cuenta.")
               : t("El mes que viene vuelven a empezar. Si necesitas más, contacta con nosotros.")}
           </p>
-          <p className="text-xs text-violet-800">{t("Mientras tanto puedes subir la foto igual: se lee con el lector básico y tendrás que revisar cada línea.")}</p>
+          <p className="text-sm text-violet-800">{t("Mientras tanto puedes subir la foto igual: se lee con el lector básico y tendrás que revisar cada línea.")}</p>
         </div>
       )}
 
       {photos.length > 0 && (
         <ul className="grid grid-cols-3 gap-2">
           {photos.map((f, i) => (
-            <li key={`${f.name}-${i}`} className="relative overflow-hidden rounded-xl bg-slate-100 ring-1 ring-slate-200">
+            <li key={`${f.name}-${i}`} className="relative overflow-hidden rounded-2xl bg-slate-100 ring-1 ring-slate-200">
               <img src={urls[i]} alt={`${t("Página")} ${i + 1}`} className="aspect-[3/4] w-full object-cover" />
-              <span className="absolute left-1 top-1 rounded-md bg-black/60 px-1.5 text-xs font-bold text-white">{i + 1}</span>
+              <span className="absolute left-1 top-1 rounded-md bg-black/60 px-1.5 text-sm font-bold text-white">{i + 1}</span>
               <button
                 type="button"
                 aria-label={t("Quitar")}
-                className="absolute right-1 top-1 grid h-8 w-8 place-items-center rounded-full bg-white/90 text-slate-700 shadow"
+                className="absolute right-1 top-1 grid h-11 w-11 place-items-center rounded-full bg-white/90 text-slate-700 shadow"
                 onClick={() => setPhotos((prev) => prev.filter((_, j) => j !== i))}
               >
-                <Icon name="x" className="h-4 w-4" />
+                <Icon name="x" className="h-5 w-5" />
               </button>
             </li>
           ))}
@@ -94,16 +96,16 @@ export default function PhotoPage() {
         <Icon name="upload" /> {t("Elegir de la galería")}
       </button>
       {full && (
-        <p className="text-center text-sm text-slate-500">
+        <p className="text-center text-sm text-slate-600">
           {t("Máximo de páginas por albarán")}: {MAX_PHOTO_PAGES}
         </p>
       )}
 
       {photos.length > 0 && (
-        <div className="sticky bottom-[calc(4.6rem+env(safe-area-inset-bottom))] -mx-4 bg-[var(--bg)]/90 px-4 py-3 backdrop-blur-md">
+        <div className="sticky bottom-[var(--nav-h)] z-10 -mx-4 border-t border-slate-200 bg-[var(--bg)] px-4 py-2">
           <button
             type="button"
-            className="btn-primary w-full py-4 text-lg"
+            className="btn-primary w-full !min-h-[52px] !py-2 text-lg"
             onClick={() => {
               setPendingPhotos(photos);
               navigate("/subir?fotos=1");

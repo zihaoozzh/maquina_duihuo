@@ -195,7 +195,7 @@ describe("Excel raros: números y códigos", () => {
       },
     ]);
     expect(r.lines).toHaveLength(3);
-    expect(r.lines[0].warnings).not.toContain("Código de barras dudoso");
+    expect(r.lines[0].warnings).not.toContain("Este código parece mal escrito: míralo en la etiqueta");
     expect(r.lines[1]).toMatchObject({ ean: "" });
     expect(r.lines[1].warnings).toContain("Código de barras dañado por Excel (pide el archivo original)");
     expect(r.lines[2].ean).toBe("8410076472519");

@@ -6,6 +6,8 @@ import { formatEur } from "../lib/num";
 import { normalizeText } from "../lib/parse";
 import { t } from "../lib/i18n";
 import Icon from "../components/Icon";
+import PageTitle from "../components/PageTitle";
+import { isFinished, useDocProgress } from "../lib/progress";
 
 export default function DocsPage() {
   const [q, setQ] = useState("");
@@ -26,7 +28,10 @@ export default function DocsPage() {
     setSel(new Set());
     navigate(`/albaranes/${id}`);
   };
-  const docs = useLiveQuery(() => db.docs.orderBy("createdAt").reverse().toArray(), []);
+  const rawDocs = useLiveQuery(() => db.docs.orderBy("createdAt").reverse().toArray(), []);
+  const progress = useDocProgress();
+  // Los que faltan por terminar, primero; luego por fecha (ya vienen de más nuevo a más viejo)
+  const docs = rawDocs && [...rawDocs].sort((a, b) => Number(isFinished(progress?.get(a.id))) - Number(isFinished(progress?.get(b.id))));
   const hits = useLiveQuery(async () => {
     const n = normalizeText(query);
     if (n.length < 2) return null;
@@ -39,11 +44,13 @@ export default function DocsPage() {
 
   return (
     <div className="space-y-3">
+      <PageTitle>{t("Mis albaranes")}</PageTitle>
       <div className="relative">
         <Icon name="search" className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" />
         <input className="input bg-white pl-10" placeholder={t("Buscar por código, referencia o nombre")} value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
       {!hits && (docs?.length ?? 0) > 1 && (
+        <div className="space-y-1">
         <div className="flex items-center gap-2">
           <button className="btn-secondary" onClick={() => { setSelecting(!selecting); setSel(new Set()); }}>
             {selecting ? t("Cancelar") : t("Juntar albaranes")}
@@ -53,6 +60,8 @@ export default function DocsPage() {
               {t("Juntar")} ({sel.size})
             </button>
           )}
+        </div>
+        <p className="px-1 text-sm text-slate-600">{selecting ? t("Elige los albaranes que quieres unir") : t("Une varios albaranes del mismo proveedor en uno")}</p>
         </div>
       )}
       {hits ? (
@@ -83,29 +92,42 @@ export default function DocsPage() {
           </Link>
         </div>
       ) : (
-        <ul className="space-y-2">
-          {docs?.map((d) => (
-            <li key={d.id}>
-              <Link
-                to={`/albaranes/${d.id}`}
-                className={`card flex items-center gap-3 transition active:scale-[0.99] ${selecting && sel.has(d.id) ? "ring-2 ring-blue-500" : ""}`}
-                onClick={(e) => { if (selecting) { e.preventDefault(); toggle(d.id); } }}
-              >
-                <span className={`grid h-11 w-11 shrink-0 place-items-center rounded-xl ${selecting && sel.has(d.id) ? "bg-blue-600 text-white" : "bg-blue-50 text-[var(--brand)]"}`}>
-                  <Icon name={selecting && sel.has(d.id) ? "check" : "file"} />
-                </span>
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate font-bold">{d.supplier || d.fileName}</span>
-                  <span className="block text-sm text-slate-500">
-                    {[d.number, d.date].filter(Boolean).join(" · ")}
-                    {(d.number || d.date) && " · "}
-                    {d.lineCount} {t("líneas")}
+        <ul className="divide-y divide-slate-200 overflow-hidden rounded-2xl border border-slate-200 bg-white">
+          {docs?.map((d) => {
+            const p = progress?.get(d.id);
+            const chosen = selecting && sel.has(d.id);
+            return (
+              <li key={d.id}>
+                <Link
+                  to={`/albaranes/${d.id}`}
+                  className={`flex min-h-[68px] items-center gap-3 px-4 py-3 active:bg-slate-50 ${chosen ? "bg-blue-50" : ""}`}
+                  onClick={(e) => { if (selecting) { e.preventDefault(); toggle(d.id); } }}
+                >
+                  {selecting && <Icon name="check" className={`h-6 w-6 ${chosen ? "text-blue-700" : "text-slate-300"}`} />}
+                  <span className="min-w-0 flex-1">
+                    <span className="flex items-start justify-between gap-3">
+                      <span className="line-clamp-2 text-lg font-bold text-slate-900">{d.supplier || d.fileName}</span>
+                      <span className="shrink-0 text-lg font-semibold text-slate-900">{formatEur(d.total)}</span>
+                    </span>
+                    <span className="block text-[15px] text-slate-600">
+                      {[d.number, d.date].filter(Boolean).join(" · ")}
+                      {(d.number || d.date) && " · "}
+                      {d.lineCount} {t("líneas")}
+                    </span>
+                    {isFinished(p) ? (
+                      <span className="block text-[15px] font-bold text-[#15803d]">{t("Terminado ✓")}</span>
+                    ) : !p || p.done === 0 ? (
+                      <span className="block text-[15px] font-semibold text-slate-600">{t("Sin empezar")}</span>
+                    ) : (
+                      <span className="block text-[15px] font-bold text-[#b45309]">
+                        {p.done}/{p.total} {t("comprobadas")}
+                      </span>
+                    )}
                   </span>
-                </span>
-                <span className="shrink-0 text-right font-semibold">{formatEur(d.total)}</span>
-              </Link>
-            </li>
-          ))}
+                </Link>
+              </li>
+            );
+          })}
         </ul>
       )}
     </div>

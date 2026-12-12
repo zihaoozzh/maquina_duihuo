@@ -3,14 +3,16 @@ import Scanner from "../components/Scanner";
 import ProductInfo from "../components/ProductInfo";
 import { t } from "../lib/i18n";
 import Icon from "../components/Icon";
+import PageTitle from "../components/PageTitle";
 
 export default function ScanPage() {
   const [code, setCode] = useState("");
   const [typed, setTyped] = useState("");
   return (
     <div className="space-y-4">
+      <PageTitle>{t("Escanear producto")}</PageTitle>
       <Scanner onCode={(c) => setCode(c)} />
-      <p className="text-center text-sm text-slate-500">{t("Apunta la cámara al código de barras")}</p>
+      <p className="text-center text-sm text-slate-600">{t("Apunta la cámara al código de barras")}</p>
       <form
         className="flex gap-2"
         onSubmit={(e) => {

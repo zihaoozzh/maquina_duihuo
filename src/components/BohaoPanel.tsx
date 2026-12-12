@@ -85,7 +85,7 @@ export default function BohaoPanel({ doc, lines }: { doc: DeliveryDoc; lines: Do
       </button>
 
       {job && (
-        <div className={`rounded-xl p-3 text-sm ${job.status === "error" ? "bg-red-50 text-red-700" : job.status === "hecho" ? "bg-green-50 text-green-800" : "bg-slate-50"}`}>
+        <div className={`rounded-2xl p-3 text-sm ${job.status === "error" ? "bg-red-50 text-red-700" : job.status === "hecho" ? "bg-green-50 text-green-800" : "bg-slate-50"}`}>
           <div className="font-semibold">{t(STATUS_TEXT[job.status])}</div>
           {job.result?.error && <div className="mt-1">{job.result.error}</div>}
           {job.result?.text && <pre className="mt-2 max-h-64 overflow-auto whitespace-pre-wrap text-xs">{job.result.text}</pre>}
@@ -123,7 +123,7 @@ export default function BohaoPanel({ doc, lines }: { doc: DeliveryDoc; lines: Do
             <input className="input" inputMode="decimal" placeholder="100" value={margin} onChange={(e) => setMargin(e.target.value)} />
             <p className="mt-1 text-xs text-slate-500">{t("El PVP incluye IVA. Puedes escribir el PVP de cada línea; si lo dejas vacío se usa el margen.")}</p>
           </div>
-          <ul className="max-h-80 divide-y divide-slate-100 overflow-auto rounded-xl border border-slate-100">
+          <ul className="max-h-80 divide-y divide-slate-100 overflow-auto rounded-2xl border border-slate-100">
             {lines.map((l) => {
               const prod = l.ean ? byKey.get(lineKey(l.ean)) : undefined;
               const sug = suggestedPvp(unitOf(l), withIva, marginPct, ivaRate);
@@ -158,7 +158,7 @@ export default function BohaoPanel({ doc, lines }: { doc: DeliveryDoc; lines: Do
               {t("Cancelar el anterior y enviar de nuevo")}
             </button>
           )}
-          {error && <p className="rounded-xl bg-red-50 p-2 text-sm text-red-700">{error}</p>}
+          {error && <p className="rounded-2xl bg-red-50 p-2 text-sm text-red-700">{error}</p>}
         </div>
       )}
     </div>

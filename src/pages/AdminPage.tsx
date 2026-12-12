@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import ColumnMapper from "../components/ColumnMapper";
 import Icon from "../components/Icon";
+import PageTitle from "../components/PageTitle";
 import { t } from "../lib/i18n";
 import { useCloud } from "../lib/cloud";
 import { canPublish, fingerprintOf, isSpreadsheetName, prepareBulkItem, scoreItem, type BulkItem, type BulkStatus } from "../lib/adminCatalog";
@@ -45,19 +46,23 @@ export default function AdminPage() {
     };
   }, [session?.user.id]);
 
-  if (admin === null) return <div className="card text-slate-500">…</div>;
+  if (admin === null) return <div className="card text-slate-600">…</div>;
   if (!admin)
     return (
-      <div className="card space-y-2 text-center text-slate-500">
+      <div className="card space-y-2 text-center text-slate-600">
         <Icon name="shield" className="mx-auto h-10 w-10 text-slate-300" />
         <p className="font-semibold">{t("Solo para las cuentas de administración.")}</p>
-        <Link to="/ajustes" className="text-sm underline">
+        <Link to="/ajustes" className="inline-flex min-h-11 items-center text-base underline">
           {t("Volver")}
         </Link>
       </div>
     );
   return (
     <div className="space-y-6">
+      <PageTitle>{t("Administración")}</PageTitle>
+      <Link to="/proveedores" className="btn-secondary w-full py-4 text-lg">
+        {t("Proveedores y columnas")}
+      </Link>
       <BulkUpload />
       <FormatList />
       <AdminShops />
@@ -102,6 +107,7 @@ function BulkUpload() {
   const ready = items.filter(canPublish);
 
   async function publishAll() {
+    if (!window.confirm(t("¿Publicar estos formatos como verificados? Afecta a todas las tiendas: mandarán sobre lo que voten ellas."))) return;
     setPublishing(true);
     setMessage("");
     let ok = 0;
@@ -112,7 +118,8 @@ function BulkUpload() {
         update(item.id, { status: "publicado" });
         ok++;
       } catch (e) {
-        errors.push(`${item.fileName}: ${e instanceof Error ? t(e.message) : String(e)}`);
+        console.error(e);
+        errors.push(`${item.fileName}: ${t("No se ha podido guardar. Inténtalo de nuevo.")}`);
       }
     }
     setPublishing(false);
@@ -165,7 +172,7 @@ function BulkUpload() {
         </label>
       </div>
       {reading > 0 && (
-        <p className="text-sm text-slate-500">
+        <p className="text-sm text-slate-600">
           {t("Leyendo")} {reading}…
         </p>
       )}
@@ -173,9 +180,9 @@ function BulkUpload() {
       {items.length > 0 && (
         <ul className="space-y-2">
           {items.map((item) => (
-            <li key={item.id} className="space-y-2 rounded-xl border border-slate-200 p-3">
+            <li key={item.id} className="space-y-2 rounded-2xl border border-slate-200 p-3">
               <div className="flex items-center justify-between gap-2">
-                <span className="min-w-0 truncate text-xs text-slate-500">{item.fileName}</span>
+                <span className="min-w-0 truncate text-sm text-slate-600">{item.fileName}</span>
                 <span className={`chip shrink-0 ${STATUS[item.status].cls}`}>{t(STATUS[item.status].text)}</span>
               </div>
               <input
@@ -186,17 +193,17 @@ function BulkUpload() {
                 disabled={item.status === "publicado"}
                 onChange={(e) => update(item.id, { name: e.target.value })}
               />
-              {item.mapping && <p className="text-xs text-slate-500">{columnsSummary(item.mapping.columns as Record<string, number | undefined>)}</p>}
-              {item.error && <p className="text-xs text-red-700">{t(item.error)}</p>}
+              {item.mapping && <p className="text-sm text-slate-600">{columnsSummary(item.mapping.columns as Record<string, number | undefined>)}</p>}
+              {item.error && <p className="text-sm text-red-700">{t(item.error)}</p>}
               <div className="flex gap-3 text-sm font-semibold">
                 {item.read && item.status !== "publicado" && (
-                  <button type="button" className="text-[var(--brand)]" onClick={() => setEditing(item.id)}>
+                  <button type="button" className="min-h-11 px-2 text-[var(--brand)]" onClick={() => setEditing(item.id)}>
                     <Icon name="edit" className="mr-1 inline h-4 w-4" />
                     {t("Revisar columnas")}
                   </button>
                 )}
                 {item.status !== "publicado" && (
-                  <button type="button" className="text-slate-500" onClick={() => setItems((prev) => prev.filter((x) => x.id !== item.id))}>
+                  <button type="button" className="min-h-11 px-2 text-slate-600" onClick={() => setItems((prev) => prev.filter((x) => x.id !== item.id))}>
                     {t("Quitar")}
                   </button>
                 )}
@@ -225,7 +232,8 @@ function FormatList() {
     try {
       setFormats(await listAllFormats());
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      console.error(e);
+      setError(t("No se ha podido guardar. Inténtalo de nuevo."));
     }
   }
   useEffect(() => {
@@ -236,11 +244,13 @@ function FormatList() {
   }, []);
 
   async function toggle(f: AdminFormat) {
+    if (!f.retired && !window.confirm(t("¿Retirar este formato? Dejará de usarse en todas las tiendas (se puede volver a poner)."))) return;
     try {
       await retireFormat(f.id, !f.retired);
       await load();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      console.error(e);
+      setError(t("No se ha podido guardar. Inténtalo de nuevo."));
     }
   }
 
@@ -256,9 +266,9 @@ function FormatList() {
       <input className="input" placeholder={t("Buscar proveedor")} value={filter} onChange={(e) => setFilter(e.target.value)} />
       {error && <p className="text-sm font-semibold text-red-700">{t(error)}</p>}
       {formats === null ? (
-        <p className="text-slate-500">…</p>
+        <p className="text-slate-600">…</p>
       ) : shown.length === 0 ? (
-        <p className="text-sm text-slate-500">{t("Todavía no hay formatos.")}</p>
+        <p className="text-sm text-slate-600">{t("Todavía no hay formatos.")}</p>
       ) : (
         <ul className="divide-y divide-slate-100">
           {shown.map((f) => (
@@ -268,11 +278,11 @@ function FormatList() {
                   <span className="truncate">{f.name || t("Sin nombre")}</span>
                   {f.verified && <Icon name="shield" className="h-4 w-4 shrink-0 text-emerald-600" aria-label={t("Verificado")} />}
                 </span>
-                <span className="block text-xs text-slate-500">
+                <span className="block text-sm text-slate-600">
                   {f.kind === "doc" ? t("PDF / foto") : columnsSummary(f.mapping.columns as Record<string, number | undefined>)} · ✓ {f.confirmations} · ✗ {f.rejections}
                 </span>
               </span>
-              <button type="button" className="shrink-0 text-sm font-semibold text-[var(--brand)]" onClick={() => void toggle(f)}>
+              <button type="button" className="min-h-11 shrink-0 px-2 text-base font-semibold text-[var(--brand)]" onClick={() => void toggle(f)}>
                 {f.retired ? t("Volver a poner") : t("Retirar")}
               </button>
             </li>

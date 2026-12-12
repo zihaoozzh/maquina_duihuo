@@ -66,7 +66,10 @@ export async function prepareExcel(
   const base = { sheets, auto: guess, footerTotals: doc.footerTotals };
 
   const names = sheets.map((x) => x.name);
-  const chosen = options.supplier?.excel;
+  // Un proveedor creado a mano en «Mis proveedores» sin columnas ni IVA fijado no cuenta como «recordado»,
+  // así sigue buscando el formato en el catálogo común (por huella de las cabeceras) y, si no, en la IA.
+  const ex = options.supplier?.excel;
+  const chosen = ex && (Object.keys(ex.mapping.columns ?? {}).length > 0 || (ex.mapping.ivaMode ?? "auto") !== "auto") ? ex : undefined;
   if (options.supplier && chosen) {
     const mapping = applySupplierMapping(chosen.mapping, guess, names);
     return { ...base, mapping, source: "recordado", meta: { ...meta, supplier: options.supplier.name } };

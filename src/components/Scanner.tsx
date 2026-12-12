@@ -116,7 +116,7 @@ export default function Scanner({ onCode, paused }: Props) {
       }
     }
 
-    start().catch(() => !stopped && setError("No se pudo abrir la cámara. Revisa los permisos del navegador."));
+    start().catch(() => !stopped && setError("No se pudo abrir la cámara. Permite la cámara en el navegador o escribe el código abajo."));
 
     return () => {
       stopped = true;
@@ -139,15 +139,19 @@ export default function Scanner({ onCode, paused }: Props) {
   return (
     <div className="relative overflow-hidden rounded-2xl bg-black">
       <video ref={videoRef} className="aspect-[4/3] w-full object-cover" muted playsInline onClick={() => trackRef.current && refocus(trackRef.current)} />
-      <div className="pointer-events-none absolute inset-x-8 top-1/2 h-24 -translate-y-1/2 rounded-xl border-2 border-white/80 shadow-[0_0_0_9999px_rgba(0,0,0,0.25)]" />
+      <div className="pointer-events-none absolute inset-x-8 top-1/2 h-24 -translate-y-1/2 rounded-2xl border-2 border-white/80 shadow-[0_0_0_9999px_rgba(0,0,0,0.25)]" />
       <div className="pointer-events-none absolute inset-x-10 top-1/2 h-0.5 -translate-y-1/2 bg-red-500/80" />
-      <p className="pointer-events-none absolute inset-x-0 bottom-2 text-center text-xs text-white/80">{t("Toca la imagen para enfocar")}</p>
+      {!error && <p className="pointer-events-none absolute inset-x-0 bottom-0 bg-black/50 py-1.5 text-center text-sm font-semibold text-white">{t("Toca la imagen para enfocar")}</p>}
       {cameras.length > 1 && (
-        <button type="button" className="absolute right-2 top-2 rounded-lg bg-black/60 px-3 py-1.5 text-sm font-semibold text-white" onClick={nextCamera}>
+        <button type="button" className="absolute right-2 top-2 inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-black/70 px-4 py-2 text-base font-semibold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white" onClick={nextCamera}>
           <Icon name="refresh" className="h-4 w-4" /> {t("Cambiar lente")}
         </button>
       )}
-      {error && <div className="absolute inset-0 flex items-center justify-center bg-black/80 p-6 text-center text-white">{t(error)}</div>}
+      {error && (
+        <div role="alert" className="absolute inset-0 flex items-center justify-center bg-black/85 p-6 text-center text-lg font-semibold text-white">
+          {t(error)}
+        </div>
+      )}
     </div>
   );
 }

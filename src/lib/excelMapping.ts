@@ -392,7 +392,7 @@ export function applyMapping(matrix: string[][], m: ExcelMapping, include: numbe
     if (otherColumn) fromOtherColumn++;
     if (otherColumn) warnings.push("Código tomado de otra columna");
     if (!ean) warnings.push(ref ? "Sin código de barras (tiene código del proveedor)" : "Sin código de barras");
-    else if (!looksLikeBarcode(ean)) warnings.push("Código de barras dudoso");
+    else if (!looksLikeBarcode(ean)) warnings.push("Este código parece mal escrito: míralo en la etiqueta");
     if (qty == null) warnings.push("Falta la cantidad");
     if (price == null) warnings.push("Falta el precio");
     if ((total ?? 0) < 0 || (qty ?? 0) < 0) warnings.push("Devolución (importe negativo)");

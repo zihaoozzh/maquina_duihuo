@@ -51,6 +51,8 @@ type RemoteLine = {
   received?: number;
   checked_at?: number | null;
   checked_by?: string | null;
+  /** PVP (columna nueva: puede no existir todavía en el servidor) */
+  precio_venta?: number | null;
   deleted: boolean;
   updated_at?: string;
 };
@@ -105,6 +107,9 @@ export const docFromRemote = (r: RemoteDoc): DeliveryDoc => ({
  * en este móvil (checkDirty): si no, editar la descripción aquí pisaría el recuento que otro
  * móvil acaba de hacer. En una línea nueva, el servidor pone sus valores por defecto (0 / null).
  */
+/** ¿Existe la columna precio_venta en el servidor? Se desactiva sola si el servidor responde que no. */
+let pvpColumn = true;
+
 export const lineToRemote = (l: DocLine): RemoteLine => {
   const r = lineToRemoteFull(l);
   if (!l.checkDirty) {
@@ -130,10 +135,12 @@ const lineToRemoteFull = (l: DocLine): RemoteLine => ({
   received: l.received,
   checked_at: l.checkedAt ?? null,
   checked_by: l.checkedBy ?? null,
+  ...(pvpColumn ? { precio_venta: l.salePrice ?? null } : {}),
   deleted: false,
 });
 
 export const lineFromRemote = (r: RemoteLine): DocLine => ({
+  ...(r.precio_venta !== undefined ? { salePrice: num(r.precio_venta) } : {}),
   id: r.id,
   docId: r.doc_id,
   pos: r.pos,
@@ -179,6 +186,16 @@ function check<T>(res: { data: T; error: { message: string } | null }): T {
   return res.data;
 }
 
+/** Sube líneas; si el servidor aún no tiene la columna del PVP, sube lo demás sin ella. */
+async function upsertLines(sb: SupabaseClient, rows: DocLine[]) {
+  let res = await sb.from("lines").upsert(rows.map(lineToRemote));
+  if (res.error && pvpColumn && /precio_venta/i.test(res.error.message)) {
+    pvpColumn = false;
+    res = await sb.from("lines").upsert(rows.map(lineToRemote));
+  }
+  check(res);
+}
+
 /** Quita la marca de pendiente solo si el registro no ha vuelto a cambiar mientras se subía. */
 async function clearDirty(table: typeof db.docs | typeof db.lines, sent: { id: string; rev?: number }[]) {
   await db.transaction("rw", table, async () => {
@@ -217,8 +234,8 @@ async function push(sb: SupabaseClient) {
     // las filas deben tener las mismas columnas.
     const withCheck = chunk.filter((l) => l.checkDirty);
     const withoutCheck = chunk.filter((l) => !l.checkDirty);
-    if (withCheck.length) check(await sb.from("lines").upsert(withCheck.map(lineToRemote)));
-    if (withoutCheck.length) check(await sb.from("lines").upsert(withoutCheck.map(lineToRemote)));
+    if (withCheck.length) await upsertLines(sb, withCheck);
+    if (withoutCheck.length) await upsertLines(sb, withoutCheck);
     await clearDirty(db.lines, chunk);
   }
 
@@ -363,7 +380,10 @@ async function pull(sb: SupabaseClient) {
       }
       if (local?.dirty) continue;
       if (await db.tombstones.get(r.id)) continue;
-      await db.lines.put(lineFromRemote(r));
+      const fresh = lineFromRemote(r);
+      // Si el servidor no trae el PVP (columna aún no creada), se conserva el de este móvil
+      if (r.precio_venta === undefined && local?.salePrice != null) fresh.salePrice = local.salePrice;
+      await db.lines.put(fresh);
     }
   });
   // Ajustes de precios de los albaranes (IVA, descuento): se bajan todos (uno por albarán, muy pocos datos)

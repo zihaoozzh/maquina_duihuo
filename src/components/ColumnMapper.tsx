@@ -225,20 +225,20 @@ export default function ColumnMapper({
       {/* Resultado (como la tarjeta del conversor) */}
       <section className="card space-y-3">
         <div className="flex items-center gap-2">
-          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-emerald-50 text-emerald-700">
+          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-2xl bg-emerald-50 text-emerald-700">
             <Icon name="file" />
           </span>
           <span className="min-w-0 flex-1 truncate font-semibold">
             {fileName}
           </span>
           <span
-            className={`chip ${needsHelp ? "bg-red-50 text-red-700" : "bg-emerald-100 text-emerald-800"}`}
+            className={`chip max-w-[45%] text-center ${needsHelp ? "bg-red-50 text-red-700" : "bg-emerald-100 text-emerald-800"}`}
           >
-            {needsHelp ? t("Falta ayuda") : t("Listo")}
+            {needsHelp ? t("Necesito tu ayuda con las columnas") : t("Listo")}
           </span>
         </div>
         {src === "recordado" && !needsHelp && (
-          <p className="flex items-start gap-2 rounded-xl bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800">
+          <p className="flex items-start gap-2 rounded-2xl bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800">
             <Icon name="check" className="mt-0.5 h-4 w-4" />
             {fromDocument
               ? t(
@@ -250,7 +250,7 @@ export default function ColumnMapper({
           </p>
         )}
         {src === "comun" && (
-          <p className="flex items-start gap-2 rounded-xl bg-sky-50 px-3 py-2 text-sm font-semibold text-sky-800">
+          <p className="flex items-start gap-2 rounded-2xl bg-sky-50 px-3 py-2 text-sm font-semibold text-sky-800">
             <Icon name="globe" className="mt-0.5 h-4 w-4" />
             <span>
               {shared?.verified ? t("Formato verificado de este proveedor") : t("Formato de este proveedor que ya usan otras tiendas")}
@@ -260,7 +260,7 @@ export default function ColumnMapper({
           </p>
         )}
         {src === "ia" && !needsHelp && (
-          <p className="flex items-start gap-2 rounded-xl bg-violet-50 px-3 py-2 text-sm font-semibold text-violet-800">
+          <p className="flex items-start gap-2 rounded-2xl bg-violet-50 px-3 py-2 text-sm font-semibold text-violet-800">
             <Icon name="sparkle" className="mt-0.5 h-4 w-4" />{" "}
             {t(
               "Leído con IA. Si todo está bien, pulsa «Importar» y se recordará para todos los móviles.",
@@ -268,7 +268,7 @@ export default function ColumnMapper({
           </p>
         )}
         {needsHelp && (
-          <p className="flex items-start gap-2 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-800">
+          <p className="flex items-start gap-2 rounded-2xl bg-red-50 px-3 py-2 text-sm text-red-800">
             <Icon name="alert" className="mt-0.5 h-4 w-4" />
             {unread.length > 0 && !columnsMissing ? (
               <span>
@@ -324,19 +324,19 @@ export default function ColumnMapper({
         )}
 
         <div className="grid grid-cols-3 gap-2 text-center">
-          <div className="rounded-xl bg-slate-50 p-2">
+          <div className="rounded-2xl bg-slate-50 p-2">
             <div className="text-[11px] font-medium text-slate-500">
               {t("productos")}
             </div>
             <div className="text-lg font-bold">{lines.length}</div>
           </div>
-          <div className="rounded-xl bg-slate-50 p-2">
+          <div className="rounded-2xl bg-slate-50 p-2">
             <div className="text-[11px] font-medium text-slate-500">
               {t("Total")}
             </div>
             <div className="text-lg font-bold">{formatEur(total)}</div>
           </div>
-          <div className="rounded-xl bg-blue-50 p-2">
+          <div className="rounded-2xl bg-blue-50 p-2">
             <div className="text-[11px] font-medium text-blue-700/70">
               {t("Con IVA")}
             </div>
@@ -348,7 +348,7 @@ export default function ColumnMapper({
 
         {check && (
           <p
-            className={`flex items-start gap-2 rounded-xl px-3 py-2 text-sm font-semibold ${matches ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-800"}`}
+            className={`flex items-start gap-2 rounded-2xl px-3 py-2 text-sm font-semibold ${matches ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-800"}`}
           >
             <Icon
               name={matches ? "check" : "alert"}
@@ -362,14 +362,14 @@ export default function ColumnMapper({
 
         {/* Filas que no se han podido leer: qué son y qué hacer con ellas */}
         {unread.length > 0 && (
-          <div className="space-y-2 rounded-xl bg-amber-50 p-3 ring-1 ring-amber-200">
+          <div className="space-y-2 rounded-2xl bg-amber-50 p-3 ring-1 ring-amber-200">
             <p className="flex items-start gap-2 font-bold text-amber-900">
               <Icon name="alert" className="mt-0.5" />
               {t("La suma no cuadra por")} {unread.length} {t("fila(s) que no se han podido leer")}
             </p>
             <ul className="space-y-2">
               {unread.map((u) => (
-                <li key={u.row} className="rounded-xl bg-white p-3 ring-1 ring-amber-100">
+                <li key={u.row} className="rounded-2xl bg-white p-3 ring-1 ring-amber-100">
                   <div className="text-xs font-semibold text-slate-400">
                     {t("Fila")} {u.row + 1}
                   </div>
@@ -432,7 +432,7 @@ export default function ColumnMapper({
         <h3 className="pt-1 text-sm font-semibold text-slate-500">
           {t("Las primeras filas")}
         </h3>
-        <ul className="divide-y divide-slate-100 rounded-xl ring-1 ring-slate-100">
+        <ul className="divide-y divide-slate-100 rounded-2xl ring-1 ring-slate-100">
           {lines.slice(0, 5).map((l, i) => (
             <li key={i} className="px-3 py-2">
               <div className="flex items-start justify-between gap-2">
@@ -480,7 +480,7 @@ export default function ColumnMapper({
       <section className="card space-y-3">
         <h2 className="font-bold">{t("¿Sumar el IVA?")}</h2>
         <p
-          className={`rounded-xl px-3 py-2 text-sm ${iva.pricesWithIva ? "bg-slate-50 text-slate-700" : "bg-blue-50 text-blue-900"}`}
+          className={`rounded-2xl px-3 py-2 text-sm ${iva.pricesWithIva ? "bg-slate-50 text-slate-700" : "bg-blue-50 text-blue-900"}`}
         >
           <b>
             {iva.pricesWithIva
@@ -505,7 +505,7 @@ export default function ColumnMapper({
               <button
                 key={mode}
                 type="button"
-                className={`flex min-h-12 items-center gap-3 rounded-xl px-4 text-left font-semibold ring-1 transition ${active ? "bg-blue-50 text-[var(--brand)] ring-[var(--brand)]" : "bg-white text-slate-700 ring-slate-200"}`}
+                className={`flex min-h-12 items-center gap-3 rounded-2xl px-4 text-left font-semibold ring-1 transition ${active ? "bg-blue-50 text-[var(--brand)] ring-[var(--brand)]" : "bg-white text-slate-700 ring-slate-200"}`}
                 onClick={() => set({ ivaMode: mode })}
               >
                 <span
@@ -528,7 +528,7 @@ export default function ColumnMapper({
                 <button
                   key={r}
                   type="button"
-                  className={`h-11 flex-1 rounded-xl text-base font-bold ring-1 transition ${mapping.ivaRate === r ? "bg-[var(--brand)] text-white ring-[var(--brand)]" : "bg-white text-slate-700 ring-slate-200"}`}
+                  className={`h-11 flex-1 rounded-2xl text-base font-bold ring-1 transition ${mapping.ivaRate === r ? "bg-[var(--brand)] text-white ring-[var(--brand)]" : "bg-white text-slate-700 ring-slate-200"}`}
                   onClick={() => set({ ivaRate: r })}
                 >
                   {r}%
@@ -656,7 +656,7 @@ export default function ColumnMapper({
               {/* El Excel tal cual, con las columnas elegidas marcadas */}
               <div>
                 <div className="label">{t("Tu Excel")}</div>
-                <div className="overflow-x-auto rounded-xl ring-1 ring-slate-200">
+                <div className="overflow-x-auto rounded-2xl ring-1 ring-slate-200">
                   <table className="min-w-full text-xs">
                     <thead>
                       <tr className="bg-slate-50">
@@ -802,10 +802,10 @@ export default function ColumnMapper({
         )}
       </div>
 
-      <div className="sticky bottom-[calc(4.6rem+env(safe-area-inset-bottom))] -mx-4 bg-[var(--bg)]/90 px-4 py-3 backdrop-blur-md">
+      <div className="sticky bottom-[var(--nav-h)] z-10 -mx-4 border-t border-slate-200 bg-[var(--bg)] px-4 py-2">
         <button
           type="button"
-          className="btn-primary w-full py-4 text-lg"
+          className="btn-primary w-full !min-h-[52px] !py-2 text-lg"
           disabled={!ok || saving}
           onClick={() => onImport(final, lines, meta)}
         >

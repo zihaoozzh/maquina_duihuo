@@ -131,7 +131,7 @@ export default function WeixinHelp({ onPick }: { onPick: () => void }) {
         </span>
         <h2 className="flex-1 font-bold">{t("¿Te lo han mandado por Weixin?")}</h2>
       </div>
-      <div className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1 text-sm font-semibold">
+      <div className="grid grid-cols-2 gap-1 rounded-2xl bg-slate-100 p-1 text-sm font-semibold">
         {(["android", "ios"] as const).map((p) => (
           <button
             key={p}

@@ -110,7 +110,7 @@ export default function SupplierPage() {
     navigate("/proveedores", { replace: true });
   }
 
-  const seg = (on: boolean) => `flex-1 rounded-xl px-3 py-3 text-base font-semibold ${on ? "bg-blue-600 text-white" : "bg-slate-100 text-slate-700"}`;
+  const seg = (on: boolean) => `flex-1 rounded-2xl px-3 py-3 text-base font-semibold ${on ? "bg-blue-600 text-white" : "bg-slate-100 text-slate-700"}`;
   const excluded = [...d.excelExcluded.map((k) => ({ k, from: "excel" as const })), ...d.docExcluded.map((k) => ({ k, from: "doc" as const }))];
 
   return (
@@ -124,13 +124,13 @@ export default function SupplierPage() {
           {s.excel && <span className="chip bg-emerald-50 text-emerald-800">Excel</span>}
           {s.doc && <span className="chip bg-violet-50 text-violet-800">{t("PDF / foto")}</span>}
           <span>
-            {s.docCount} {t("albaranes")}
+            {s.docCount} {s.docCount === 1 ? t("albarán") : t("albaranes")}
           </span>
           <span>
             · {t("Último uso")}: {new Date(s.updatedAt).toLocaleDateString()}
           </span>
         </div>
-        <Link to={`/subir?proveedor=${encodeURIComponent(s.id)}`} className="btn-primary w-full py-4 text-lg">
+        <Link to={`/subir?proveedor=${encodeURIComponent(s.id)}`} className="btn-primary w-full !min-h-[52px] !py-2 text-lg">
           <Icon name="upload" /> {t("Importar un albarán de este proveedor")}
         </Link>
       </div>
@@ -204,7 +204,7 @@ export default function SupplierPage() {
                   <span className="min-w-0 flex-1 truncate text-sm">{rowLabel(k)}</span>
                   <button
                     type="button"
-                    className="grid h-10 w-10 place-items-center rounded-xl bg-slate-100 text-slate-600"
+                    className="grid h-10 w-10 place-items-center rounded-2xl bg-slate-100 text-slate-600"
                     aria-label={t("Quitar")}
                     onClick={() =>
                       from === "excel" ? set({ excelExcluded: d.excelExcluded.filter((x) => x !== k) }) : set({ docExcluded: d.docExcluded.filter((x) => x !== k) })
@@ -229,8 +229,8 @@ export default function SupplierPage() {
         <Icon name="trash" className="h-4 w-4" /> {t("Olvidar este proveedor")}
       </button>
 
-      <div className="sticky bottom-[calc(4.6rem+env(safe-area-inset-bottom))] -mx-4 bg-[var(--bg)]/90 px-4 py-3 backdrop-blur-md">
-        <button type="button" className="btn-primary w-full py-4 text-lg" disabled={saving} onClick={() => void save()}>
+      <div className="sticky bottom-[var(--nav-h)] z-10 -mx-4 border-t border-slate-200 bg-[var(--bg)] px-4 py-2">
+        <button type="button" className="btn-primary w-full !min-h-[52px] !py-2 text-lg" disabled={saving} onClick={() => void save()}>
           <Icon name="check" /> {saved ? t("Guardado") : t("Guardar cambios")}
         </button>
       </div>

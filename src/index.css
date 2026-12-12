@@ -1,6 +1,8 @@
 @import "tailwindcss";
 
+/* Altura real de la barra de pestañas (incluye la zona segura del móvil): las barras de acción van encima */
 :root {
+  --nav-h: calc(4rem + 1px + env(safe-area-inset-bottom, 0px));
   color-scheme: light;
   --bg: #f5f7fb;
   --card: #ffffff;
@@ -21,28 +23,30 @@ body {
   color: var(--text);
   font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
   -webkit-tap-highlight-color: transparent;
+  font-size: 17px;
+  line-height: 1.5;
 }
 
 @utility card {
-  @apply rounded-2xl bg-white p-4 shadow-sm ring-1 ring-slate-200;
+  @apply rounded-2xl bg-white p-4 ring-1 ring-slate-200;
 }
 @utility btn {
-  @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-3 text-base font-semibold transition active:scale-[0.98] disabled:opacity-50;
+  @apply inline-flex items-center justify-center gap-2 min-h-11 rounded-2xl px-4 py-3 text-base font-semibold transition active:scale-[0.98] disabled:opacity-50;
 }
 @utility btn-primary {
-  @apply btn bg-blue-700 text-white;
+  @apply btn min-h-14 bg-blue-700 text-[19px] font-bold text-white;
 }
 @utility btn-secondary {
-  @apply btn bg-white text-slate-800 ring-1 ring-slate-300;
+  @apply btn bg-white text-blue-900 ring-2 ring-blue-200;
 }
 @utility btn-danger {
   @apply btn bg-red-50 text-red-700 ring-1 ring-red-200;
 }
 @utility input {
-  @apply w-full rounded-xl border border-slate-300 bg-white px-3 py-2.5 text-base outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-200;
+  @apply min-h-12 w-full rounded-2xl border border-slate-300 bg-white px-4 py-2.5 text-lg outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-200;
 }
 @utility label {
-  @apply mb-1 block text-sm font-semibold text-slate-600;
+  @apply mb-1 block text-base font-semibold text-slate-700;
 }
 
 /* Utilidades usadas por las pantallas nuevas */
@@ -50,8 +54,14 @@ body {
   @apply btn bg-slate-100 text-slate-700;
 }
 @utility chip {
-  @apply inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-xs font-semibold;
+  @apply inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-sm font-semibold;
 }
 @utility section-title {
-  @apply px-1 text-sm font-semibold text-slate-500;
+  @apply px-1 text-base font-semibold text-slate-600;
+}
+
+/* Foco bien visible al navegar con teclado */
+:focus-visible {
+  outline: 3px solid #1d4ed8;
+  outline-offset: 2px;
 }

@@ -10,6 +10,7 @@ import { saveDocument, type DocSource } from "../lib/db";
 import type { Pricing } from "../lib/pricing";
 import { t } from "../lib/i18n";
 import Icon from "../components/Icon";
+import PageTitle from "../components/PageTitle";
 import WeixinHelp from "../components/WeixinHelp";
 import MoreOptions from "../components/MoreOptions";
 import ColumnMapper, { type MapperMeta } from "../components/ColumnMapper";
@@ -213,7 +214,7 @@ export default function UploadPage() {
       showReview(doc);
     } catch (e) {
       console.error(e);
-      setNotice(`${t("No se pudo leer el archivo.")} ${e instanceof Error ? t(e.message) : ""}`);
+      setNotice(t("No se ha podido abrir el archivo. Comprueba que es un Excel o PDF de albarán."));
       setStep({ kind: "pick" });
     }
   }
@@ -274,7 +275,7 @@ export default function UploadPage() {
         parsed.map(({ warnings: _w, ...l }) => (void _w, l)),
         files[0],
       );
-      navigate(`/albaranes/${id}`, { replace: true });
+      navigate(`/albaranes/${id}?comprobar=1`, { replace: true });
     } catch (e) {
       console.error(e);
       setNotice(`${t("No se pudo guardar. Inténtalo de nuevo.")} ${e instanceof Error ? e.message : ""}`);
@@ -298,7 +299,7 @@ export default function UploadPage() {
         await saveMapping(excelChoice.matrix, { ...excelChoice.mapping, excluded, ...iva }, meta.supplier, excelChoice.fromDocument, excelChoice.shared);
       }
       const id = await saveDocument({ ...meta, ...fileMeta(), pricesWithIva: !!pricing.pricesWithIva, ivaRate: pricing.ivaRate ?? 21, discountOff: false }, clean, files[0]);
-      navigate(`/albaranes/${id}`, { replace: true });
+      navigate(`/albaranes/${id}?comprobar=1`, { replace: true });
     } catch (e) {
       console.error(e);
       setNotice(`${t("No se pudo guardar. Inténtalo de nuevo.")} ${e instanceof Error ? e.message : ""}`);
@@ -367,6 +368,7 @@ export default function UploadPage() {
   if (step.kind === "pick") {
     return (
       <div className="space-y-4">
+        <PageTitle>{t("Subir albarán")}</PageTitle>
         <div className="card space-y-3 text-center">
           <button
             type="button"
@@ -415,6 +417,7 @@ export default function UploadPage() {
 
   return (
     <div className="space-y-4">
+      <PageTitle>{t("Revisar albarán")}</PageTitle>
       <div className="card space-y-3">
         <div className="flex items-center justify-between gap-2">
           <h2 className="font-bold">{t("Datos del documento")}</h2>
@@ -461,7 +464,6 @@ export default function UploadPage() {
       {check && <TotalsNotice check={check} />}
       <div className="px-1">
         <h2 className="text-lg font-bold">{t("Revisa las líneas antes de guardar")}</h2>
-        <p className="text-sm text-slate-500">{t("Toca una celda para corregirla")}</p>
       </div>
       <LinesEditor lines={lines} onChange={setLines} pricing={pricing} />
       <MoreOptions open={check?.kind === "mismatch"}>
@@ -471,12 +473,18 @@ export default function UploadPage() {
           </button>
         )}
       </MoreOptions>
-      <div className="sticky bottom-[calc(4.6rem+env(safe-area-inset-bottom))] -mx-4 bg-[var(--bg)]/90 px-4 py-2 backdrop-blur-md">
-        <button type="button" className="btn-primary w-full py-5 text-xl" disabled={saving} onClick={save}>
-          {t("Guardar albarán")}
-        </button>
-        <button type="button" className="w-full pt-2 text-sm font-semibold text-slate-500 underline" onClick={() => setStep({ kind: "pick" })}>
+      <div className="sticky bottom-[var(--nav-h)] z-10 -mx-4 border-t border-slate-200 bg-[var(--bg)] px-4 py-2 flex gap-2">
+        <button
+          type="button"
+          className="btn-secondary flex-1 !min-h-11 !py-2"
+          onClick={() => {
+            if (window.confirm(t("¿Descartar este albarán? Se perderá lo leído."))) setStep({ kind: "pick" });
+          }}
+        >
           {t("Cancelar")}
+        </button>
+        <button type="button" className="btn-primary flex-[2] !min-h-[52px] !py-2 text-xl" disabled={saving} onClick={save}>
+          {t("Guardar albarán")}
         </button>
       </div>
     </div>

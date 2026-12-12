@@ -413,7 +413,7 @@ function finishLine(fields: Partial<Record<LineField, string>>, fallbackTokens: 
   if (!description && !ean && !ref) return null;
   if (qty == null && price == null) return null;
   if (!ean) warnings.push("Sin código de barras");
-  else if (!looksLikeBarcode(ean)) warnings.push("Código de barras dudoso");
+  else if (!looksLikeBarcode(ean)) warnings.push("Este código parece mal escrito: míralo en la etiqueta");
   if (qty == null) warnings.push("Falta la cantidad");
   if (price == null) warnings.push("Falta el precio");
 

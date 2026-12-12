@@ -15,26 +15,7 @@ import { supplierKey, type ExcelMapping } from "./excelMapping";
 
 export type FormatKind = "excel" | "doc";
 
-const SETTING = "catalogo-comun";
-/** Por si el navegador no deja guardar (modo privado): se recuerda mientras la app esté abierta */
-let memory: boolean | null = null;
-/** Interruptor de Ajustes: usar y compartir el catálogo común (activado salvo que se apague) */
-export const sharedSettingOn = () => {
-  if (memory != null) return memory;
-  try {
-    return localStorage.getItem(SETTING) !== "0";
-  } catch {
-    return true;
-  }
-};
-export const setSharedSetting = (on: boolean) => {
-  memory = on;
-  try {
-    localStorage.setItem(SETTING, on ? "1" : "0");
-  } catch {
-    /* ignorar */
-  }
-};
+// El catálogo común siempre está activado para las tiendas (no hay interruptor).
 
 export interface SharedFormat {
   id: string;
@@ -82,7 +63,7 @@ interface Row {
 /** Busca en el catálogo común. [] si no hay conexión, sesión o catálogo. */
 export async function findSharedFormats(kind: FormatKind, fingerprint: string, supplierKey: string): Promise<SharedFormat[]> {
   const sb = getClient();
-  if (!sb || !isReady() || !sharedSettingOn() || (!fingerprint && !supplierKey)) return [];
+  if (!sb || !isReady() || (!fingerprint && !supplierKey)) return [];
   try {
     const { data, error } = await sb.rpc("catalogo_buscar", { p_tipo: kind, p_huella: fingerprint, p_proveedor: supplierKey });
     if (error || !Array.isArray(data)) return [];
@@ -112,7 +93,7 @@ export async function shareFormat(
   fromShared?: { id: string; mapping: ExcelMapping },
 ): Promise<void> {
   const sb = getClient();
-  if (!sb || !isReady() || !sharedSettingOn() || (!info.supplierKey && !info.fingerprint)) return;
+  if (!sb || !isReady() || (!info.supplierKey && !info.fingerprint)) return;
   // Un formato de Excel sin columnas no ayuda a nadie
   if (kind === "excel" && Object.keys(mapping.columns ?? {}).length < 2) return;
   try {
