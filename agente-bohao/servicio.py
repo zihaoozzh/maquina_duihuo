@@ -45,16 +45,28 @@ def log_a(ruta):
     return log
 
 
+class AunNoComprobado(Exception):
+    """Las lineas comprobadas todavia no han llegado a la base de datos compartida: se vuelve a mirar en el proximo ciclo."""
+
+
 def albaran_desde_web(sb, job):
     docs = sb.select("docs", "id=eq.%s&select=supplier,number,date" % job["doc_id"])
     if not docs:
         raise RuntimeError("El albaran ya no existe en la web")
-    campos = "id,ean,ref,description,qty,price,discount"
+    campos = "id,ean,ref,description,qty,price,discount,received,checked_at"
     try:  # precio_venta existe solo si la base de datos tiene la migracion del PVP por linea
         lineas = sb.select("lines", "doc_id=eq.%s&deleted=eq.false&order=pos&select=%s,precio_venta" % (job["doc_id"], campos))
     except RuntimeError:
         lineas = sb.select("lines", "doc_id=eq.%s&deleted=eq.false&order=pos&select=%s" % (job["doc_id"], campos))
     o = job.get("options") or {}
+    if o.get("auto"):  # envio automatico: cuenta lo que de verdad llego (comprobado), no lo que ponia el albaran
+        if any(not l.get("checked_at") for l in lineas):
+            raise AunNoComprobado()
+        for l in lineas:
+            l["qty"] = l.get("received") or 0
+        lineas = [l for l in lineas if (l["qty"] or 0) > 0]
+        if not lineas:
+            raise EscrituraError("No llego ninguna unidad: no hay nada que meter en Bohao.")
     pvp = o.get("pvp") or {}
     unit = o.get("unit") or {}
     for l in lineas:  # precio unitario segun los ajustes del albaran (descuento aplicado o no)
@@ -96,6 +108,29 @@ def procesar_cola(sb, con, log, cfg_bohao=None, flag=FLAG_POR_DEFECTO):
                     cw.close()
                 sb.patch("bohao_queue", filtro, {"status": "hecho", "result": {"text": r["texto"], "documento": r["documento"], "registro": r.get("registro")}})
                 log("Trabajo %s ESCRITO en Bohao: albaran %s (%s)" % (job["id"], r["documento"], r["estado"]))
+                continue
+            if (job.get("options") or {}).get("auto"):
+                if not escritura_activada(flag):
+                    sb.patch("bohao_queue", filtro, {"status": "error", "result": {"error": "La escritura en Bohao no esta activada en el PC de la caja."}})
+                    continue
+                if (job.get("options") or {}).get("supplier_id") in (None, ""):
+                    sb.patch("bohao_queue", filtro, {"status": "error", "result": {"error": "No se encontro el proveedor en Bohao: elige cual es y se envia solo."}})
+                    continue
+                try:
+                    albaran = albaran_desde_web(sb, job)
+                except AunNoComprobado:
+                    continue
+                informe = simular(con, albaran)
+                graves = [a for a in informe["avisos"] if "proveedor" in a.lower()]
+                if graves:
+                    raise EscrituraError(" ".join(graves)[:500])
+                cw = conectar_escritura(cfg_bohao)
+                try:
+                    r = escribir(con, cw, albaran, "doc_%s" % job["doc_id"], informe["resumen"])
+                finally:
+                    cw.close()
+                sb.patch("bohao_queue", filtro, {"status": "hecho", "result": {"text": r["texto"], "documento": r["documento"], "registro": r.get("registro"), "avisos": informe["avisos"]}})
+                log("Albaran %s ESCRITO automaticamente en Bohao: %s (%s)" % (job["doc_id"], r["documento"], r["estado"]))
                 continue
             albaran = albaran_desde_web(sb, job)
             informe = simular(con, albaran)

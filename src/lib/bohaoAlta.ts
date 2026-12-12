@@ -1,14 +1,14 @@
 /**
- * Alta de productos nuevos en Bohao al comprobar cada línea: si el producto no está en el catálogo de Bohao
+ * Alta automática de productos nuevos en Bohao (al subir el albarán o al comprobar la línea): si el producto no está en el catálogo de Bohao
  * (que mantiene el agente), se deja un trabajo «producto» en la cola. El agente lo crea al momento si la
  * escritura está activada en el PC de la caja; si no, lo descarta sin tocar nada.
  */
 import { db, type DeliveryDoc, type DocLine } from "./db";
-import { enqueueProduct, loadAltaAlComprobar, loadMargin } from "./bohao";
+import { bestBohaoSupplier, enqueueProduct, loadBohaoSuppliers, loadMargin } from "./bohao";
 import { barcodeKey } from "./ean";
 import { parseNumber } from "./num";
 import { pricingOf, rateOf, unitPrice } from "./pricing";
-import { listSuppliers } from "./suppliers";
+import { createSupplier, listSuppliers, setBohaoLink } from "./suppliers";
 import { supplierKey } from "./excelMapping";
 
 const SENT_KEY = "bohao-alta-enviadas";
@@ -20,10 +20,32 @@ const sentSet = (): Set<string> => {
   }
 };
 
+/** Solo los albaranes subidos desde que se activó el envío automático (los antiguos ya se metieron a mano en Bohao). */
+export const AUTO_DESDE = Date.parse("2026-12-12T20:30:00Z");
+export const esAlbaranNuevo = (doc: DeliveryDoc) => doc.createdAt >= AUTO_DESDE;
+
+/** Proveedor de Bohao (EmpresaID) del albarán: el enlazado en «Mis proveedores» o, si no hay, el que se parece
+ *  sin dudas (nombre igual o único parecido), que además se deja enlazado para los próximos albaranes. */
+export async function resolverProveedor(doc: DeliveryDoc): Promise<number | null> {
+  const key = supplierKey(doc.supplier);
+  const mine = (await listSuppliers()).find((s) => supplierKey(s.name) === key);
+  if (mine?.bohaoId != null) return mine.bohaoId;
+  if (!key) return null;
+  const best = bestBohaoSupplier(doc.supplier, await loadBohaoSuppliers().catch(() => []));
+  if (!best) return null;
+  try {
+    const s = mine ?? (await createSupplier(doc.supplier), (await listSuppliers()).find((x) => supplierKey(x.name) === key));
+    if (s) await setBohaoLink(s, { id: best.id, name: best.name || best.nameCn });
+  } catch (e) {
+    console.warn("No se pudo recordar el proveedor de Bohao", e);
+  }
+  return best.id;
+}
+
 /** Llamar al confirmar una línea. Nunca lanza: el alta en Bohao no debe estorbar a la comprobación. */
 export async function altaSiProcede(doc: DeliveryDoc, line: DocLine, salePrice: number | null): Promise<void> {
   try {
-    if (!loadAltaAlComprobar()) return;
+    if (!esAlbaranNuevo(doc)) return;
     const code = (line.ean || line.ref || "").trim();
     if (!code) return;
     const sent = sentSet();
@@ -31,7 +53,7 @@ export async function altaSiProcede(doc: DeliveryDoc, line: DocLine, salePrice: 
     // Si el catálogo (de Bohao) ya lo tiene, no hay nada que crear
     if (line.ean && (await db.catalog.get(barcodeKey(line.ean)))) return;
     const pricing = pricingOf(doc);
-    const mine = (await listSuppliers()).find((s) => supplierKey(s.name) === supplierKey(doc.supplier));
+    const supplierId = await resolverProveedor(doc);
     await enqueueProduct(doc.id, {
       kind: "producto",
       line_id: line.id,
@@ -42,7 +64,7 @@ export async function altaSiProcede(doc: DeliveryDoc, line: DocLine, salePrice: 
       prices_with_iva: !!pricing.pricesWithIva,
       iva_rate: rateOf(pricing),
       margin_pct: parseNumber(loadMargin()),
-      supplier_id: mine?.bohaoId ?? null,
+      supplier_id: supplierId,
       pvp: salePrice != null && salePrice > 0 ? salePrice : null,
     });
     sent.add(line.id);
