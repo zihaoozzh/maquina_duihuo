@@ -23,6 +23,8 @@ export interface DeliveryDoc {
   pricesWithIva?: boolean;
   /** Tipo de IVA en % (por defecto 21; 0 = no se añade IVA) */
   ivaRate?: number;
+  /** Proveedor de Bohao (EmpresaID) elegido para este albarán; si falta, se usa el enlazado en «Mis proveedores» */
+  bohaoId?: number | null;
   /** Obsoleto: siempre false (el precio unitario es siempre sin descuento) */
   discountOff?: boolean;
   /** Ruta del archivo original en Supabase Storage ("" o ausente = todavía no subido) */

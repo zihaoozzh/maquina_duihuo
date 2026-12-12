@@ -258,3 +258,38 @@ def crear_producto(con_lectura, con_escritura, job, job_id):
     except OSError:
         pass
     return {"estado": "creado", "texto": "Producto creado en Bohao: %s (%s) PVP %s (%s)%s" % (code, nombre, pvp, origen, aviso)}
+
+
+def cambiar_proveedor(con_escritura, doc_id, supplier_id, job_id):
+    """Cambia el proveedor (EmpresaID) de un albaran que este agente ya escribio en Bohao (se busca por su marca)."""
+    marca = MARCA % ("doc_%s" % doc_id)
+    cur = con_escritura.cursor()
+    try:
+        cur.execute("SELECT EmpresaID FROM proveedor WHERE EmpresaID=%s", (int(supplier_id),))
+        if not cur.fetchone():
+            raise EscrituraError("El proveedor n.%s no existe en Bohao." % supplier_id)
+        cur.execute("SELECT DocumentoNo, EmpresaID FROM albaranproveedor WHERE Observacion LIKE %s LIMIT 2", ("%" + marca + "%",))
+        filas = cur.fetchall()
+        if not filas:
+            con_escritura.rollback()
+            return {"estado": "sin_albaran", "texto": "Ese albaran aun no esta en Bohao: el proveedor se usara al enviarlo."}
+        if len(filas) > 1:
+            raise EscrituraError("Hay mas de un albaran con esa marca; no se cambia nada.")
+        doc, antes = filas[0]["DocumentoNo"], filas[0]["EmpresaID"]
+        if int(antes) == int(supplier_id):
+            con_escritura.rollback()
+            return {"estado": "igual", "texto": "El albaran %s ya tenia ese proveedor." % doc}
+        cur.execute("UPDATE albaranproveedor SET EmpresaID=%s WHERE DocumentoNo=%s", (int(supplier_id), doc))
+        con_escritura.commit()
+    except Exception:
+        con_escritura.rollback()
+        raise
+    finally:
+        cur.close()
+    try:
+        os.makedirs(CARPETA_REGISTROS, exist_ok=True)
+        with open(os.path.join(CARPETA_REGISTROS, "proveedor_%s.json" % job_id), "w", encoding="utf-8") as f:
+            json.dump({"trabajo": job_id, "DocumentoNo": int(doc), "EmpresaID_antes": int(antes), "EmpresaID_ahora": int(supplier_id)}, f, indent=2)
+    except OSError:
+        pass
+    return {"estado": "hecho", "texto": "Albaran %s: proveedor cambiado de %s a %s." % (doc, antes, supplier_id)}
