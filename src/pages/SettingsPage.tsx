@@ -14,7 +14,7 @@ import { isAdmin, setSharedSetting, sharedSettingOn } from "../lib/sharedFormats
 import { deviceName } from "../lib/device";
 
 export default function SettingsPage() {
-  const { config, session, device } = useCloud();
+  const { session, device } = useCloud();
   const sync = useSyncState();
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -61,39 +61,47 @@ export default function SettingsPage() {
         <input className="input" defaultValue={worker} onBlur={(e) => setWorkerName(e.target.value)} />
       </div>
 
-      <div className="card space-y-3">
-        <h2 className="flex items-center gap-2 text-lg font-bold">
-          <Icon name="cloud" className="text-[var(--brand)]" /> {t("Base de datos compartida")}
-        </h2>
-        <p className="text-sm text-slate-600">
-          {t("Con ella todos los móviles de la tienda ven los mismos albaranes.")}
-        </p>
+      <Link to="/proveedores" className="card block py-5 transition active:scale-[0.99]">
+        <span className="block text-xl font-bold">{t("Proveedores")}</span>
+        <span className="block text-base text-slate-500">{t("Lo que la app recuerda de cada uno")}</span>
+      </Link>
 
+      <div className="card space-y-3">
+        <h2 className="text-xl font-bold">{t("Iniciar sesión de la tienda")}</h2>
         {!session && (
-          <form className="space-y-2" onSubmit={login}>
-            <p className="text-sm">
-              {t("Inicia sesión con la cuenta de la tienda")} · <span className="font-mono text-xs text-slate-500">{new URL(config.url).host}</span>
-            </p>
-            <input className="input" type="email" autoComplete="username" placeholder={t("Email")} value={email} onChange={(e) => setEmail(e.target.value)} />
+          <form className="space-y-3" onSubmit={login}>
+            <p className="text-base text-slate-600">{t("Con la sesión iniciada, tus datos se comparten entre tus móviles")}</p>
+            <input className="input py-3 text-lg" type="email" autoComplete="username" placeholder={t("Email")} value={email} onChange={(e) => setEmail(e.target.value)} />
             <input
-              className="input"
+              className="input py-3 text-lg"
               type="password"
               autoComplete="current-password"
               placeholder={t("Contraseña")}
               value={password}
               onChange={(e) => setPassword(e.target.value)}
             />
-            <button className="btn-primary w-full" disabled={busy} type="submit">
+            <button className="btn-primary w-full py-4 text-lg" disabled={busy} type="submit">
               {t("Entrar")}
             </button>
           </form>
         )}
-
         {session && (
           <div className="space-y-3">
-            <p className="flex items-center gap-2 rounded-xl bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
-              <Icon name="check" className="h-4 w-4" /> {t("Conectado como")} <b className="truncate">{session.user.email}</b>
+            <p className="text-base">
+              {t("Conectado como")} <b className="break-all">{session.user.email}</b>
             </p>
+            <button type="button" className="btn-secondary w-full" onClick={() => signOut()}>
+              {t("Salir")}
+            </button>
+          </div>
+        )}
+        {message && <p className="text-base font-semibold text-red-700">{message}</p>}
+      </div>
+
+      <MoreOptions title="Opciones avanzadas">
+        {session && (
+          <div className="card space-y-3">
+            <h2 className="text-lg font-bold">{t("Base de datos compartida")}</h2>
             <p className="text-sm text-slate-600">
               {t("Este dispositivo")}: <b>{deviceName()}</b>
               {device.limit != null && (
@@ -115,20 +123,10 @@ export default function SettingsPage() {
               </p>
             )}
             <button type="button" className="btn-secondary w-full" onClick={() => syncNow()}>
-              <Icon name="refresh" /> {t("Sincronizar ahora")}
-            </button>
-            <button type="button" className="w-full text-sm text-slate-500 underline" onClick={() => signOut()}>
-              {t("Cerrar sesión")}
+              {t("Sincronizar ahora")}
             </button>
           </div>
         )}
-        {message && <p className="text-sm font-semibold text-red-700">{message}</p>}
-      </div>
-
-      <MoreOptions title="Opciones avanzadas">
-        <Link to="/proveedores" className="btn-secondary w-full">
-          {t("Proveedores")}
-        </Link>
         <div className="card space-y-3">
           <div className="flex items-center justify-between gap-3">
             <h2 className="flex items-center gap-2 text-lg font-bold">
