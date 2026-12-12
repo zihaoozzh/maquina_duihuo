@@ -4,7 +4,7 @@
 Servicio del agente (se deja corriendo en el ordenador de la caja):
   - cada pocos segundos recoge los albaranes que la web ha marcado «Actualizar también en Bohao» y responde
     con la SIMULACION (que haria en Bohao). Estado: pendiente -> simulado.
-  - cada N minutos sube a la web los cambios de precios/stock del catalogo de Bohao.
+  - cada minuto sube a la web los cambios de precios/stock del catalogo de Bohao.
 Bohao se lee siempre en solo lectura. La escritura en Bohao NO esta activada en esta version.
 
   python servicio.py [--una-vez] [--config bohao_db.txt] [--supabase supabase.txt]
@@ -124,12 +124,12 @@ def main():
     ap.add_argument("--flag", default=FLAG_POR_DEFECTO, help="archivo cuya existencia activa la escritura real")
     ap.add_argument("--una-vez", action="store_true")
     ap.add_argument("--cada", type=int, default=30, help="segundos entre comprobaciones de la cola")
-    ap.add_argument("--catalogo-cada", type=int, default=600, help="segundos entre subidas del catalogo (0 = nunca)")
+    ap.add_argument("--catalogo-cada", type=int, default=60, help="segundos entre subidas del catalogo (0 = nunca); solo se suben los cambios")
     a = ap.parse_args()
     log = log_a(a.log)
     log("Agente iniciado (%s)" % ("ESCRITURA ACTIVADA" if escritura_activada(a.flag) else "solo lectura en Bohao"))
     sb = Supabase(leer_clave_valor(a.supabase))
-    ultimo_login = ultimo_catalogo = 0.0
+    ultimo_login = ultimo_catalogo = ultimo_prov = 0.0
     while True:
         try:
             if time.time() - ultimo_login > 45 * 60:
@@ -141,11 +141,14 @@ def main():
                 procesar_cola(sb, con, log, cfg, a.flag)
                 if a.catalogo_cada and time.time() - ultimo_catalogo >= a.catalogo_cada:
                     r = subir(con, sb, a.estado, False, log)
-                    log("Catalogo: %s" % json.dumps(r))
-                    try:
-                        subir_proveedores(con, sb, log)
-                    except Exception as e:  # noqa: BLE001  los proveedores no deben parar el catalogo
-                        log("Proveedores: %s" % e)
+                    if r["cambiados"] or r["borrados"]:
+                        log("Catalogo: %s" % json.dumps(r))
+                    if time.time() - ultimo_prov >= 600:
+                        try:
+                            subir_proveedores(con, sb, log)
+                        except Exception as e:  # noqa: BLE001  los proveedores no deben parar el catalogo
+                            log("Proveedores: %s" % e)
+                        ultimo_prov = time.time()
                     ultimo_catalogo = time.time()
             finally:
                 con.close()
