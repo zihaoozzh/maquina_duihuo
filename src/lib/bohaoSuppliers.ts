@@ -35,3 +35,14 @@ export function suggestBohaoSuppliers(name: string, list: BohaoSupplier[], max =
     .sort((x, y) => y.score - x.score);
   return scored.slice(0, max).map((x) => x.p);
 }
+
+/** El proveedor de Bohao que se enlaza solo: solo si el nombre coincide exacto o es el único parecido. */
+export function bestBohaoSupplier(name: string, list: BohaoSupplier[]): BohaoSupplier | null {
+  const n = norm(name);
+  if (!n) return null;
+  const exact = list.filter((p) => norm(p.name) === n || norm(p.nameCn) === n);
+  if (exact.length === 1) return exact[0];
+  if (exact.length > 1) return null;
+  const sug = suggestBohaoSuppliers(name, list, 5);
+  return sug.length === 1 ? sug[0] : null;
+}

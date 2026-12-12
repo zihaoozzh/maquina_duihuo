@@ -1,14 +1,15 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useLiveQuery } from "dexie-react-hooks";
 import Scanner from "../components/Scanner";
 import CheckSheet from "../components/CheckSheet";
-import BohaoPanel from "../components/BohaoPanel";
+import BohaoEstado from "../components/BohaoEstado";
 import LinesEditor, { fromEditable, toEditable, type EditableLine } from "../components/LinesEditor";
 import MoreOptions from "../components/MoreOptions";
 import PricingControls from "../components/PricingControls";
 import { checkLine, db, deleteDocument, updateDocument, updatePricing, type DocLine } from "../lib/db";
 import { altaSiProcede } from "../lib/bohaoAlta";
+import { sincronizarConBohao } from "../lib/bohaoAuto";
 import { barcodeKey } from "../lib/ean";
 import { formatEur, formatQty } from "../lib/num";
 import { docTotal, lineAmount, pricingOf, showsIva, unitPrice, withVat } from "../lib/pricing";
@@ -36,6 +37,11 @@ export default function DocDetailPage() {
   const [error, setError] = useState("");
   const [showPricing, setShowPricing] = useState(false);
   const [filter, setFilter] = useState<"all" | "todo" | "diff">("all");
+
+  // Envío automático a Bohao: alta de productos nuevos y, al terminar de comprobar, el albarán completo
+  useEffect(() => {
+    if (doc && lines) void sincronizarConBohao(doc, lines);
+  }, [doc, lines]);
 
   /** Ejecuta una acción y, si falla, lo muestra en pantalla en vez de no hacer nada. */
   async function attempt(action: () => Promise<void>) {
@@ -296,12 +302,13 @@ export default function DocDetailPage() {
         </div>
       )}
 
+      {lines && <BohaoEstado doc={doc} lines={lines} />}
+
       {!checking && (
         <MoreOptions title="Más opciones: borrar, exportar, ver original">
           <button type="button" className="btn-danger w-full" onClick={removeDoc}>
             {t("Borrar")}
           </button>
-          <BohaoPanel doc={doc} lines={lines} />
           {(doc.filePath || hasLocalFile) && (
             <button type="button" className="btn-secondary w-full" onClick={openOriginal}>
               {t("Ver documento original")}

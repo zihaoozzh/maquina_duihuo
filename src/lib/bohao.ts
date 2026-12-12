@@ -24,6 +24,8 @@ export interface BohaoOptions {
   supplier_id: number | null;
   /** PVP escrito a mano por línea (id de línea → PVP) */
   pvp: Record<string, number>;
+  /** Envío automático al terminar de comprobar: el agente simula y escribe sin pedir aprobación */
+  auto?: boolean;
 }
 
 export interface BohaoJob {
@@ -99,7 +101,7 @@ export async function approve(jobId: string): Promise<void> {
 }
 
 import type { BohaoSupplier } from "./bohaoSuppliers";
-export { suggestBohaoSuppliers, type BohaoSupplier } from "./bohaoSuppliers";
+export { suggestBohaoSuppliers, bestBohaoSupplier, type BohaoSupplier } from "./bohaoSuppliers";
 
 const SUPPLIERS_KEY = "bohao-suppliers";
 
