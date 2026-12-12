@@ -90,6 +90,34 @@ export default function SettingsPage() {
             <button type="button" className="btn-secondary w-full" onClick={() => signOut()}>
               {t("Salir")}
             </button>
+            <details className="rounded-xl bg-slate-50">
+              <summary className="cursor-pointer list-none px-3 py-3 text-base font-semibold text-slate-600 [&::-webkit-details-marker]:hidden">{t("Detalles de la conexión")} ▾</summary>
+              <div className="space-y-3 px-3 pb-3">
+                <p className="text-sm text-slate-600">
+                  {t("Este dispositivo")}: <b>{deviceName()}</b>
+                  {device.limit != null && (
+                    <>
+                      {" "}
+                      · {t("Dispositivos incluidos en esta cuenta")}: <b>{device.limit}</b>
+                    </>
+                  )}
+                </p>
+                <p className="text-sm">
+                  {t("Sincronización")}:{" "}
+                  <b className={sync.status === "error" ? "text-red-700" : ""}>
+                    {sync.status === "syncing" ? t("sincronizando…") : sync.status === "error" ? `${t("error")}: ${t(sync.error)}` : sync.lastSync ? new Date(sync.lastSync).toLocaleTimeString() : "—"}
+                  </b>
+                </p>
+                {(pending ?? 0) > 0 && (
+                  <p className="rounded-xl bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-900">
+                    {t("Cambios sin subir")}: {pending}
+                  </p>
+                )}
+                <button type="button" className="btn-secondary w-full" onClick={() => syncNow()}>
+                  {t("Sincronizar ahora")}
+                </button>
+              </div>
+            </details>
           </div>
         )}
         {message && <p className="text-base font-semibold text-red-700">{message}</p>}
@@ -99,38 +127,10 @@ export default function SettingsPage() {
         <Link to="/proveedores" className="btn-secondary w-full">
           {t("Proveedores")}
         </Link>
-        {session && (
-          <div className="card space-y-3">
-            <h2 className="text-lg font-bold">{t("Base de datos compartida")}</h2>
-            <p className="text-sm text-slate-600">
-              {t("Este dispositivo")}: <b>{deviceName()}</b>
-              {device.limit != null && (
-                <>
-                  {" "}
-                  · {t("Dispositivos incluidos en esta cuenta")}: <b>{device.limit}</b>
-                </>
-              )}
-            </p>
-            <p className="text-sm">
-              {t("Sincronización")}:{" "}
-              <b className={sync.status === "error" ? "text-red-700" : ""}>
-                {sync.status === "syncing" ? t("sincronizando…") : sync.status === "error" ? `${t("error")}: ${t(sync.error)}` : sync.lastSync ? new Date(sync.lastSync).toLocaleTimeString() : "—"}
-              </b>
-            </p>
-            {(pending ?? 0) > 0 && (
-              <p className="rounded-xl bg-amber-50 px-3 py-2 text-sm font-semibold text-amber-900">
-                {t("Cambios sin subir")}: {pending}
-              </p>
-            )}
-            <button type="button" className="btn-secondary w-full" onClick={() => syncNow()}>
-              {t("Sincronizar ahora")}
-            </button>
-          </div>
-        )}
         <div className="card space-y-3">
           <div className="flex items-center justify-between gap-3">
             <h2 className="flex items-center gap-2 text-lg font-bold">
-              <Icon name="sparkle" className="text-violet-600" /> {t("Leer albaranes con IA")}
+              {t("Leer albaranes con IA")}
             </h2>
             <button
               type="button"
@@ -155,7 +155,7 @@ export default function SettingsPage() {
         <div className="card space-y-3">
           <div className="flex items-center justify-between gap-3">
             <h2 className="flex items-center gap-2 text-lg font-bold">
-              <Icon name="globe" className="text-sky-600" /> {t("Catálogo común de proveedores")}
+              {t("Catálogo común de proveedores")}
             </h2>
             <button
               type="button"
@@ -179,19 +179,19 @@ export default function SettingsPage() {
         {admin && (
           <Link to="/admin" className="card flex items-center gap-3 transition active:scale-[0.99]">
             <span className="grid h-12 w-12 shrink-0 place-items-center rounded-xl bg-blue-50 text-[var(--brand)]">
-              <Icon name="shield" className="h-6 w-6" />
+              
             </span>
             <span className="min-w-0 flex-1">
               <span className="block text-lg font-bold">{t("Administración")}</span>
               <span className="block text-sm text-slate-500">{t("Catálogo común de proveedores, cuentas y dispositivos")}</span>
             </span>
-            <Icon name="chevron" className="text-slate-400" />
+            
           </Link>
         )}
 
         <div className="card space-y-3">
           <h2 className="flex items-center gap-2 text-lg font-bold">
-            <Icon name="download" className="text-[var(--brand)]" /> {t("Copia de seguridad")}
+            {t("Copia de seguridad")}
           </h2>
           <p className="text-sm text-slate-600">{t("Descarga en un Excel todos los albaranes, sus líneas y los productos de la caja.")}</p>
           <button
@@ -211,7 +211,7 @@ export default function SettingsPage() {
               }
             }}
           >
-            <Icon name="download" /> {t("Descargar copia (Excel)")}
+            {t("Descargar copia (Excel)")}
           </button>
         </div>
       </MoreOptions>

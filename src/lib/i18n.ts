@@ -31,6 +31,7 @@ const ZH: Record<string, string> = {
   "Actualizar también en Bohao": "同时更新到博浩",
   "Guardar": "保存",
   "Cancelar": "取消",
+  "Detalles de la conexión": "连接详情",
   "Los precios del albarán": "送货单的价格",
   "¿Llevan IVA los precios?": "价格含 IVA 吗？",
   "No llevan IVA (se suma)": "不含 IVA（再加上）",
