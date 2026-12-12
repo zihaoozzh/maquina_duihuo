@@ -19,6 +19,7 @@ from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from agente import CONFIG_POR_DEFECTO, conectar, leer_config, simular, texto  # noqa: E402
+from escritura import FLAG_POR_DEFECTO, EscrituraError, conectar_escritura, escribir, escritura_activada  # noqa: E402
 from catalogo import ESTADO_POR_DEFECTO, Supabase, leer_clave_valor, subir, subir_proveedores  # noqa: E402
 
 SUPABASE_POR_DEFECTO = r"D:\duihuo_agente\supabase.txt"
@@ -66,19 +67,34 @@ def albaran_desde_web(sb, job):
     }
 
 
-def procesar_cola(sb, con, log):
-    for job in sb.select("bohao_queue", "status=in.(pendiente,aprobado)&order=created_at&select=id,doc_id,status,options"):
+def procesar_cola(sb, con, log, cfg_bohao=None, flag=FLAG_POR_DEFECTO):
+    for job in sb.select("bohao_queue", "status=in.(pendiente,aprobado)&order=created_at&select=id,doc_id,status,options,result"):
         filtro = "id=eq.%s" % job["id"]
         try:
             if job["status"] == "aprobado":
-                # Escritura real: pendiente de activar (necesita el ok expreso de la tienda y mas pruebas)
-                sb.patch("bohao_queue", filtro, {"status": "error", "result": {"error": "La escritura en Bohao todavia no esta activada en el agente."}})
-                log("Trabajo %s aprobado, pero la escritura no esta activada" % job["id"])
+                if not escritura_activada(flag):
+                    sb.patch("bohao_queue", filtro, {"status": "error", "result": {"error": "La escritura en Bohao no esta activada en el PC de la caja. Hace falta el ok de la tienda; mientras tanto solo se simula."}})
+                    log("Trabajo %s aprobado, pero la escritura NO esta activada (falta %s)" % (job["id"], flag))
+                    continue
+                albaran = albaran_desde_web(sb, job)
+                cw = conectar_escritura(cfg_bohao)
+                try:
+                    r = escribir(con, cw, albaran, job["id"], (job.get("result") or {}).get("resumen"))
+                finally:
+                    cw.close()
+                sb.patch("bohao_queue", filtro, {"status": "hecho", "result": {"text": r["texto"], "documento": r["documento"], "registro": r.get("registro")}})
+                log("Trabajo %s ESCRITO en Bohao: albaran %s (%s)" % (job["id"], r["documento"], r["estado"]))
                 continue
             albaran = albaran_desde_web(sb, job)
             informe = simular(con, albaran)
             sb.patch("bohao_queue", filtro, {"status": "simulado", "result": {"text": texto(informe, albaran), "resumen": informe["resumen"], "avisos": informe["avisos"]}})
             log("Trabajo %s simulado: %s" % (job["id"], json.dumps(informe["resumen"])))
+        except EscrituraError as e:
+            log("Trabajo %s NO escrito: %s" % (job["id"], e))
+            try:
+                sb.patch("bohao_queue", filtro, {"status": "error", "result": {"error": str(e)[:500]}})
+            except Exception:  # noqa: BLE001
+                pass
         except Exception as e:  # noqa: BLE001
             log("Trabajo %s fallo: %s" % (job["id"], e))
             try:
@@ -93,12 +109,13 @@ def main():
     ap.add_argument("--supabase", default=SUPABASE_POR_DEFECTO)
     ap.add_argument("--estado", default=ESTADO_POR_DEFECTO)
     ap.add_argument("--log", default=LOG_POR_DEFECTO)
+    ap.add_argument("--flag", default=FLAG_POR_DEFECTO, help="archivo cuya existencia activa la escritura real")
     ap.add_argument("--una-vez", action="store_true")
     ap.add_argument("--cada", type=int, default=30, help="segundos entre comprobaciones de la cola")
     ap.add_argument("--catalogo-cada", type=int, default=600, help="segundos entre subidas del catalogo (0 = nunca)")
     a = ap.parse_args()
     log = log_a(a.log)
-    log("Agente iniciado (solo lectura en Bohao)")
+    log("Agente iniciado (%s)" % ("ESCRITURA ACTIVADA" if escritura_activada(a.flag) else "solo lectura en Bohao"))
     sb = Supabase(leer_clave_valor(a.supabase))
     ultimo_login = ultimo_catalogo = 0.0
     while True:
@@ -106,9 +123,10 @@ def main():
             if time.time() - ultimo_login > 45 * 60:
                 sb.login()
                 ultimo_login = time.time()
-            con = conectar(leer_config(a.config))
+            cfg = leer_config(a.config)
+            con = conectar(cfg)
             try:
-                procesar_cola(sb, con, log)
+                procesar_cola(sb, con, log, cfg, a.flag)
                 if a.catalogo_cada and time.time() - ultimo_catalogo >= a.catalogo_cada:
                     r = subir(con, sb, a.estado, False, log)
                     log("Catalogo: %s" % json.dumps(r))
