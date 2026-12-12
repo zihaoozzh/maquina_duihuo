@@ -31,7 +31,8 @@ export async function sincronizarConBohao(doc: DeliveryDoc, lines: DocLine[], pr
     const done = sent();
     const last = await latestJob(doc.id);
     // En marcha o ya hecho: nunca otro envío (el stock se sumaría dos veces). Tras un error, solo con «Reintentar».
-    if (last && last.status !== "error" && last.status !== "cancelado") return;
+    const viejoManual = !!last && !last.options?.auto && (last.status === "simulado" || last.status === "aprobado"); // restos del panel antiguo
+    if (last && !viejoManual && last.status !== "error" && last.status !== "cancelado") return;
     if (done[doc.id] === firma) return;
     const pricing = pricingOf(doc);
     const unit: Record<string, number> = {};
