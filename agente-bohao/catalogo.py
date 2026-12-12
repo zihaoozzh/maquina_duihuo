@@ -192,6 +192,22 @@ def guardar_estado(ruta, estado):
     os.replace(tmp, ruta)
 
 
+def leer_proveedores(con):
+    """Proveedores de Bohao (solo numero, nombres y CIF: nada de cuentas bancarias ni telefonos)."""
+    with con.cursor() as cur:
+        cur.execute("SELECT EmpresaID, NombreES, NombreCN, CIF, Bloqueado FROM proveedor ORDER BY EmpresaID")
+        return [{"id": int(r["EmpresaID"]), "name": r["NombreES"] or "", "nameCn": r["NombreCN"] or "", "cif": r["CIF"] or "",
+                 "blocked": bool(r["Bloqueado"])} for r in cur.fetchall()]
+
+
+def subir_proveedores(con, sb, log=print):
+    """Sube la lista de proveedores de Bohao a la web (meta «bohao_proveedores») para enlazarlos con «Mis proveedores»."""
+    lista = leer_proveedores(con)
+    sb.upsert("meta", [{"key": "bohao_proveedores", "value": {"list": lista, "updatedAt": datetime.now(timezone.utc).isoformat()}}], "shop_id,key")
+    log("Proveedores de Bohao subidos: %d" % len(lista))
+    return len(lista)
+
+
 def subir(con, sb, ruta_estado, completo=False, log=print):
     cat = leer_catalogo(con)
     estado = None if completo else cargar_estado(ruta_estado)

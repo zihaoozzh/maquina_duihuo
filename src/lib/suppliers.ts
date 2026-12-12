@@ -24,6 +24,9 @@ export interface Supplier {
   updatedAt: number;
   /** Albaranes guardados de este proveedor */
   docCount: number;
+  /** Proveedor de Bohao enlazado (número EmpresaID) */
+  bohaoId?: number;
+  bohaoName?: string;
 }
 
 /** Mapeo vacío para un proveedor creado a mano (las columnas se detectan solas la primera vez). */
@@ -52,6 +55,10 @@ export function groupSuppliers(saved: SavedMapping[], docs: Pick<DeliveryDoc, "s
     if (m.updatedAt >= g.updatedAt) {
       g.updatedAt = m.updatedAt;
       if (m.supplier) g.name = m.supplier;
+    }
+    if (m.mapping.bohaoId != null && (g.bohaoId == null || m.updatedAt >= g.updatedAt)) {
+      g.bohaoId = m.mapping.bohaoId;
+      g.bohaoName = m.mapping.bohaoName;
     }
     groups.set(id, g);
   }
@@ -139,4 +146,25 @@ export function applySupplierMapping(saved: ExcelMapping, auto: ExcelMapping, sh
     headerRow: isManual(saved) || !hasColumns ? auto.headerRow : saved.headerRow,
     columns: hasColumns ? saved.columns : auto.columns,
   };
+}
+
+/** Enlaza un proveedor de la tienda con uno de Bohao (o quita el enlace con null). No toca nada más. */
+export async function setBohaoLink(s: Supplier, link: { id: number; name: string } | null): Promise<void> {
+  const now = Date.now();
+  await db.transaction("rw", db.mappings, async () => {
+    for (const key of s.keys) {
+      const cur = await db.mappings.get(key);
+      if (!cur || cur.forgotten) continue;
+      const mapping = { ...cur.mapping };
+      if (link) {
+        mapping.bohaoId = link.id;
+        mapping.bohaoName = link.name;
+      } else {
+        delete mapping.bohaoId;
+        delete mapping.bohaoName;
+      }
+      await db.mappings.put({ ...cur, mapping, updatedAt: now, dirty: 1 });
+    }
+  });
+  notifyLocalChange();
 }

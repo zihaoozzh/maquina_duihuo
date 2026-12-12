@@ -2,9 +2,10 @@
  * «Mis proveedores»: la lista sencilla de nombres de proveedor de la tienda, para que coincidan con
  * los que tiene en Bohao. Solo nombres: las columnas, el IVA y las plantillas están en administración.
  */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { createSupplier, listSuppliers, updateSupplier, type Supplier } from "../lib/suppliers";
+import { createSupplier, listSuppliers, setBohaoLink, updateSupplier, type Supplier } from "../lib/suppliers";
+import { loadBohaoSuppliers, suggestBohaoSuppliers, type BohaoSupplier } from "../lib/bohao";
 import { supplierKey } from "../lib/excelMapping";
 import { t } from "../lib/i18n";
 import PageTitle from "../components/PageTitle";
@@ -15,6 +16,10 @@ export default function MySuppliersPage() {
   const [name, setName] = useState("");
   const [editing, setEditing] = useState<{ id: string; value: string } | null>(null);
   const [error, setError] = useState("");
+  const [bohao, setBohao] = useState<BohaoSupplier[]>([]);
+  useEffect(() => {
+    void loadBohaoSuppliers().then(setBohao).catch(() => {});
+  }, []);
 
   const exists = (n: string, exceptId?: string) => (suppliers ?? []).some((s) => s.id !== exceptId && supplierKey(s.name) === supplierKey(n));
 
@@ -109,6 +114,37 @@ export default function MySuppliersPage() {
                   <button type="button" className="btn-secondary shrink-0" onClick={() => setEditing({ id: s.id, value: s.name })}>
                     {t("Cambiar nombre")}
                   </button>
+                </div>
+              )}
+              {bohao.length > 0 && (
+                <div className="space-y-1">
+                  <label className="label" htmlFor={`bohao-${s.id}`}>
+                    {t("Proveedor en Bohao")}
+                  </label>
+                  <select
+                    id={`bohao-${s.id}`}
+                    className="input"
+                    value={s.bohaoId ?? ""}
+                    onChange={(e) => {
+                      const p = bohao.find((x) => String(x.id) === e.target.value);
+                      void setBohaoLink(s, p ? { id: p.id, name: p.name || p.nameCn } : null);
+                    }}
+                  >
+                    <option value="">{t("Sin enlazar")}</option>
+                    {(s.bohaoId != null && !bohao.some((x) => x.id === s.bohaoId) ? [{ id: s.bohaoId, name: s.bohaoName ?? "", nameCn: "", cif: "" }] : []).concat(bohao).map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {(p.name || p.nameCn) + " · nº " + p.id}
+                      </option>
+                    ))}
+                  </select>
+                  {s.bohaoId == null && suggestBohaoSuppliers(s.name, bohao, 1)[0] && (
+                    <button type="button" className="text-sm font-semibold text-sky-700 underline" onClick={() => {
+                      const p = suggestBohaoSuppliers(s.name, bohao, 1)[0];
+                      void setBohaoLink(s, { id: p.id, name: p.name || p.nameCn });
+                    }}>
+                      {t("Usar")} {suggestBohaoSuppliers(s.name, bohao, 1)[0].name || suggestBohaoSuppliers(s.name, bohao, 1)[0].nameCn} (nº {suggestBohaoSuppliers(s.name, bohao, 1)[0].id})
+                    </button>
+                  )}
                 </div>
               )}
             </li>

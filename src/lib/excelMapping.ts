@@ -42,6 +42,9 @@ export interface ExcelMapping {
   aiPricesWithIva?: boolean;
   /** Solo PDF con texto: dónde está cada dato en la página, para leerlo sin IA la próxima vez */
   layout?: PdfLayout;
+  /** Proveedor de Bohao enlazado (EmpresaID) y su nombre, para inyectar los albaranes con el proveedor correcto */
+  bohaoId?: number;
+  bohaoName?: string;
 }
 
 export interface Sheet {

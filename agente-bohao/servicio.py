@@ -19,7 +19,7 @@ from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from agente import CONFIG_POR_DEFECTO, conectar, leer_config, simular, texto  # noqa: E402
-from catalogo import ESTADO_POR_DEFECTO, Supabase, leer_clave_valor, subir  # noqa: E402
+from catalogo import ESTADO_POR_DEFECTO, Supabase, leer_clave_valor, subir, subir_proveedores  # noqa: E402
 
 SUPABASE_POR_DEFECTO = r"D:\duihuo_agente\supabase.txt"
 LOG_POR_DEFECTO = r"D:\duihuo_agente\servicio_log.txt"
@@ -48,7 +48,11 @@ def albaran_desde_web(sb, job):
     docs = sb.select("docs", "id=eq.%s&select=supplier,number,date" % job["doc_id"])
     if not docs:
         raise RuntimeError("El albaran ya no existe en la web")
-    lineas = sb.select("lines", "doc_id=eq.%s&deleted=eq.false&order=pos&select=id,ean,ref,description,qty,price,discount" % job["doc_id"])
+    campos = "id,ean,ref,description,qty,price,discount"
+    try:  # precio_venta existe solo si la base de datos tiene la migracion del PVP por linea
+        lineas = sb.select("lines", "doc_id=eq.%s&deleted=eq.false&order=pos&select=%s,precio_venta" % (job["doc_id"], campos))
+    except RuntimeError:
+        lineas = sb.select("lines", "doc_id=eq.%s&deleted=eq.false&order=pos&select=%s" % (job["doc_id"], campos))
     o = job.get("options") or {}
     pvp = o.get("pvp") or {}
     unit = o.get("unit") or {}
@@ -57,8 +61,8 @@ def albaran_desde_web(sb, job):
             l["price"] = unit[l["id"]]
     return {
         "supplier": docs[0]["supplier"], "number": docs[0]["number"], "date": docs[0]["date"],
-        "options": {"update_prices": bool(o.get("update_prices")), "margin_pct": o.get("margin_pct"), "prices_with_iva": bool(o.get("prices_with_iva")), "iva_rate": o.get("iva_rate", 21)},
-        "lines": [dict(l, pvp=pvp.get(l["id"])) for l in lineas],
+        "options": {"supplier_id": o.get("supplier_id"), "update_prices": bool(o.get("update_prices")), "margin_pct": o.get("margin_pct"), "prices_with_iva": bool(o.get("prices_with_iva")), "iva_rate": o.get("iva_rate", 21)},
+        "lines": [dict(l, pvp=pvp.get(l["id"], l.get("precio_venta"))) for l in lineas],
     }
 
 
@@ -108,6 +112,10 @@ def main():
                 if a.catalogo_cada and time.time() - ultimo_catalogo >= a.catalogo_cada:
                     r = subir(con, sb, a.estado, False, log)
                     log("Catalogo: %s" % json.dumps(r))
+                    try:
+                        subir_proveedores(con, sb, log)
+                    except Exception as e:  # noqa: BLE001  los proveedores no deben parar el catalogo
+                        log("Proveedores: %s" % e)
                     ultimo_catalogo = time.time()
             finally:
                 con.close()
