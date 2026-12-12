@@ -61,11 +61,6 @@ export default function SettingsPage() {
         <input className="input" defaultValue={worker} onBlur={(e) => setWorkerName(e.target.value)} />
       </div>
 
-      <Link to="/proveedores" className="card block py-5 transition active:scale-[0.99]">
-        <span className="block text-xl font-bold">{t("Proveedores")}</span>
-        <span className="block text-base text-slate-500">{t("Lo que la app recuerda de cada uno")}</span>
-      </Link>
-
       <div className="card space-y-3">
         <h2 className="text-xl font-bold">{t("Iniciar sesión de la tienda")}</h2>
         {!session && (
@@ -99,6 +94,9 @@ export default function SettingsPage() {
       </div>
 
       <MoreOptions title="Opciones avanzadas">
+        <Link to="/proveedores" className="btn-secondary w-full">
+          {t("Proveedores")}
+        </Link>
         {session && (
           <div className="card space-y-3">
             <h2 className="text-lg font-bold">{t("Base de datos compartida")}</h2>

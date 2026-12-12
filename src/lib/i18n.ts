@@ -31,6 +31,7 @@ const ZH: Record<string, string> = {
   "Actualizar también en Bohao": "同时更新到博浩",
   "Guardar": "保存",
   "Cancelar": "取消",
+  "Proveedor nuevo": "新供应商",
   "Iniciar sesión de la tienda": "登录店铺",
   "Con la sesión iniciada, tus datos se comparten entre tus móviles": "登录后，您的数据会在您的手机之间共享",
   "Salir": "退出",

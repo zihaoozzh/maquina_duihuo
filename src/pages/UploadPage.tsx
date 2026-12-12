@@ -13,7 +13,7 @@ import Icon from "../components/Icon";
 import WeixinHelp from "../components/WeixinHelp";
 import MoreOptions from "../components/MoreOptions";
 import ColumnMapper, { type MapperMeta } from "../components/ColumnMapper";
-import { lineKey, type ExcelMapping } from "../lib/excelMapping";
+import { lineKey, supplierKey, type ExcelMapping } from "../lib/excelMapping";
 import { forgetMapping, mappingKeys, saveMapping } from "../lib/mappings";
 import { prepareAiDocument, prepareExcel, type ExcelRead } from "../lib/importer";
 import { aiAvailable, askAiDocumentPages, type AiBlock } from "../lib/ai";
@@ -118,6 +118,8 @@ export default function UploadPage() {
   const suppliers = useLiveQuery(listSuppliers, []);
   const [supplierId] = useState(() => params.get("proveedor") ?? "");
   const chosen = suppliers?.find((s) => s.id === supplierId);
+  /** Proveedor con el que se está leyendo ahora (el elegido en la revisión o el de la dirección) */
+  const supplierRef = useRef<Supplier | undefined>(undefined);
   /** ¿Se puede usar la IA? (activada en Ajustes, con sesión e internet) */
   async function allowAi(): Promise<boolean> {
     return aiAvailable();
@@ -139,7 +141,7 @@ export default function UploadPage() {
       return false;
     }
     setNotice("");
-    const excel = await prepareAiDocument(r.doc, chosen?.name);
+    const excel = await prepareAiDocument(r.doc, supplierRef.current?.name);
     if (rows) excel.mapping = withLearnedLayout(excel.mapping, rows, r.doc.lines, excel.footerTotals);
     setStep({ kind: "map", excel });
     return true;
@@ -163,14 +165,16 @@ export default function UploadPage() {
     if (notice) setNotice(notice);
     setFooter({ totals: doc.footerTotals, adjustments: doc.adjustments });
     setLines(doc.lines.length ? doc.lines.map(toEditable) : [emptyLine()]);
-    setMeta({ supplier: chosen?.name || doc.supplier, number: doc.number, date: doc.date || new Date().toISOString().slice(0, 10) });
+    setMeta({ supplier: supplierRef.current?.name || doc.supplier, number: doc.number, date: doc.date || new Date().toISOString().slice(0, 10) });
     setPricingEdit(null);
     setStep({ kind: "review" });
   }
 
-  async function onFiles(list: FileList | File[] | null | undefined) {
+  async function onFiles(list: FileList | File[] | null | undefined, supplier?: Supplier) {
     const picked = list ? Array.from(list) : [];
     if (picked.length === 0) return;
+    supplierRef.current = supplier ?? chosen;
+    const chosenNow = supplierRef.current;
     setFiles(picked);
     setExcelChoice(null);
     setStep({ kind: "reading", progress: 0 });
@@ -179,7 +183,7 @@ export default function UploadPage() {
       if (kind === "excel") {
         setNotice("");
         // Proveedor elegido con columnas guardadas: no hace falta la IA
-        setStep({ kind: "map", excel: await readExcel(picked[0], chosen?.excel ? false : await allowAi(), chosen) });
+        setStep({ kind: "map", excel: await readExcel(picked[0], chosenNow?.excel ? false : await allowAi(), chosenNow) });
         return;
       }
       if (kind === "photo" && (await tryAiDocument(picked.filter((f) => kindOf(f) === "photo"), "photo"))) return;
@@ -188,7 +192,7 @@ export default function UploadPage() {
         // bien (sin líneas o la suma no cuadra) y de su lectura se aprende la plantilla de este proveedor.
         const rows = await readPdfRows(picked[0]).catch(() => null);
         if (rows) {
-          const plan = await planPdf(rows, chosen?.name);
+          const plan = await planPdf(rows, chosenNow?.name);
           if (plan.kind === "local") {
             showReview(plan.doc, plan.doc.dropped > 0 ? `${t("Filas sin código de barras descartadas (revísalas en el documento)")}: ${plan.doc.dropped}` : "");
             return;
@@ -246,6 +250,17 @@ export default function UploadPage() {
     return () => window.removeEventListener("paste", onPaste);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [step.kind]);
+
+  /** El proveedor elegido en la revisión: se vuelve a leer con lo que la app recuerda de él (sin IA) */
+  function changeSupplier(id: string) {
+    const sup = suppliers?.find((s) => s.id === id);
+    if (!sup) {
+      setMeta({ ...meta, supplier: "" });
+      return;
+    }
+    setMeta({ ...meta, supplier: sup.name });
+    if (files.length && kindOf(files[0]) !== "photo") void onFiles(files, sup);
+  }
 
   const fileMeta = () => ({ fileName: files.map((f) => f.name).join(", "), source: kindOf(files[0]) === "photo" ? ("manual" as const) : kindOf(files[0]) });
 
@@ -408,9 +423,25 @@ export default function UploadPage() {
             <span className="truncate">{files.map((f) => f.name).join(", ")}</span>
           </span>
         </div>
-        <div>
-          <label className="label">{t("Proveedor")}</label>
-          <input className="input" value={meta.supplier} onChange={(e) => setMeta({ ...meta, supplier: e.target.value })} />
+        <div className="space-y-2">
+          <label className="label text-base">{t("Proveedor")}</label>
+          {(suppliers?.length ?? 0) > 0 && (
+            <select
+              className="input py-3 text-lg"
+              value={suppliers?.find((s) => supplierKey(s.name) === supplierKey(meta.supplier))?.id ?? ""}
+              onChange={(e) => changeSupplier(e.target.value)}
+            >
+              <option value="">{t("Proveedor nuevo")}</option>
+              {suppliers?.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name || t("Sin nombre")}
+                </option>
+              ))}
+            </select>
+          )}
+          {!suppliers?.some((s) => supplierKey(s.name) === supplierKey(meta.supplier)) && (
+            <input className="input py-3 text-lg" placeholder={t("Nombre del proveedor")} value={meta.supplier} onChange={(e) => setMeta({ ...meta, supplier: e.target.value })} />
+          )}
         </div>
         <div className="grid grid-cols-2 gap-2">
           <div>
