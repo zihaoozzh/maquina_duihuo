@@ -73,9 +73,12 @@ function client() {
   return c;
 }
 
+/** Filtro: los trabajos de alta de un producto (kind = producto) no cuentan como envío del albarán. */
+const NOT_PRODUCT = "options->>kind.is.null,options->>kind.neq.producto";
+
 /** Último trabajo de un albarán (o null). */
 export async function latestJob(docId: string): Promise<BohaoJob | null> {
-  const { data, error } = await client().from("bohao_queue").select("*").eq("doc_id", docId).order("created_at", { ascending: false }).limit(1);
+  const { data, error } = await client().from("bohao_queue").select("*").eq("doc_id", docId).or(NOT_PRODUCT).order("created_at", { ascending: false }).limit(1);
   if (error) throw error;
   return ((data as BohaoJob[] | null) ?? [])[0] ?? null;
 }
@@ -83,7 +86,7 @@ export async function latestJob(docId: string): Promise<BohaoJob | null> {
 /** Crea un trabajo nuevo; los anteriores sin terminar de ese albarán se cancelan. */
 export async function enqueue(docId: string, options: BohaoOptions): Promise<void> {
   const sb = client();
-  const prev = await sb.from("bohao_queue").update({ status: "cancelado" }).eq("doc_id", docId).in("status", ["pendiente", "simulado"]);
+  const prev = await sb.from("bohao_queue").update({ status: "cancelado" }).eq("doc_id", docId).in("status", ["pendiente", "simulado"]).or(NOT_PRODUCT);
   if (prev.error) throw prev.error;
   const { error } = await sb.from("bohao_queue").insert({ doc_id: docId, status: "pendiente", options });
   if (error) throw error;
@@ -120,4 +123,43 @@ export async function loadBohaoSuppliers(): Promise<BohaoSupplier[]> {
     /* ignorar */
   }
   return list;
+}
+
+const ALTA_KEY = "bohao-alta-al-comprobar";
+/** ¿Dar de alta en Bohao los productos nuevos según se comprueba cada línea? (apagado por defecto) */
+export const loadAltaAlComprobar = (): boolean => {
+  try {
+    return localStorage.getItem(ALTA_KEY) === "1";
+  } catch {
+    return false;
+  }
+};
+export const saveAltaAlComprobar = (v: boolean) => {
+  try {
+    localStorage.setItem(ALTA_KEY, v ? "1" : "0");
+  } catch {
+    /* ignorar */
+  }
+};
+
+export interface BohaoProductJob {
+  kind: "producto";
+  line_id: string;
+  ean: string;
+  ref: string;
+  description: string;
+  /** Precio unitario del albarán según sus ajustes (descuento aplicado o no) */
+  unit: number | null;
+  prices_with_iva: boolean;
+  iva_rate: number;
+  margin_pct: number | null;
+  supplier_id: number | null;
+  /** PVP (con IVA) escrito al comprobar; null = sin PVP */
+  pvp: number | null;
+}
+
+/** Pide al agente dar de alta ya un producto nuevo (sin esperar al final del albarán). */
+export async function enqueueProduct(docId: string, job: BohaoProductJob): Promise<void> {
+  const { error } = await client().from("bohao_queue").insert({ doc_id: docId, status: "pendiente", options: job });
+  if (error) throw error;
 }

@@ -8,6 +8,7 @@ import LinesEditor, { fromEditable, toEditable, type EditableLine } from "../com
 import MoreOptions from "../components/MoreOptions";
 import PricingControls from "../components/PricingControls";
 import { checkLine, db, deleteDocument, updateDocument, updatePricing, type DocLine } from "../lib/db";
+import { altaSiProcede } from "../lib/bohaoAlta";
 import { barcodeKey } from "../lib/ean";
 import { formatEur, formatQty } from "../lib/num";
 import { docTotal, lineAmount, pricingOf, showsIva, unitPrice, withVat } from "../lib/pricing";
@@ -68,6 +69,7 @@ export default function DocDetailPage() {
   async function confirmLine(line: DocLine, received: number, salePrice: number | null) {
     await attempt(async () => {
       await checkLine(line.id, received, worker, salePrice);
+      if (doc) void altaSiProcede(doc, line, salePrice);
       setOpen(null);
       const d = line.qty == null ? 0 : received - line.qty;
       setFlash({

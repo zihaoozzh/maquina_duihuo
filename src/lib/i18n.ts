@@ -35,6 +35,8 @@ const ZH: Record<string, string> = {
   "Actualizar también en Bohao": "同时更新到博浩",
   "Proveedor en Bohao": "博浩中的供应商",
   "Sin enlazar": "未关联",
+  "Dar de alta en Bohao los productos nuevos según compruebo cada línea": "核对每一行时，把新商品直接添加到博浩",
+  "el PVP solo si escribiste precio de venta": "仅在填写了售价时更新售价",
   "Traer proveedores de Bohao": "从博浩导入供应商",
   "proveedores añadidos": "个供应商已添加",
   "enlazados": "个已关联",

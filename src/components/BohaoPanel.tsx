@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db, type DeliveryDoc, type DocLine } from "../lib/db";
-import { approve, costNoIva, enqueue, latestJob, loadBohaoSuppliers, loadMargin, saveMargin, suggestBohaoSuppliers, suggestedPvp, lineKey, type BohaoJob, type BohaoStatus, type BohaoSupplier } from "../lib/bohao";
+import { approve, costNoIva, enqueue, latestJob, loadAltaAlComprobar, loadBohaoSuppliers, loadMargin, saveAltaAlComprobar, saveMargin, suggestBohaoSuppliers, suggestedPvp, lineKey, type BohaoJob, type BohaoStatus, type BohaoSupplier } from "../lib/bohao";
 import { createSupplier, listSuppliers, setBohaoLink } from "../lib/suppliers";
 import { supplierKey } from "../lib/excelMapping";
 import { pricingOf, rateOf, unitPrice } from "../lib/pricing";
@@ -22,7 +22,8 @@ const STATUS_TEXT: Record<BohaoStatus, string> = {
 export default function BohaoPanel({ doc, lines }: { doc: DeliveryDoc; lines: DocLine[] }) {
   const { session } = useCloud();
   const [open, setOpen] = useState(false);
-  const [updatePrices, setUpdatePrices] = useState(false);
+  const [updatePrices, setUpdatePrices] = useState(true);
+  const [altaAlComprobar, setAltaAlComprobar] = useState(loadAltaAlComprobar);
   const [margin, setMargin] = useState(loadMargin);
   const [pvps, setPvps] = useState<Record<string, string>>({});
   const [job, setJob] = useState<BohaoJob | null>(null);
@@ -164,8 +165,12 @@ export default function BohaoPanel({ doc, lines }: { doc: DeliveryDoc; lines: Do
             )}
           </div>
           <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" className="mt-1" checked={altaAlComprobar} onChange={(e) => { setAltaAlComprobar(e.target.checked); saveAltaAlComprobar(e.target.checked); }} />
+            <span>{t("Dar de alta en Bohao los productos nuevos según compruebo cada línea")}</span>
+          </label>
+          <label className="flex items-start gap-2 text-sm">
             <input type="checkbox" className="mt-1" checked={updatePrices} onChange={(e) => setUpdatePrices(e.target.checked)} />
-            <span>{t("Actualizar también el coste y el PVP de los productos que ya existen en Bohao")}</span>
+            <span>{t("Actualizar también el coste y el PVP de los productos que ya existen en Bohao")} ({t("el PVP solo si escribiste precio de venta")})</span>
           </label>
           <div>
             <label className="label">{t("Margen para productos nuevos (% sobre el coste sin IVA)")}</label>

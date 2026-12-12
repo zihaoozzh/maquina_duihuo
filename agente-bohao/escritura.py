@@ -214,3 +214,47 @@ def escribir(con_lectura, con_escritura, albaran, job_id, resumen_aprobado=None,
         texto.append("Aviso: Bohao tiene el stock bloqueado; no se ha tocado el stock.")
     texto += registro.get("avisos", [])
     return {"estado": "hecho", "documento": documento, "registro": {k: registro[k] for k in ("productos_nuevos", "precios_antes", "stock")}, "texto": "\n".join(texto)}
+
+
+def crear_producto(con_lectura, con_escritura, job, job_id):
+    """Alta inmediata de UN producto nuevo (al comprobar la linea). No toca stock ni el albaran: eso va al final.
+    Si el producto ya existe (p. ej. lo dio de alta otro sistema), no hace nada."""
+    code = ((job.get("ean") or job.get("ref") or "").strip())
+    if not code:
+        raise EscrituraError("La linea no tiene codigo.")
+    if len(code) > 20:
+        raise EscrituraError("El codigo %s es demasiado largo para Bohao (maximo 20)." % code)
+    nombre = (job.get("description") or code).strip()[:255]
+    coste = coste_neto({"price": job.get("unit")}, bool(job.get("prices_with_iva")), job.get("iva_rate"))
+    pvp = dec(job.get("pvp"))
+    origen = "indicado en la web"
+    if pvp is None or pvp <= 0:
+        pvp, origen = pvp_propuesto({"price": job.get("unit")}, {"margin_pct": job.get("margin_pct"), "prices_with_iva": job.get("prices_with_iva"),
+                                                               "iva_rate": job.get("iva_rate")}, existente=False)
+    proveedor = int(job["supplier_id"]) if job.get("supplier_id") not in (None, "") else 0
+    cur = con_escritura.cursor()
+    try:
+        art, _ = buscar_articulo(cur, job.get("ean") or "", job.get("ref") or "")
+        if not art and job.get("ref"):
+            art, _ = buscar_articulo(cur, job.get("ref"))
+        if art:
+            con_escritura.rollback()
+            return {"estado": "ya_existia", "texto": "El producto %s ya existe en Bohao (%s): no se crea." % (code, art["NombreES"] or art["NombreCN"])}
+        cur.execute(
+            "INSERT INTO articulo (ArticuloID, CodigoBarra, NombreES, PrecioDetalle, PrecioCoste, FechaPrecioCoste, ClaseID, EmpresaID, FacturaPorcentaje, Observacion) "
+            "VALUES (%s,'',%s,%s,%s,%s,%s,%s,100.00,%s)",
+            (code, nombre, pvp if pvp and pvp > 0 else 0, coste, date.today(), 1, proveedor, "Alta automatica desde Maquina Duihuo"))
+        con_escritura.commit()
+    except Exception:
+        con_escritura.rollback()
+        raise
+    finally:
+        cur.close()
+    aviso = "" if pvp and pvp > 0 else " SIN PVP (queda a 0 en la caja)"
+    try:
+        os.makedirs(CARPETA_REGISTROS, exist_ok=True)
+        with open(os.path.join(CARPETA_REGISTROS, "producto_%s.json" % job_id), "w", encoding="utf-8") as f:
+            json.dump({"trabajo": job_id, "ArticuloID": code, "NombreES": nombre, "PrecioDetalle": str(pvp), "PrecioCoste": str(coste), "EmpresaID": proveedor}, f, ensure_ascii=False, indent=2)
+    except OSError:
+        pass
+    return {"estado": "creado", "texto": "Producto creado en Bohao: %s (%s) PVP %s (%s)%s" % (code, nombre, pvp, origen, aviso)}
