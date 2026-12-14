@@ -9,6 +9,7 @@ import PricingControls from "../components/PricingControls";
 import { saveDocument, type DocSource } from "../lib/db";
 import type { Pricing } from "../lib/pricing";
 import { t } from "../lib/i18n";
+import { useCloud } from "../lib/cloud";
 import Icon from "../components/Icon";
 import PageTitle from "../components/PageTitle";
 import WeixinHelp from "../components/WeixinHelp";
@@ -104,6 +105,7 @@ export default function UploadPage() {
   const fileRef = useRef<HTMLInputElement>(null);
   const [params, setParams] = useSearchParams();
   const [dragging, setDragging] = useState(false);
+  const { session } = useCloud();
   const [step, setStep] = useState<Step>({ kind: "pick" });
   const [files, setFiles] = useState<File[]>([]);
   const [notice, setNotice] = useState("");
@@ -287,6 +289,7 @@ export default function UploadPage() {
   async function save() {
     const clean = lines.map(fromEditable).filter((l) => l.description || l.ean || l.ref);
     if (clean.length === 0 || files.length === 0) return;
+    if (check?.kind === "mismatch" && !window.confirm(t("Las cifras no cuadran con el total del albarán. ¿Seguro que las líneas están bien?"))) return;
     setSaving(true);
     try {
       if (excelChoice) {
@@ -462,6 +465,11 @@ export default function UploadPage() {
         </p>
       )}
       {check && <TotalsNotice check={check} />}
+      {session && (
+        <p className="card text-base text-slate-700">
+          {t("Mira que las líneas, cantidades y precios estén bien. No se envía nada a Bohao hasta que confirmes.")}
+        </p>
+      )}
       <div className="px-1">
         <h2 className="text-lg font-bold">{t("Revisa las líneas antes de guardar")}</h2>
       </div>
@@ -484,7 +492,7 @@ export default function UploadPage() {
           {t("Cancelar")}
         </button>
         <button type="button" className="btn-primary flex-[2] !min-h-[52px] !py-2 text-xl" disabled={saving} onClick={save}>
-          {t("Guardar albarán")}
+          {session ? t("Confirmar y enviar a Bohao") : t("Guardar albarán")}
         </button>
       </div>
     </div>
