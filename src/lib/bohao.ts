@@ -166,16 +166,18 @@ export async function enqueueProduct(docId: string, job: BohaoProductJob): Promi
   if (error) throw error;
 }
 
-/** Cambio de precio de un producto ya enviado: el agente actualiza el coste en Bohao (solo el coste, nunca el PVP). */
+/** Cambio de precio de un producto ya enviado: el agente actualiza en Bohao el coste (unit) y/o el PVP (pvp) que vengan. */
 export interface BohaoPriceJob {
   kind: "precio";
   line_id: string;
   ean: string;
   ref: string;
-  /** 单价: precio de lista, sin descuento */
-  unit: number;
+  /** 单价: precio de lista, sin descuento (solo si ha cambiado el precio de compra) */
+  unit?: number;
   prices_with_iva: boolean;
   iva_rate: number;
+  /** PVP con IVA (solo si ha cambiado el precio de venta) */
+  pvp?: number;
 }
 
 export async function enqueuePriceChange(docId: string, job: BohaoPriceJob): Promise<void> {

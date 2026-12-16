@@ -8,7 +8,7 @@ import LinesEditor, { fromEditable, toEditable, type EditableLine } from "../com
 import MoreOptions from "../components/MoreOptions";
 import PricingControls from "../components/PricingControls";
 import { checkLine, db, deleteDocument, updateDocument, updatePricing, type DocLine } from "../lib/db";
-import { altaSiProcede, enviarCambiosDePrecio } from "../lib/bohaoAlta";
+import { altaSiProcede, enviarCambiosDePrecio, enviarPvpDeLinea } from "../lib/bohaoAlta";
 import { sincronizarConBohao } from "../lib/bohaoAuto";
 import { barcodeKey } from "../lib/ean";
 import { formatEur, formatQty } from "../lib/num";
@@ -76,6 +76,7 @@ export default function DocDetailPage() {
     await attempt(async () => {
       await checkLine(line.id, received, worker, salePrice);
       if (doc) void altaSiProcede(doc, line, salePrice);
+      if (doc) void enviarPvpDeLinea(doc, line, salePrice);
       setOpen(null);
       const d = line.qty == null ? 0 : received - line.qty;
       setFlash({
