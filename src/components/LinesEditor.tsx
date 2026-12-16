@@ -1,6 +1,6 @@
 import { parseNumber, formatEur, round } from "../lib/num";
 import { parseSalePrice } from "../lib/salePrice";
-import { docTotal, showsIva, unitWithLineIva, type Pricing } from "../lib/pricing";
+import { docTotal, type Pricing } from "../lib/pricing";
 import { t } from "../lib/i18n";
 import { DOUBTFUL } from "../lib/parse";
 import { looksLikeBarcode, cleanBarcode } from "../lib/ean";
@@ -149,11 +149,6 @@ export default function LinesEditor({ lines, onChange, pricing }: Props) {
             <div className="grid grid-cols-2 gap-2 pl-8">
               <Field label={t("Precio de venta")} value={l.salePrice} onChange={(v) => update(i, { salePrice: v })} inputMode="decimal" placeholder={t("Opcional")} bad={!parseSalePrice(l.salePrice).ok} />
             </div>
-            {showsIva(pricing) && (
-              <p className="pl-8 text-sm text-slate-600">
-                {t("Precio unitario con IVA")}{pricing.pricesWithIva ? "" : ` (${pricing.ivaRate ?? 21}%)`}: <b className="text-blue-700">{formatEur(unitWithLineIva(fromEditable(l), pricing))}</b>
-              </p>
-            )}
             {l.warnings.length > 0 && (
               <p className="ml-8 flex gap-1.5 rounded-lg bg-amber-50 px-2 py-1.5 text-sm font-semibold text-amber-800">
                 <Icon name="alert" className="mt-0.5 h-4 w-4" /> {l.warnings.map(t).join(" · ")}

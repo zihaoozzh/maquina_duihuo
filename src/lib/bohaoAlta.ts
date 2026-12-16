@@ -7,7 +7,7 @@ import { db, type DeliveryDoc, type DocLine } from "./db";
 import { bestBohaoSupplier, enqueueProduct, loadBohaoSuppliers, loadMargin } from "./bohao";
 import { barcodeKey } from "./ean";
 import { parseNumber } from "./num";
-import { pricingOf, unitWithLineIva } from "./pricing";
+import { pricingOf, rateOf, unitPrice } from "./pricing";
 import { createSupplier, listSuppliers, setBohaoLink } from "./suppliers";
 import { supplierKey } from "./excelMapping";
 
@@ -62,9 +62,9 @@ export async function altaSiProcede(doc: DeliveryDoc, line: DocLine, salePrice: 
       ean: line.ean,
       ref: line.ref,
       description: line.description,
-      unit: unitWithLineIva(line, pricing), // precio de lista (sin descuento) con el IVA de la línea
-      prices_with_iva: false,
-      iva_rate: 0,
+      unit: unitPrice(line, pricing), // 单价: precio de lista, sin descuento y sin IVA añadido
+      prices_with_iva: !!pricing.pricesWithIva,
+      iva_rate: rateOf(pricing),
       margin_pct: parseNumber(loadMargin()),
       supplier_id: supplierId,
       pvp: salePrice != null && salePrice > 0 ? salePrice : null,

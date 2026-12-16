@@ -1,7 +1,7 @@
 /** Albarán de Yommy (LETOEUROPA): «€/UD C.IVA» es el neto tras descuentos en cascada («15%,5%,8%»), sin IVA. */
 import { describe, expect, it } from "vitest";
 import { parseDocument, type Row } from "./parse";
-import { docTotalWithTax, unitWithLineIva } from "./pricing";
+import { docTotalWithTax } from "./pricing";
 
 const c = (text: string, x0: number, w = 30) => ({ text, x0, x1: x0 + w });
 const head: Row = [c("EAN", 30, 20), c("REF", 130, 20), c("DESCRIPCION", 230, 80), c("UD PAQ.", 400, 25), c("UD", 440, 10), c("€/UD", 470, 25), c("DESC.", 520, 25), c("€/UD C.IVA", 580, 40), c("TOTAL C.IVA", 640, 45), c("IVA", 700, 15), c("IVA R", 730, 20)];
@@ -39,12 +39,5 @@ describe("albarán Yommy", () => {
     const p = { pricesWithIva: false, ivaRate: 21 };
     // 9,29+28,87+70,51+31,55 (=140,22) al 26,2 % y 12,10 al 11,4 %
     expect(docTotalWithTax(lines, p)).toBe(Math.round((140.22 * 1.262 + 12.1 * 1.114) * 100) / 100);
-  });
-
-  it("a Bohao va el precio de lista sin descuento y con el IVA de la línea", () => {
-    const [a, , , h] = parseDocument(rows).lines;
-    const p = { pricesWithIva: false, ivaRate: 21 };
-    expect(unitWithLineIva(a, p)).toBe(1.2620);
-    expect(unitWithLineIva(h, p)).toBe(1.2683);
   });
 });
