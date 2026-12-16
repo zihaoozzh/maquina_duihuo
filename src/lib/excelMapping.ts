@@ -7,7 +7,7 @@
  */
 import { cleanBarcode, looksLikeBarcode } from "./ean";
 import { parseDiscount, parseNumber, round } from "./num";
-import { findHeader, LINE_HEADER_MATCHERS, normalizeText, parseDocument, stripCjk, type Cell, type LineField, type ParsedLine, type Row } from "./parse";
+import { parsePct, findHeader, LINE_HEADER_MATCHERS, normalizeText, parseDocument, stripCjk, type Cell, type LineField, type ParsedLine, type Row } from "./parse";
 
 export type MapField = "ean" | "ref" | "description" | "qty" | "price" | "discount" | "total";
 export const MAP_FIELDS: MapField[] = ["ean", "description", "qty", "price", "total", "discount", "ref"];
@@ -30,6 +30,8 @@ export interface ExcelMapping {
   headerRow: number;
   /** Columna de cada dato (0 = A, 1 = B…) */
   columns: Partial<Record<MapField, number>>;
+  /** Columnas de IVA y de recargo de equivalencia de cada línea (si el Excel las trae) */
+  taxColumns?: { iva?: number; recargo?: number };
   /** Los precios del Excel ya llevan IVA (lo que se usa al final) */
   pricesWithIva: boolean;
   /** % de IVA */
@@ -108,6 +110,9 @@ export function guessMapping(sheet: Sheet, defaults: { pricesWithIva?: boolean; 
       const c = header.columns[f];
       if (c) columns[f] = c.x0;
     }
+    const taxColumns: NonNullable<ExcelMapping["taxColumns"]> = {};
+    if (header.columns.iva) taxColumns.iva = header.columns.iva.x0;
+    if (header.columns.recargo) taxColumns.recargo = header.columns.recargo.x0;
     // "Artículo" como única columna de texto es la descripción
     if (columns.ref != null && columns.description == null && /^art/.test(normalizeText(header.columns.ref!.text))) {
       columns.description = columns.ref;
@@ -137,7 +142,7 @@ export function guessMapping(sheet: Sheet, defaults: { pricesWithIva?: boolean; 
       } else if (eanCol != null && !Object.values(columns).includes(eanCol)) columns.ean = eanCol;
     }
     // toRows conserva una fila por cada fila de la hoja, así que el índice es el mismo
-    return { ...base, headerRow: header.rowIndex, columns };
+    return { ...base, headerRow: header.rowIndex, columns, ...(Object.keys(taxColumns).length ? { taxColumns } : {}) };
   }
   return { ...base, headerRow: -1, columns: inferFromParsed(sheet.matrix) };
 }
@@ -414,7 +419,9 @@ export function applyMapping(matrix: string[][], m: ExcelMapping, include: numbe
     if ((total ?? 0) < 0 || (qty ?? 0) < 0) warnings.push("Devolución (importe negativo)");
     if (qty != null && price != null && total != null && Math.abs(qty * price * (1 - (discount ?? 0) / 100) - total) > Math.max(0.05, Math.abs(total) * 0.02))
       warnings.push("Cantidad × precio no coincide con el importe");
-    lines.push({ ean, ref, description, qty, price, discount, total, warnings });
+    const iva = m.taxColumns?.iva != null ? parsePct(r[m.taxColumns.iva]) : null;
+    const recargo = m.taxColumns?.recargo != null ? parsePct(r[m.taxColumns.recargo]) : null;
+    lines.push({ ean, ref, description, qty, price, discount, total, ...(iva != null ? { iva } : {}), ...(recargo != null ? { recargo } : {}), warnings });
     usedRows.add(i);
   }
   return { lines, usedRows, skipped, excluded, fromOtherColumn, unread };

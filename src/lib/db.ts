@@ -58,6 +58,10 @@ export interface DocLine {
   checkDirty?: number;
   /** Precio de venta (PVP, con IVA) escrito al comprobar; null/undefined = vacío */
   salePrice?: number | null;
+  /** IVA de la línea en % (si el albarán lo trae por línea); null = el del albarán */
+  iva?: number | null;
+  /** Recargo de equivalencia de la línea en %; null = ninguno */
+  recargo?: number | null;
   dirty?: number;
   rev?: number;
 }
@@ -353,7 +357,7 @@ export async function updateDocument(
   notifyLocalChange();
 }
 
-const LINE_DATA_FIELDS = ["pos", "key", "ean", "ref", "description", "qty", "price", "discount", "total", "salePrice"] as const;
+const LINE_DATA_FIELDS = ["pos", "key", "ean", "ref", "description", "qty", "price", "discount", "total", "salePrice", "iva", "recargo"] as const;
 
 /** ¿Ha cambiado algo de la línea (sin contar lo comprobado en 对货)? */
 function lineDataChanged(prev: DocLine, next: Partial<Pick<DocLine, (typeof LINE_DATA_FIELDS)[number]>>): boolean {

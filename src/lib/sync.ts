@@ -53,6 +53,8 @@ type RemoteLine = {
   checked_by?: string | null;
   /** PVP (columna nueva: puede no existir todavía en el servidor) */
   precio_venta?: number | null;
+  iva?: number | null;
+  recargo?: number | null;
   deleted: boolean;
   updated_at?: string;
 };
@@ -110,6 +112,8 @@ export const docFromRemote = (r: RemoteDoc): DeliveryDoc => ({
  */
 /** ¿Existe la columna precio_venta en el servidor? Se desactiva sola si el servidor responde que no. */
 let pvpColumn = true;
+/** Idem para las columnas iva y recargo (impuestos por línea) */
+let taxColumns = true;
 
 export const lineToRemote = (l: DocLine): RemoteLine => {
   const r = lineToRemoteFull(l);
@@ -137,11 +141,13 @@ const lineToRemoteFull = (l: DocLine): RemoteLine => ({
   checked_at: l.checkedAt ?? null,
   checked_by: l.checkedBy ?? null,
   ...(pvpColumn ? { precio_venta: l.salePrice ?? null } : {}),
+  ...(taxColumns ? { iva: l.iva ?? null, recargo: l.recargo ?? null } : {}),
   deleted: false,
 });
 
 export const lineFromRemote = (r: RemoteLine): DocLine => ({
   ...(r.precio_venta !== undefined ? { salePrice: num(r.precio_venta) } : {}),
+  ...(r.iva !== undefined ? { iva: num(r.iva), recargo: num(r.recargo) } : {}),
   id: r.id,
   docId: r.doc_id,
   pos: r.pos,
@@ -192,6 +198,10 @@ async function upsertLines(sb: SupabaseClient, rows: DocLine[]) {
   let res = await sb.from("lines").upsert(rows.map(lineToRemote));
   if (res.error && pvpColumn && /precio_venta/i.test(res.error.message)) {
     pvpColumn = false;
+    res = await sb.from("lines").upsert(rows.map(lineToRemote));
+  }
+  if (res.error && taxColumns && /\b(iva|recargo)\b/i.test(res.error.message)) {
+    taxColumns = false;
     res = await sb.from("lines").upsert(rows.map(lineToRemote));
   }
   check(res);
@@ -384,6 +394,8 @@ async function pull(sb: SupabaseClient) {
       const fresh = lineFromRemote(r);
       // Si el servidor no trae el PVP (columna aún no creada), se conserva el de este móvil
       if (r.precio_venta === undefined && local?.salePrice != null) fresh.salePrice = local.salePrice;
+      // Igual con el IVA y el recargo por línea (columnas aún no creadas)
+      if (r.iva === undefined && local?.iva != null) Object.assign(fresh, { iva: local.iva, recargo: local.recargo ?? null });
       await db.lines.put(fresh);
     }
   });

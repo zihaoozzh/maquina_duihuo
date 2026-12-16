@@ -3,7 +3,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { db, findLinesByCode } from "../lib/db";
 import { barcodeKey } from "../lib/ean";
 import { formatEur, formatQty } from "../lib/num";
-import { pricingOf, unitPrice, withVat, withoutVat } from "../lib/pricing";
+import { pricingOf, unitPrice, unitWithLineIva, withVat, withoutVat } from "../lib/pricing";
 import { t } from "../lib/i18n";
 
 /** Todo lo que se sabe de un código: producto de la caja + líneas de albaranes. */
@@ -86,7 +86,7 @@ export default function ProductInfo({ code }: { code: string }) {
                       {t("Precio")}: <b>{formatEur(unitPrice(l, pricingOf(l.doc)))}</b>
                     </span>
                     <span>
-                      {t("Precio unitario con IVA")}: <b className="text-blue-700">{formatEur(withVat(unitPrice(l, pricingOf(l.doc)), pricingOf(l.doc)))}</b>
+                      {t("Precio unitario con IVA")}: <b className="text-blue-700">{formatEur(unitWithLineIva(l, pricingOf(l.doc)))}</b>
                     </span>
                     {l.discount ? <span>{t("Dto %")}: {l.discount}</span> : null}
                     <span>

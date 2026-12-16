@@ -23,6 +23,10 @@ export interface PricedLine {
   price: number | null;
   discount: number | null;
   total: number | null;
+  /** IVA propio de la línea en % (si falta, el del albarán) */
+  iva?: number | null;
+  /** Recargo de equivalencia propio de la línea en % (si falta, 0) */
+  recargo?: number | null;
 }
 
 export const DEFAULT_IVA_RATE = 21;
@@ -75,3 +79,26 @@ export const pricingOf = (d: Pricing | undefined | null): Pricing => ({
   ivaRate: d?.ivaRate ?? DEFAULT_IVA_RATE,
   discountOff: false,
 });
+
+/** IVA de una línea en %: el suyo si lo trae el albarán; si no, el tipo del albarán. */
+export const lineIva = (l: Pick<PricedLine, "iva">, p: Pricing): number => l.iva ?? rateOf(p);
+
+/**
+ * Total del albarán con impuestos, línea a línea: importe × (1 + IVA de la línea + recargo de la línea).
+ * Si los precios ya llevan IVA, el importe se deja tal cual. Así coincide con el total del proveedor
+ * cuando hay líneas al 21 %, al 10 %… y recargo de equivalencia.
+ */
+export function docTotalWithTax(lines: PricedLine[], p: Pricing): number {
+  if (p.pricesWithIva) return docTotal(lines, p);
+  return round(lines.reduce((s, l) => s + lineAmount(l, p) * (1 + (lineIva(l, p) + (l.recargo ?? 0)) / 100), 0), 2);
+}
+
+/** ¿Alguna línea lleva IVA o recargo distinto del general? (para mostrarlo bien en pantalla) */
+export const hasLineTaxes = (lines: PricedLine[], p: Pricing): boolean => lines.some((l) => (l.iva != null && l.iva !== rateOf(p)) || (l.recargo ?? 0) > 0);
+
+/** Precio unitario de lista (sin descuento) CON el IVA de su línea: lo que va a Bohao como coste. */
+export function unitWithLineIva(l: PricedLine, p: Pricing): number | null {
+  const u = unitPrice(l, p);
+  if (u == null) return null;
+  return p.pricesWithIva ? u : round(u * (1 + lineIva(l, p) / 100), 4);
+}

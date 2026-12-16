@@ -12,7 +12,7 @@ import { altaSiProcede } from "../lib/bohaoAlta";
 import { sincronizarConBohao } from "../lib/bohaoAuto";
 import { barcodeKey } from "../lib/ean";
 import { formatEur, formatQty } from "../lib/num";
-import { docTotal, lineAmount, pricingOf, showsIva, unitPrice, withVat } from "../lib/pricing";
+import { docTotal, docTotalWithTax, hasLineTaxes, lineAmount, pricingOf, showsIva, unitPrice, unitWithLineIva } from "../lib/pricing";
 import { t } from "../lib/i18n";
 import Icon from "../components/Icon";
 import { exportDocToExcel } from "../lib/export";
@@ -147,6 +147,7 @@ export default function DocDetailPage() {
   const done = lines.filter((l) => l.checkedAt).length;
   const pricing = pricingOf(doc);
   const total = docTotal(lines, pricing);
+  const lineTaxes = hasLineTaxes(lines, pricing);
 
   async function openOriginal() {
     if (!doc) return;
@@ -203,9 +204,9 @@ export default function DocDetailPage() {
             <div className="rounded-2xl bg-blue-50 px-2 py-2">
               <div className="text-sm font-medium text-blue-800">
                 {t("Total con IVA")}
-                {pricing.pricesWithIva ? "" : ` (${pricing.ivaRate}%)`}
+                {pricing.pricesWithIva || lineTaxes ? "" : ` (${pricing.ivaRate}%)`}
               </div>
-              <div className="text-lg font-bold text-[var(--brand)]">{formatEur(withVat(total, pricing))}</div>
+              <div className="text-lg font-bold text-[var(--brand)]">{formatEur(docTotalWithTax(lines, pricing))}</div>
             </div>
           )}
         </div>
@@ -392,7 +393,7 @@ export default function DocDetailPage() {
                   {showsIva(pricing) && (
                     <div>
                       <div className="text-sm text-slate-600">{t("Con IVA")}</div>
-                      <div className="font-semibold text-[var(--brand)]">{formatEur(withVat(unitPrice(l, pricing), pricing))}</div>
+                      <div className="font-semibold text-[var(--brand)]">{formatEur(unitWithLineIva(l, pricing))}</div>
                     </div>
                   )}
                 </div>
