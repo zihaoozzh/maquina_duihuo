@@ -260,6 +260,43 @@ def crear_producto(con_lectura, con_escritura, job, job_id):
     return {"estado": "creado", "texto": "Producto creado en Bohao: %s (%s) PVP %s (%s)%s" % (code, nombre, pvp, origen, aviso)}
 
 
+def actualizar_precio(con_escritura, job, job_id):
+    """Cambio de precio de UN producto que ya existe en Bohao: pone el coste nuevo (el 单价 de lista, sin descuento ni IVA añadido).
+    Solo toca PrecioCoste y FechaPrecioCoste de articulo (nunca el PVP ni el stock) y guarda el valor de antes."""
+    code = ((job.get("ean") or job.get("ref") or "").strip())
+    if not code:
+        raise EscrituraError("La linea no tiene codigo.")
+    coste = coste_neto({"price": job.get("unit")}, bool(job.get("prices_with_iva")), job.get("iva_rate"))
+    if not coste or coste <= 0:
+        raise EscrituraError("Precio no valido para %s." % code)
+    cur = con_escritura.cursor()
+    try:
+        art, _ = buscar_articulo(cur, job.get("ean") or "", job.get("ref") or "")
+        if not art and job.get("ref"):
+            art, _ = buscar_articulo(cur, job.get("ref"))
+        if not art:
+            con_escritura.rollback()
+            return {"estado": "no_existe", "texto": "El producto %s no existe en Bohao: se creara con este precio al comprobarlo." % code}
+        antes = art["PrecioCoste"]
+        if antes is not None and Decimal(str(antes)) == coste:
+            con_escritura.rollback()
+            return {"estado": "sin_cambio", "texto": "%s: el coste ya es %s." % (code, coste)}
+        cur.execute("UPDATE articulo SET PrecioCoste=%s, FechaPrecioCoste=%s WHERE ArticuloID=%s", (coste, date.today(), art["ArticuloID"]))
+        con_escritura.commit()
+    except Exception:
+        con_escritura.rollback()
+        raise
+    finally:
+        cur.close()
+    try:
+        os.makedirs(CARPETA_REGISTROS, exist_ok=True)
+        with open(os.path.join(CARPETA_REGISTROS, "precio_%s.json" % job_id), "w", encoding="utf-8") as f:
+            json.dump({"trabajo": job_id, "ArticuloID": art["ArticuloID"], "PrecioCoste_antes": str(antes), "PrecioCoste_ahora": str(coste)}, f, ensure_ascii=False, indent=2)
+    except OSError:
+        pass
+    return {"estado": "actualizado", "texto": "Coste de %s: %s -> %s" % (art["ArticuloID"], antes, coste)}
+
+
 def cambiar_proveedor(con_escritura, doc_id, supplier_id, job_id):
     """Cambia el proveedor (EmpresaID) de un albaran que este agente ya escribio en Bohao (se busca por su marca)."""
     marca = MARCA % ("doc_%s" % doc_id)

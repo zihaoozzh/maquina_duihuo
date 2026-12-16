@@ -8,7 +8,7 @@ import LinesEditor, { fromEditable, toEditable, type EditableLine } from "../com
 import MoreOptions from "../components/MoreOptions";
 import PricingControls from "../components/PricingControls";
 import { checkLine, db, deleteDocument, updateDocument, updatePricing, type DocLine } from "../lib/db";
-import { altaSiProcede } from "../lib/bohaoAlta";
+import { altaSiProcede, enviarCambiosDePrecio } from "../lib/bohaoAlta";
 import { sincronizarConBohao } from "../lib/bohaoAuto";
 import { barcodeKey } from "../lib/ean";
 import { formatEur, formatQty } from "../lib/num";
@@ -100,6 +100,7 @@ export default function DocDetailPage() {
     setSaving(true);
     await attempt(async () => {
       await updateDocument(id, editing.meta, clean);
+      if (doc && lines) await enviarCambiosDePrecio(doc, lines, clean);
       setEditing(null);
     });
     setSaving(false);

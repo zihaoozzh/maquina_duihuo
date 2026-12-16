@@ -166,6 +166,23 @@ export async function enqueueProduct(docId: string, job: BohaoProductJob): Promi
   if (error) throw error;
 }
 
+/** Cambio de precio de un producto ya enviado: el agente actualiza el coste en Bohao (solo el coste, nunca el PVP). */
+export interface BohaoPriceJob {
+  kind: "precio";
+  line_id: string;
+  ean: string;
+  ref: string;
+  /** 单价: precio de lista, sin descuento */
+  unit: number;
+  prices_with_iva: boolean;
+  iva_rate: number;
+}
+
+export async function enqueuePriceChange(docId: string, job: BohaoPriceJob): Promise<void> {
+  const { error } = await client().from("bohao_queue").insert({ doc_id: docId, status: "pendiente", options: job });
+  if (error) throw error;
+}
+
 /** Pide al agente cambiar el proveedor de un albarán que ya está escrito en Bohao. */
 export async function enqueueSupplierChange(docId: string, supplierId: number): Promise<void> {
   const { error } = await client().from("bohao_queue").insert({ doc_id: docId, status: "pendiente", options: { kind: "cambiar_proveedor", supplier_id: supplierId } });

@@ -19,7 +19,7 @@ from datetime import datetime
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from agente import CONFIG_POR_DEFECTO, conectar, leer_config, simular, texto  # noqa: E402
-from escritura import FLAG_POR_DEFECTO, EscrituraError, conectar_escritura, escribir, escritura_activada, crear_producto, cambiar_proveedor  # noqa: E402
+from escritura import FLAG_POR_DEFECTO, EscrituraError, conectar_escritura, escribir, escritura_activada, crear_producto, cambiar_proveedor, actualizar_precio  # noqa: E402
 from catalogo import ESTADO_POR_DEFECTO, Supabase, leer_clave_valor, subir, subir_proveedores  # noqa: E402
 
 SUPABASE_POR_DEFECTO = r"D:\duihuo_agente\supabase.txt"
@@ -94,6 +94,18 @@ def procesar_cola(sb, con, log, cfg_bohao=None, flag=FLAG_POR_DEFECTO):
                     cw.close()
                 sb.patch("bohao_queue", filtro, {"status": "hecho", "result": {"text": r["texto"]}})
                 log("Cambio de proveedor %s: %s" % (job["id"], r["texto"]))
+                continue
+            if (job.get("options") or {}).get("kind") == "precio":
+                if not escritura_activada(flag):
+                    sb.patch("bohao_queue", filtro, {"status": "cancelado", "result": {"text": "No se ha cambiado el precio: la escritura en Bohao no esta activada en el PC de la caja."}})
+                    continue
+                cw = conectar_escritura(cfg_bohao)
+                try:
+                    r = actualizar_precio(cw, job["options"], job["id"])
+                finally:
+                    cw.close()
+                sb.patch("bohao_queue", filtro, {"status": "hecho", "result": {"text": r["texto"]}})
+                log("Precio %s: %s" % (job["id"], r["texto"]))
                 continue
             if (job.get("options") or {}).get("kind") == "producto":
                 if not escritura_activada(flag):

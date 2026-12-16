@@ -4,7 +4,7 @@
  * escritura está activada en el PC de la caja; si no, lo descarta sin tocar nada.
  */
 import { db, type DeliveryDoc, type DocLine } from "./db";
-import { bestBohaoSupplier, enqueueProduct, loadBohaoSuppliers, loadMargin } from "./bohao";
+import { bestBohaoSupplier, enqueuePriceChange, enqueueProduct, loadBohaoSuppliers, loadMargin } from "./bohao";
 import { barcodeKey } from "./ean";
 import { parseNumber } from "./num";
 import { pricingOf, rateOf, unitPrice } from "./pricing";
@@ -42,6 +42,28 @@ export async function resolverProveedor(doc: DeliveryDoc): Promise<number | null
     console.warn("No se pudo recordar el proveedor de Bohao", e);
   }
   return best.id;
+}
+
+/**
+ * Llamar tras editar un albarán: cada línea cuyo precio o descuento ha cambiado deja un trabajo «precio» para que el agente
+ * ponga el coste nuevo en Bohao (solo albaranes del envío automático). Nunca lanza.
+ */
+export async function enviarCambiosDePrecio(doc: DeliveryDoc, antes: DocLine[], despues: { id?: string; ean: string; ref: string; price: number | null; discount: number | null; total: number | null }[]): Promise<void> {
+  try {
+    if (!esAlbaranNuevo(doc)) return;
+    const pricing = pricingOf(doc);
+    const prev = new Map(antes.map((l) => [l.id, l]));
+    for (const l of despues) {
+      const old = l.id ? prev.get(l.id) : undefined;
+      if (!old || (!l.ean && !l.ref)) continue;
+      if ((old.price ?? null) === (l.price ?? null) && (old.discount ?? null) === (l.discount ?? null)) continue;
+      const unit = unitPrice({ qty: null, price: l.price, discount: l.discount, total: l.total }, pricing);
+      if (unit == null || unit <= 0) continue;
+      await enqueuePriceChange(doc.id, { kind: "precio", line_id: old.id, ean: l.ean, ref: l.ref, unit, prices_with_iva: !!pricing.pricesWithIva, iva_rate: rateOf(pricing) });
+    }
+  } catch (e) {
+    console.warn("Cambio de precio no enviado a Bohao", e);
+  }
 }
 
 /** Llamar al confirmar una línea. Nunca lanza: el alta en Bohao no debe estorbar a la comprobación. */
