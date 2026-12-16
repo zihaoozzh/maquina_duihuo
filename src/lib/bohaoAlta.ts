@@ -70,6 +70,40 @@ export async function enviarCambiosDePrecio(doc: DeliveryDoc, antes: DocLine[], 
   }
 }
 
+const PRECIO_KEY = "bohao-precio-al-subir";
+const precioSet = (): Set<string> => {
+  try {
+    return new Set(JSON.parse(localStorage.getItem(PRECIO_KEY) ?? "[]") as string[]);
+  } catch {
+    return new Set();
+  }
+};
+
+/**
+ * Al subir (o abrir por primera vez) un albarán: el precio de compra (单价) de cada línea cuyo producto YA existe en Bohao se manda
+ * ya, sin esperar a la comprobación. Los productos nuevos se crean con su coste por `altaSiProcede`. Nunca lanza.
+ */
+export async function enviarPreciosAlSubir(doc: DeliveryDoc, lines: DocLine[]): Promise<void> {
+  try {
+    if (!esAlbaranNuevo(doc)) return;
+    const pricing = pricingOf(doc);
+    const sent = precioSet();
+    let changed = false;
+    for (const l of lines) {
+      if (sent.has(l.id) || (!l.ean && !l.ref)) continue;
+      const unit = unitPrice(l, pricing);
+      if (unit == null || unit <= 0) continue;
+      if (!l.ean || !(await db.catalog.get(barcodeKey(l.ean)))) continue; // nuevo: lo crea altaSiProcede
+      await enqueuePriceChange(doc.id, { kind: "precio", line_id: l.id, ean: l.ean, ref: l.ref, unit, prices_with_iva: !!pricing.pricesWithIva, iva_rate: rateOf(pricing) });
+      sent.add(l.id);
+      changed = true;
+    }
+    if (changed) localStorage.setItem(PRECIO_KEY, JSON.stringify([...sent].slice(-4000)));
+  } catch (e) {
+    console.warn("Precios no enviados a Bohao", e);
+  }
+}
+
 /** Llamar al confirmar una línea con un precio de venta distinto del que tenía: el agente lo pone como PVP en Bohao (si el producto existe). */
 export async function enviarPvpDeLinea(doc: DeliveryDoc, line: DocLine, salePrice: number | null): Promise<void> {
   try {

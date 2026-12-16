@@ -6,7 +6,7 @@
  */
 import { type DeliveryDoc, type DocLine } from "./db";
 import { enqueue, latestJob, loadMargin, type BohaoOptions } from "./bohao";
-import { altaSiProcede, esAlbaranNuevo, resolverProveedor } from "./bohaoAlta";
+import { altaSiProcede, enviarPreciosAlSubir, esAlbaranNuevo, resolverProveedor } from "./bohaoAlta";
 import { parseNumber } from "./num";
 import { pricingOf, rateOf, unitPrice } from "./pricing";
 
@@ -24,6 +24,7 @@ export async function sincronizarConBohao(doc: DeliveryDoc, lines: DocLine[], pr
   try {
     if (lines.length === 0 || !esAlbaranNuevo(doc)) return;
     for (const l of lines) await altaSiProcede(doc, l, l.salePrice ?? null);
+    await enviarPreciosAlSubir(doc, lines);
     if (!lines.every((l) => l.checkedAt)) return;
     // Esperar a que lo comprobado esté ya subido: el agente lo lee de la base de datos compartida
     if (lines.some((l) => l.checkDirty)) return;
