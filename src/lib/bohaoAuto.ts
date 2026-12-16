@@ -8,7 +8,7 @@ import { type DeliveryDoc, type DocLine } from "./db";
 import { enqueue, latestJob, loadMargin, type BohaoOptions } from "./bohao";
 import { altaSiProcede, esAlbaranNuevo, resolverProveedor } from "./bohaoAlta";
 import { parseNumber } from "./num";
-import { pricingOf, unitWithLineIva } from "./pricing";
+import { pricingOf, rateOf, unitPrice } from "./pricing";
 
 const SENT_KEY = "bohao-final-enviados";
 const sent = (): Record<string, number> => {
@@ -38,7 +38,7 @@ export async function sincronizarConBohao(doc: DeliveryDoc, lines: DocLine[], pr
     const unit: Record<string, number> = {};
     const pvp: Record<string, number> = {};
     for (const l of lines) {
-      const u = unitWithLineIva(l, pricing); // precio de lista (sin descuento) con el IVA de la línea
+      const u = unitPrice(l, pricing); // 单价: precio de lista, sin descuento y sin IVA añadido
       if (u != null) unit[l.id] = u;
       if (l.salePrice != null && l.salePrice > 0) pvp[l.id] = l.salePrice;
     }
@@ -46,9 +46,8 @@ export async function sincronizarConBohao(doc: DeliveryDoc, lines: DocLine[], pr
       auto: true,
       update_prices: true,
       margin_pct: parseNumber(loadMargin()),
-      // El coste que va a Bohao ya lleva IVA (el de cada línea): el agente no debe quitarlo ni sumarlo
-      prices_with_iva: false,
-      iva_rate: 0,
+      prices_with_iva: !!pricing.pricesWithIva,
+      iva_rate: rateOf(pricing),
       unit,
       pvp,
       supplier_id: proveedor ?? (await resolverProveedor(doc)),

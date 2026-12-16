@@ -12,7 +12,7 @@ import { altaSiProcede } from "../lib/bohaoAlta";
 import { sincronizarConBohao } from "../lib/bohaoAuto";
 import { barcodeKey } from "../lib/ean";
 import { formatEur, formatQty } from "../lib/num";
-import { docTotal, docTotalWithTax, hasLineTaxes, lineAmount, pricingOf, showsIva, unitPrice, unitWithLineIva } from "../lib/pricing";
+import { docTotal, docTotalWithTax, hasLineTaxes, lineAmount, pricingOf, showsIva, unitPrice } from "../lib/pricing";
 import { t } from "../lib/i18n";
 import Icon from "../components/Icon";
 import { exportDocToExcel } from "../lib/export";
@@ -371,7 +371,7 @@ export default function DocDetailPage() {
                 <div className="font-mono text-sm text-slate-600">
                   {l.ean || t("Sin código")} {l.ref && `· ${l.ref}`}
                 </div>
-                <div className={`mt-2 grid gap-2 text-sm ${showsIva(pricing) ? "grid-cols-3" : "grid-cols-2"}`}>
+                <div className={`mt-2 grid gap-2 text-sm grid-cols-2`}>
                   <div>
                     <div className="text-sm text-slate-600">{t("Cantidad")}</div>
                     <div className="font-semibold">
@@ -390,12 +390,6 @@ export default function DocDetailPage() {
                     <div className="text-sm text-slate-600">{t("Precio")}</div>
                     <div className="font-semibold">{formatEur(unitPrice(l, pricing))}</div>
                   </div>
-                  {showsIva(pricing) && (
-                    <div>
-                      <div className="text-sm text-slate-600">{t("Con IVA")}</div>
-                      <div className="font-semibold text-[var(--brand)]">{formatEur(unitWithLineIva(l, pricing))}</div>
-                    </div>
-                  )}
                 </div>
                 {(
                   <div className="mt-1 flex flex-wrap gap-x-3 text-sm text-slate-600">
