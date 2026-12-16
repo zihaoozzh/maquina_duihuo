@@ -49,6 +49,40 @@ class AunNoComprobado(Exception):
     """Las lineas comprobadas todavia no han llegado a la base de datos compartida: se vuelve a mirar en el proximo ciclo."""
 
 
+def juntar_repetidas(lineas):
+    """Lineas con el mismo codigo (EAN o referencia) -> una sola: cantidades sumadas y precio medio ponderado por cantidad
+    (si todas llevan el mismo precio, queda ese). Asi el albaran entra en Bohao sin pedir nada a nadie."""
+    grupos, orden = {}, []
+    for l in lineas:
+        k = (l.get("ean") or l.get("ref") or "").strip()
+        if not k:
+            orden.append([l])
+            continue
+        if k not in grupos:
+            grupos[k] = []
+            orden.append(grupos[k])
+        grupos[k].append(l)
+    salida = []
+    for g in orden:
+        base = dict(g[0])
+        if len(g) > 1:
+            qty = sum(float(x.get("qty") or 0) for x in g)
+            con_precio = [x for x in g if x.get("price") is not None and float(x.get("qty") or 0) > 0]
+            if con_precio and qty > 0:
+                base["price"] = round(sum(float(x["price"]) * float(x.get("qty") or 0) for x in con_precio) / sum(float(x.get("qty") or 0) for x in con_precio), 4)
+            base["qty"] = round(qty, 3)
+            if base.get("received") is not None:
+                base["received"] = round(sum(float(x.get("received") or 0) for x in g), 3)
+            for x in g[1:]:
+                for campo in ("pvp", "precio_venta"):
+                    if base.get(campo) in (None, "") and x.get(campo) not in (None, ""):
+                        base[campo] = x[campo]
+            base["description"] = base.get("description") or g[1].get("description")
+            base["repetidas"] = len(g)
+        salida.append(base)
+    return salida
+
+
 def albaran_desde_web(sb, job):
     docs = sb.select("docs", "id=eq.%s&select=supplier,number,date" % job["doc_id"])
     if not docs:
@@ -72,6 +106,7 @@ def albaran_desde_web(sb, job):
     for l in lineas:  # precio unitario segun los ajustes del albaran (descuento aplicado o no)
         if l["id"] in unit:
             l["price"] = unit[l["id"]]
+    lineas = juntar_repetidas(lineas)
     return {
         "supplier": docs[0]["supplier"], "number": docs[0]["number"], "date": docs[0]["date"],
         "options": {"supplier_id": o.get("supplier_id"), "update_prices": bool(o.get("update_prices")), "margin_pct": o.get("margin_pct"), "prices_with_iva": bool(o.get("prices_with_iva")), "iva_rate": o.get("iva_rate", 21)},

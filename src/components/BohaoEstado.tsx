@@ -76,11 +76,11 @@ export default function BohaoEstado({ doc, lines }: { doc: DeliveryDoc; lines: D
         </select>
       </label>
       {job ? (
-        <div className="font-semibold">{hecho ? `✓ ${t("Actualizado en Bohao")}` : error ? `⚠ ${t("No se pudo actualizar Bohao")}` : t("Actualizando Bohao…")}</div>
+        <div className={error ? "text-lg font-bold" : "font-semibold"}>{hecho ? `✓ ${t("Actualizado en Bohao")}` : error ? `⚠ ${t("No se pudo actualizar Bohao")}` : t("Actualizando Bohao…")}</div>
       ) : listo ? (
         <div className="font-semibold">{t("Actualizando Bohao…")}</div>
       ) : null}
-      {error && (job?.result?.error || job?.result?.text) && <div>{job.result.error || job.result.text}</div>}
+      {error && (job?.result?.error || job?.result?.text) && <div className="font-semibold">{job.result.error || job.result.text}</div>}
       {error && current != null && (
         <button type="button" className="btn-secondary" disabled={busy} onClick={() => { setBusy(true); void reintentarEnvio(doc, lines).finally(() => setBusy(false)); }}>
           {t("Reintentar")}
