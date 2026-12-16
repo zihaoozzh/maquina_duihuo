@@ -412,6 +412,8 @@ const ZH: Record<string, string> = {
   "Ninguna. Si al importar quitas una fila, se quitará sola la próxima vez.": "没有。导入时删掉的行，下次会自动删掉。",
   "Se quitan solas al importar. Toca la X para que vuelvan a salir.": "导入时会自动删掉。点 X 让它们重新出现。",
   "Olvidar este proveedor": "忘记这个供应商",
+  "¿Quitar este proveedor de la lista?": "要把这个供应商从列表中移除吗？",
+  "Sus albaranes no se borran: se quedan como están.": "它的送货单不会被删除，保持原样。",
   "Guardado": "已保存",
   "Guardar cambios": "保存修改",
   "Aquí está lo que la app recuerda de cada proveedor. Al importar un albarán suyo, sale bien a la primera y sin IA, en todos los móviles.": "这里是应用为每个供应商记住的设置。导入他的送货单时，一次就对，不用 AI，所有手机都一样。",
