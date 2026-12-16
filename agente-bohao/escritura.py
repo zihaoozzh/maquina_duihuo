@@ -260,6 +260,64 @@ def crear_producto(con_lectura, con_escritura, job, job_id):
     return {"estado": "creado", "texto": "Producto creado en Bohao: %s (%s) PVP %s (%s)%s" % (code, nombre, pvp, origen, aviso)}
 
 
+def actualizar_precio(con_escritura, job, job_id):
+    """Cambio de precio de UN producto que ya existe en Bohao. Segun lo que traiga el trabajo:
+       - unit: coste = el 单价 de lista (sin descuento ni IVA añadido) -> articulo.PrecioCoste / FechaPrecioCoste
+       - pvp:  precio de venta con IVA -> articulo.PrecioDetalle
+    Nunca toca el stock. Guarda los valores de antes en escrituras\\precio_<id>.json."""
+    code = ((job.get("ean") or job.get("ref") or "").strip())
+    if not code:
+        raise EscrituraError("La linea no tiene codigo.")
+    coste = None
+    if job.get("unit") not in (None, ""):
+        coste = coste_neto({"price": job.get("unit")}, bool(job.get("prices_with_iva")), job.get("iva_rate"))
+        if not coste or coste <= 0:
+            raise EscrituraError("Precio de compra no valido para %s." % code)
+    pvp = dec(job.get("pvp")) if job.get("pvp") not in (None, "") else None
+    if pvp is not None:
+        pvp = redondea(pvp, 2)
+        if pvp <= 0:
+            raise EscrituraError("PVP no valido para %s." % code)
+    if coste is None and pvp is None:
+        raise EscrituraError("El trabajo no trae ningun precio.")
+    cur = con_escritura.cursor()
+    try:
+        art, _ = buscar_articulo(cur, job.get("ean") or "", job.get("ref") or "")
+        if not art and job.get("ref"):
+            art, _ = buscar_articulo(cur, job.get("ref"))
+        if not art:
+            con_escritura.rollback()
+            return {"estado": "no_existe", "texto": "El producto %s no existe en Bohao: se creara con estos precios al comprobarlo." % code}
+        sets, valores, antes, ahora, partes = [], [], {}, {}, []
+        if coste is not None and (art["PrecioCoste"] is None or Decimal(str(art["PrecioCoste"])) != coste):
+            sets += ["PrecioCoste=%s", "FechaPrecioCoste=%s"]
+            valores += [coste, date.today()]
+            antes["PrecioCoste"], ahora["PrecioCoste"] = str(art["PrecioCoste"]), str(coste)
+            partes.append("coste %s -> %s" % (art["PrecioCoste"], coste))
+        if pvp is not None and (art["PrecioDetalle"] is None or Decimal(str(art["PrecioDetalle"])) != pvp):
+            sets.append("PrecioDetalle=%s")
+            valores.append(pvp)
+            antes["PrecioDetalle"], ahora["PrecioDetalle"] = str(art["PrecioDetalle"]), str(pvp)
+            partes.append("PVP %s -> %s" % (art["PrecioDetalle"], pvp))
+        if not sets:
+            con_escritura.rollback()
+            return {"estado": "sin_cambio", "texto": "%s: los precios ya estan al dia." % code}
+        cur.execute("UPDATE articulo SET " + ", ".join(sets) + " WHERE ArticuloID=%s", valores + [art["ArticuloID"]])
+        con_escritura.commit()
+    except Exception:
+        con_escritura.rollback()
+        raise
+    finally:
+        cur.close()
+    try:
+        os.makedirs(CARPETA_REGISTROS, exist_ok=True)
+        with open(os.path.join(CARPETA_REGISTROS, "precio_%s.json" % job_id), "w", encoding="utf-8") as f:
+            json.dump({"trabajo": job_id, "ArticuloID": art["ArticuloID"], "antes": antes, "ahora": ahora}, f, ensure_ascii=False, indent=2)
+    except OSError:
+        pass
+    return {"estado": "actualizado", "texto": "%s: %s" % (art["ArticuloID"], "; ".join(partes))}
+
+
 def cambiar_proveedor(con_escritura, doc_id, supplier_id, job_id):
     """Cambia el proveedor (EmpresaID) de un albaran que este agente ya escribio en Bohao (se busca por su marca)."""
     marca = MARCA % ("doc_%s" % doc_id)
