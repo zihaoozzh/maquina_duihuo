@@ -35,3 +35,14 @@ export function itemsToRows(items: Item[]): Row[] {
     return cells.map((c) => ({ ...c, text: c.text.replace(/\s+/g, " ").trim() })).filter((c) => c.text);
   });
 }
+
+/**
+ * Marcas de agua («FACTURA» enorme detrás de la tabla): letras mucho más grandes que el resto de la página
+ * que se mezclan con las filas de producto y las estropean.
+ */
+export function dropWatermarks(items: Item[]): Item[] {
+  if (items.length < 10) return items;
+  const hs = items.map((i) => i.h).sort((a, b) => a - b);
+  const median = hs[Math.floor(hs.length / 2)];
+  return items.filter((i) => !(i.h > 30 && i.h > median * 3));
+}

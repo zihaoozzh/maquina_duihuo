@@ -2,7 +2,7 @@
 import * as pdfjs from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import type { Row } from "./parse";
-import { itemsToRows, type Item } from "./rows";
+import { dropWatermarks, itemsToRows, type Item } from "./rows";
 
 pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -37,7 +37,7 @@ export async function readPdf(data: ArrayBuffer): Promise<PdfText> {
         items.push({ text, x0: e, x1: e + (raw.width || text.length * h * 0.5), y: f, h });
         chars += text.trim().length;
       }
-      rows.push(...itemsToRows(items));
+      rows.push(...itemsToRows(dropWatermarks(items)));
       page.cleanup();
     }
   } finally {
