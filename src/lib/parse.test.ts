@@ -117,6 +117,10 @@ describe("filas de banco", () => {
 
 
 describe("parseDiscount", () => {
+  it("cascada con % y comas", () => {
+    expect(parseDiscount("15%,5%,8%")).toBe(25.71);
+    expect(parseDiscount("5%,8%")).toBe(12.6);
+  });
   it.each([
     ["5,00%", 5],
     ["17,35", 17.35],

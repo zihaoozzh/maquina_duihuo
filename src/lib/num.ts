@@ -54,7 +54,10 @@ export function parseNumber(raw: unknown): number | null {
 export function parseDiscount(raw: unknown): number | null {
   if (typeof raw === "number") return Number.isFinite(raw) ? raw : null;
   if (raw == null) return null;
-  const s = String(raw).replace(/%/g, "").replace(/\s/g, "");
+  let s = String(raw).replace(/\s/g, "");
+  // «15%,5%,8%» (cada tramo con su %, separados por coma): descuentos en cascada, no un decimal
+  if (/%[,;]\d/.test(s)) s = s.replace(/%?[,;]/g, "+");
+  s = s.replace(/%/g, "");
   if (!s) return null;
   if (!s.includes("+")) return parseNumber(s);
   const parts = s.split("+").map((p) => parseNumber(p));
