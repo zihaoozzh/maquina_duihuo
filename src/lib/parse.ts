@@ -23,7 +23,7 @@ export interface Cell {
 
 export type Row = Cell[];
 
-export type LineField = "ean" | "ref" | "description" | "description2" | "qty" | "price" | "discount" | "total" | "net";
+export type LineField = "ean" | "ref" | "description" | "description2" | "qty" | "price" | "discount" | "total" | "net" | "iva" | "recargo";
 
 export interface ParsedLine {
   ean: string;
@@ -33,6 +33,10 @@ export interface ParsedLine {
   price: number | null;
   discount: number | null;
   total: number | null;
+  /** IVA de la línea en % (21, 10, 4…), si el albarán lo trae por línea */
+  iva?: number | null;
+  /** Recargo de equivalencia de la línea en % (5,2, 1,4, 0,5), si el albarán lo trae */
+  recargo?: number | null;
   /** Avisos para que la persona revise la línea */
   warnings: string[];
 }
@@ -93,6 +97,9 @@ export const LINE_HEADER_MATCHERS: Record<LineField, Matcher[]> = {
   total: [(h) => (/[+]/.test(h) ? 0 : kw(["importe", "imp", "total", "neto", "subtotal", "amount", "金额", "合计"], 3)(h))],
   // Precio ya con descuento (y a veces impuestos): "Precio+DTO", "Precio IVA+DT", "Pre.F"…
   net: [kw(["precio+dto", "precio + dto", "precio dto", "precio iva+dt", "iva+dt", "pre.f", "precio final", "precio neto", "civa", "c.iva", "precio con iva", "precio c/iva", "precio iva incl"], 4)],
+  // IVA y recargo de equivalencia de cada línea («IVA», «IVA R», «% IVA», «Rec.»)
+  iva: [(h) => (/^(% ?)?iva( ?%)?$|^tipo( de)? iva$|^iva ?%?$/.test(h) ? 3 : 0)],
+  recargo: [(h) => (/^iva ?r$|^r\.? ?e\.?$|recargo|^rec\.?$|^req\.?$|^% ?(rec|re)\.?$/.test(h) ? 3 : 0)],
   // Segunda columna de descripción (p.ej. «Local Descripción» en español junto a la china)
   description2: [(h) => (/(^|[^a-z])(cod|codigo|ref)([^a-z]|$)/.test(h) ? 0 : kw(["local descripcion", "descripcion local", "descripcion espanol", "descripcion es", "nombre local"], 4)(h))],
 };
@@ -426,7 +433,16 @@ function finishLine(fields: Partial<Record<LineField, string>>, fallbackTokens: 
   if (qty == null) warnings.push("Falta la cantidad");
   if (price == null) warnings.push("Falta el precio");
 
-  return { ean, ref, description, qty, price, discount, total, warnings };
+  const iva = parsePct(fields.iva);
+  const recargo = parsePct(fields.recargo);
+  return { ean, ref, description, qty, price, discount, total, ...(iva != null ? { iva } : {}), ...(recargo != null ? { recargo } : {}), warnings };
+}
+
+/** «21%», «5.2%», «10» → 21, 5.2, 10 (0 a 100); otra cosa → null. */
+export function parsePct(raw: unknown): number | null {
+  if (raw == null || raw === "") return null;
+  const n = typeof raw === "number" ? raw : parseNumber(String(raw).replace(/%/g, "").trim());
+  return n != null && n >= 0 && n <= 100 ? n : null;
 }
 
 /** Quita los caracteres chinos (y su puntuación) de un texto y normaliza los espacios. */

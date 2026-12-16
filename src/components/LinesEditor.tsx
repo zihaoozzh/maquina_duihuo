@@ -1,6 +1,6 @@
 import { parseNumber, formatEur, round } from "../lib/num";
 import { parseSalePrice } from "../lib/salePrice";
-import { docTotal, showsIva, unitPrice, withVat, type Pricing } from "../lib/pricing";
+import { docTotal, showsIva, unitWithLineIva, type Pricing } from "../lib/pricing";
 import { t } from "../lib/i18n";
 import { DOUBTFUL } from "../lib/parse";
 import { looksLikeBarcode, cleanBarcode } from "../lib/ean";
@@ -18,6 +18,9 @@ export interface EditableLine {
   total: string;
   /** Precio de venta (opcional) */
   salePrice: string;
+  /** IVA y recargo de la línea en % (no se editan a mano: vienen del albarán) */
+  iva?: number | null;
+  recargo?: number | null;
   warnings: string[];
   /** Fila desplegada para corregirla. Sin marcar: solo se despliega si tiene avisos (o si hay pocas líneas). */
   open?: boolean;
@@ -35,6 +38,8 @@ export function toEditable(l: {
   discount: number | null;
   total: number | null;
   salePrice?: number | null;
+  iva?: number | null;
+  recargo?: number | null;
   warnings?: string[];
 }): EditableLine {
   return {
@@ -47,6 +52,8 @@ export function toEditable(l: {
     discount: fmt(l.discount),
     total: fmt(l.total),
     salePrice: fmt(l.salePrice ?? null),
+    iva: l.iva ?? null,
+    recargo: l.recargo ?? null,
     warnings: l.warnings ?? [],
   };
 }
@@ -62,7 +69,7 @@ export function fromEditable(l: EditableLine) {
   let total = parseNumber(l.total);
   if (total == null && qty != null && price != null) total = round(qty * price * (1 - (discount ?? 0) / 100));
   const sp = parseSalePrice(l.salePrice);
-  return { id: l.id, ean: cleanBarcode(l.ean), ref: l.ref.trim(), description: l.description.trim(), qty, price, discount, total, salePrice: sp.ok ? sp.value : null };
+  return { id: l.id, ean: cleanBarcode(l.ean), ref: l.ref.trim(), description: l.description.trim(), qty, price, discount, total, salePrice: sp.ok ? sp.value : null, iva: l.iva ?? null, recargo: l.recargo ?? null };
 }
 
 interface Props {
@@ -144,7 +151,7 @@ export default function LinesEditor({ lines, onChange, pricing }: Props) {
             </div>
             {showsIva(pricing) && (
               <p className="pl-8 text-sm text-slate-600">
-                {t("Precio unitario con IVA")}{pricing.pricesWithIva ? "" : ` (${pricing.ivaRate ?? 21}%)`}: <b className="text-blue-700">{formatEur(withVat(unitPrice(fromEditable(l), pricing), pricing))}</b>
+                {t("Precio unitario con IVA")}{pricing.pricesWithIva ? "" : ` (${pricing.ivaRate ?? 21}%)`}: <b className="text-blue-700">{formatEur(unitWithLineIva(fromEditable(l), pricing))}</b>
               </p>
             )}
             {l.warnings.length > 0 && (

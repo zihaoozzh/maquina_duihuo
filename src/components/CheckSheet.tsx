@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { db, type DocLine } from "../lib/db";
 import { parseSalePrice, pickLastSalePrice } from "../lib/salePrice";
 import { formatEur, formatQty, parseNumber } from "../lib/num";
-import { showsIva, unitPrice, withVat, type Pricing } from "../lib/pricing";
+import { showsIva, unitPrice, unitWithLineIva, type Pricing } from "../lib/pricing";
 import { t } from "../lib/i18n";
 import Icon from "./Icon";
 
@@ -78,7 +78,7 @@ export default function CheckSheet({ line, pricing, onConfirm, onUncheck, onClos
             <div className="text-2xl font-bold text-blue-700">{formatEur(unitPrice(line, pricing))}</div>
             {showsIva(pricing) && (
               <div className="text-sm text-slate-600">
-                {t("Precio unitario con IVA")}: <b>{formatEur(withVat(unitPrice(line, pricing), pricing))}</b>
+                {t("Precio unitario con IVA")}: <b>{formatEur(unitWithLineIva(line, pricing))}</b>
               </div>
             )}
             {line.discount ? (
