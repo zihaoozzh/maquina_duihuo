@@ -86,7 +86,8 @@ export const LINE_HEADER_MATCHERS: Record<LineField, Matcher[]> = {
     (h) => (/(^|[^a-z])(cod|codigo|ref|local)([^a-z]|$)/.test(h) ? 0 : kw(["descripcion", "concepto", "denominacion", "producto", "detalle", "品名", "名称", "商品", "description"], 3)(h)),
     kw(["articulo"], 1),
   ],
-  qty: [kw(["cantidad", "cant.", "cant", "cnt", "uds", "uds.", "unid", "unidades", "ud", "ud.", "qty", "quantity", "pcs", "数量", "件数"], 3)],
+  // «Cantidad»/«CNT» ganan a «Uds/E» (unidades por embalaje) cuando hay las dos
+  qty: [kw(["cantidad", "cant.", "cant", "cnt", "qty", "quantity", "pcs", "数量", "件数"], 3), kw(["uds", "uds.", "unid", "unidades", "ud", "ud."], 2.5)],
   price: [(h) => (/[+]|(^|[^a-z])(dto|dt|iva|final|neto)([^a-z]|$)/.test(h) ? 0 : kw(["precio", "p.unit", "p. unit", "pr.unit", "p/u", "unitario", "price", "单价", "价格"], 3)(h))],
   discount: [(h) => (/[+]/.test(h) ? 0 : kw(["dtos", "dto", "dto.", "descuento", "% desc", "desc.%", "desc %", "%dto", "折扣"], 3)(h))],
   total: [(h) => (/[+]/.test(h) ? 0 : kw(["importe", "imp", "total", "neto", "subtotal", "amount", "金额", "合计"], 3)(h))],
@@ -282,6 +283,8 @@ export function isBankRow(text: string): boolean {
   if (!/\b(iban|swift|bic|cuenta|cta|ccc|banco|entidad|transferencia|domiciliacion)\b/.test(n)) return false;
   // Los grupos de un IBAN/CCC son de 4 dígitos o menos; así no se une una referencia de 7 dígitos
   // con el EAN que la sigue (un artículo «BANCO TORNEADO» no es una fila del banco).
+  // Una línea de producto («… PARA BIC…» con su código de barras) no es una fila del banco
+  if (text.split(/\s+/).some((w) => w.length >= 8 && looksLikeBarcode(w))) return false;
   const runs = text.replace(/(?<!\d)(\d{1,4})[\s.-](?=\d)/g, "$1").match(/\d{10,}/g) ?? [];
   return runs.some((r) => r.length !== 13);
 }
@@ -376,7 +379,13 @@ function finishLine(fields: Partial<Record<LineField, string>>, fallbackTokens: 
     q != null && p != null && t != null && close(q * p * (1 - (d ?? 0) / 100), t);
 
   const netMatchesTotal = net != null && qty != null && total != null && close(qty * net, total);
-  if (!totalFromNet && !netMatchesTotal && !consistent(qty, price, discount, total)) {
+  // «Precio» y «CIVA» (precio con IVA y descuentos) con el importe en base: cantidad × CIVA = importe × (1 + IVA)
+  const [q0, t0, p0] = [qty, total, price];
+  const netWithIva =
+    !netMatchesTotal && net != null && q0 != null && t0 != null && p0 != null && p0 > 0 && net < p0 &&
+    [21, 10, 4].some((r) => close(q0 * net, t0 * (1 + r / 100)));
+  if (netWithIva) discount = round((1 - net! / price!) * 100, 2);
+  if (!totalFromNet && !netMatchesTotal && !netWithIva && !consistent(qty, price, discount, total)) {
     // Recoger todos los números de la fila (salvo códigos) y deducir
     const nums = fallbackTokens
       .map((t) => t.text)
@@ -458,22 +467,30 @@ function parseRowsRaw(rows: Row[], forced?: ForcedColumns): { lines: ParsedLine[
     ? { rowIndex: detected?.rowIndex ?? -1, columns: Object.fromEntries(Object.entries(forced).filter(([k]) => !/^x\d+$/.test(k))) as Partial<Record<LineField, Cell>> }
     : detected;
   // "Artículo" como única columna de texto es la descripción; si además hay "Descripción", es la referencia/código
-  if (header && header.columns.ref && !header.columns.description && /^art/.test(normalizeText(header.columns.ref.text))) {
-    header.columns.description = header.columns.ref;
-    delete header.columns.ref;
-  }
+  const fixArticulo = (h: HeaderMatch<LineField>) => {
+    if (h.columns.ref && !h.columns.description && /^art/.test(normalizeText(h.columns.ref.text))) {
+      h.columns.description = h.columns.ref;
+      delete h.columns.ref;
+    }
+  };
+  if (header) fixArticulo(header);
   const lines: ParsedLine[] = [];
   const start = header ? header.rowIndex + 1 : 0;
   // Las columnas de la cabecera que no nos interesan (U/B, %IVA, Caja…) también reciben sus
   // celdas, para que no se mezclen con la columna reconocida más cercana.
-  const columnsWithSinks: Partial<Record<LineField | `x${number}`, Cell>> = { ...(header?.columns ?? {}) };
+  const withSinks = (h: HeaderMatch<LineField>): Partial<Record<LineField | `x${number}`, Cell>> => {
+    const cols: Partial<Record<LineField | `x${number}`, Cell>> = { ...h.columns };
+    const known = new Set(Object.values(h.columns));
+    rows[h.rowIndex].forEach((c, i) => {
+      if (!known.has(c)) cols[`x${i}`] = c;
+    });
+    return cols;
+  };
+  let columnsWithSinks: Partial<Record<LineField | `x${number}`, Cell>> = { ...(header?.columns ?? {}) };
   if (forced) {
     for (const [k, c] of Object.entries(forced)) if (/^x\d+$/.test(k)) columnsWithSinks[k as `x${number}`] = c;
   } else if (header) {
-    const known = new Set(Object.values(header.columns));
-    rows[header.rowIndex].forEach((c, i) => {
-      if (!known.has(c)) columnsWithSinks[`x${i}`] = c;
-    });
+    columnsWithSinks = withSinks(header);
   }
   let last: ParsedLine | null = null;
   let inFooter = false;
@@ -495,7 +512,14 @@ function parseRowsRaw(rows: Row[], forced?: ForcedColumns): { lines: ParsedLine[
       continue;
     }
     // Cabecera repetida en la siguiente página (o siguiente albarán dentro del mismo PDF)
-    if (header && r !== header.rowIndex && findHeader([row], LINE_HEADER_MATCHERS, { minFields: 3, required: ["qty", "price", "total"] })) {
+    const again = header && r !== header.rowIndex ? findHeader([row], LINE_HEADER_MATCHERS, { minFields: 3, required: ["qty", "price", "total"] }) : null;
+    if (again) {
+      // Cada página puede traer las columnas en otro sitio: se usan las de esta cabecera
+      if (!forced) {
+        const h: HeaderMatch<LineField> = { rowIndex: r, columns: again.columns };
+        fixArticulo(h);
+        columnsWithSinks = withSinks(h);
+      }
       last = null;
       inFooter = false;
       continue;
@@ -558,7 +582,7 @@ function parseRowsRaw(rows: Row[], forced?: ForcedColumns): { lines: ParsedLine[
     const isCharge = (l: ParsedLine) =>
       l.total != null && l.total > 0 && l.qty != null && l.price != null &&
       Math.abs(l.qty * l.price * (1 - (l.discount ?? 0) / 100) - l.total) <= Math.max(0.05, l.total * 0.005);
-    const charges = new Set(rest.filter((l) => isCharge(l) || (l.total != null && l.total > 0 && l.description !== "")));
+    const charges = new Set(rest.filter((l) => isCharge(l) || (l.total != null && l.total > 0 && (l.qty ?? 0) > 0 && l.description !== "")));
     const adjustments = rest.filter((l) => l.total != null && l.total < 0).reduce((sum, l) => sum + (l.total ?? 0), 0);
     const dropped = named.filter((l) => !charges.has(l) && !(l.total != null && l.total < 0)).length;
     // conservando el orden del documento

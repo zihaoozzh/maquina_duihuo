@@ -114,6 +114,19 @@ export function guessMapping(sheet: Sheet, defaults: { pricesWithIva?: boolean; 
       delete columns.ref;
     }
     if (columns.price == null && header.columns.net) columns.price = header.columns.net.x0;
+    // Sin «Descripción» propia, la segunda («Local Descripción»)
+    if (columns.description == null && header.columns.description2) columns.description = header.columns.description2.x0;
+    // Hay «Precio» y precio ya con descuento/IVA («CIVA»…): el que cuadre con el importe de más filas
+    if (columns.price != null && header.columns.net && columns.qty != null && columns.total != null) {
+      const net = header.columns.net.x0;
+      const body = sheet.matrix.slice(header.rowIndex + 1);
+      const fits = (col: number) =>
+        body.filter((r) => {
+          const q = parseNumber(r[columns.qty!] ?? ""), p = parseNumber(r[col] ?? ""), t = parseNumber(r[columns.total!] ?? "");
+          return q != null && p != null && t != null && Math.abs(q * p - t) <= Math.max(0.05, Math.abs(t) * 0.01);
+        }).length;
+      if (fits(net) > fits(columns.price)) columns.price = net;
+    }
     // Si no hay columna de código de barras con título, la que tenga más códigos válidos
     if (columns.ean == null) {
       const eanCol = mostBarcodes(sheet.matrix.slice(header.rowIndex + 1));

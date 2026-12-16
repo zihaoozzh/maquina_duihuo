@@ -18,7 +18,8 @@ import ColumnMapper, { type MapperMeta } from "../components/ColumnMapper";
 import { lineKey, supplierKey, type ExcelMapping } from "../lib/excelMapping";
 import { forgetMapping, mappingKeys, saveMapping } from "../lib/mappings";
 import { prepareAiDocument, prepareExcel, type ExcelRead } from "../lib/importer";
-import { aiAvailable, askAiDocumentPages, type AiBlock } from "../lib/ai";
+import { aiAvailable, askAiDocumentPages, askAiExcel, type AiBlock, type AiDocResult } from "../lib/ai";
+import { fileKey, ReadCache } from "../lib/readCache";
 import { takePendingPhotos } from "../lib/pendingPhotos";
 import type { ParsedLine } from "../lib/parse";
 import { takeSharedFile } from "../lib/shared";
@@ -33,9 +34,9 @@ type Step =
   | { kind: "review" };
 
 /** Excel: se usa lo recordado del proveedor; si es nuevo, la IA propone las columnas. */
-async function readExcel(file: File, useAi: boolean, supplier?: Supplier): Promise<ExcelRead> {
+async function readExcel(file: File, useAi: boolean, supplier?: Supplier, ask?: typeof askAiExcel): Promise<ExcelRead> {
   const { readSheets } = await import("../lib/excel");
-  return prepareExcel(readSheets(await file.arrayBuffer()), { useAi, supplier });
+  return prepareExcel(readSheets(await file.arrayBuffer()), { useAi, supplier, ask });
 }
 
 /** Texto de un PDF con sus posiciones (null si es escaneado: no tiene texto) */
@@ -130,14 +131,20 @@ export default function UploadPage() {
 
   /** Por qué no se ha usado la IA en fotos/PDF (extra de pago no activado o lecturas del mes gastadas) */
   const blockedRef = useRef<AiBlock | null>(null);
+  /** Lo ya leído del archivo: al elegir proveedor en la revisión no se vuelve a leer ni a llamar a la IA */
+  const aiDocCache = useRef(new ReadCache<AiDocResult>());
+  const aiExcelCache = useRef(new ReadCache<Awaited<ReturnType<typeof askAiExcel>>>());
+  const pdfRowsCache = useRef(new ReadCache<Row[] | null>());
 
   /** PDF escaneado o fotos leídos con IA: misma pantalla que un Excel. false si la IA no ha podido. */
   /** `rows`: texto del PDF (si lo tiene): de lo que lea la IA se aprende una plantilla para leer este proveedor sin IA la próxima vez */
   async function tryAiDocument(picked: File[], kind: "pdf" | "photo", rows?: Row[]): Promise<boolean> {
     blockedRef.current = null;
     if (!(await allowAi())) return false;
-    setStep({ kind: "reading", progress: 0, ai: true });
-    const r = await askAiDocumentPages(picked, kind);
+    const key = fileKey(picked, kind);
+    // Si ya se leyó con IA este mismo archivo, se reutiliza: ni espera ni otra lectura de pago
+    if (!aiDocCache.current.get(key)) setStep({ kind: "reading", progress: 0, ai: true });
+    const r = await aiDocCache.current.getOrLoad(key, () => askAiDocumentPages(picked, kind));
     if (!r) return false;
     if ("blocked" in r) {
       blockedRef.current = r.blocked;
@@ -186,14 +193,16 @@ export default function UploadPage() {
       if (kind === "excel") {
         setNotice("");
         // Proveedor elegido con columnas guardadas: no hace falta la IA
-        setStep({ kind: "map", excel: await readExcel(picked[0], chosenNow?.excel ? false : await allowAi(), chosenNow) });
+        const key = fileKey(picked, "excel");
+        const ask: typeof askAiExcel = (sheet) => aiExcelCache.current.getOrLoad(key, () => askAiExcel(sheet));
+        setStep({ kind: "map", excel: await readExcel(picked[0], chosenNow?.excel ? false : await allowAi(), chosenNow, ask) });
         return;
       }
       if (kind === "photo" && (await tryAiDocument(picked.filter((f) => kindOf(f) === "photo"), "photo"))) return;
       if (kind === "pdf") {
         // PDF con texto: 1) plantilla guardada del proveedor, 2) lector de siempre. La IA solo entra si ninguno lo lee
         // bien (sin líneas o la suma no cuadra) y de su lectura se aprende la plantilla de este proveedor.
-        const rows = await readPdfRows(picked[0]).catch(() => null);
+        const rows = await pdfRowsCache.current.getOrLoad(fileKey(picked, "pdfrows"), () => readPdfRows(picked[0]).catch(() => null));
         if (rows) {
           const plan = await planPdf(rows, chosenNow?.name);
           if (plan.kind === "local") {
