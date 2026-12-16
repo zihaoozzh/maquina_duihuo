@@ -4,7 +4,7 @@
  */
 import { useEffect, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { createSupplier, importBohaoSuppliers, listSuppliers, setBohaoLink, updateSupplier, type Supplier } from "../lib/suppliers";
+import { createSupplier, forgetSupplier, importBohaoSuppliers, listSuppliers, setBohaoLink, updateSupplier, type Supplier } from "../lib/suppliers";
 import { loadBohaoSuppliers, suggestBohaoSuppliers, type BohaoSupplier } from "../lib/bohao";
 import { supplierKey } from "../lib/excelMapping";
 import { t } from "../lib/i18n";
@@ -71,6 +71,21 @@ export default function MySuppliersPage() {
     if (!window.confirm(`${t("¿Cambiar el nombre de este proveedor?")}\n${s.name} → ${value.trim()}`)) return;
     try {
       await updateSupplier(s, { name: value });
+      setEditing(null);
+    } catch (e) {
+      console.error(e);
+      setError(t("No se ha podido guardar. Inténtalo de nuevo."));
+    }
+  }
+
+  async function remove(s: Supplier) {
+    setError("");
+    const msg = s.docCount > 0
+      ? `${t("¿Quitar este proveedor de la lista?")}\n${s.name}\n${t("Sus albaranes no se borran: se quedan como están.")}`
+      : `${t("¿Quitar este proveedor de la lista?")}\n${s.name}`;
+    if (!window.confirm(msg)) return;
+    try {
+      await forgetSupplier(s);
       setEditing(null);
     } catch (e) {
       console.error(e);
@@ -166,6 +181,9 @@ export default function MySuppliersPage() {
                   <span className="min-w-0 flex-1 text-lg font-bold">{s.name || t("Sin nombre")}</span>
                   <button type="button" className="btn-secondary shrink-0" onClick={() => setEditing({ id: s.id, value: s.name })}>
                     {t("Cambiar nombre")}
+                  </button>
+                  <button type="button" className="btn-secondary shrink-0 text-red-700" onClick={() => void remove(s)}>
+                    {t("Quitar")}
                   </button>
                 </div>
               )}
