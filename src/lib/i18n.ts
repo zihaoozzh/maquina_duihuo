@@ -6,7 +6,6 @@ export type Lang = "es" | "zh";
 const ZH: Record<string, string> = {
   "¿Los precios de este albarán ya llevan IVA?": "这张送货单的价格已经含税了吗？",
   "El albarán no trae totales para comprobarlo. Solo te lo pregunto esta vez: se recuerda para este proveedor.": "送货单没有合计，无法核对。只问这一次：会为这个供应商记住。",
-  "Sí, ya llevan IVA": "是，已含税",
   "No, sin IVA": "不，不含税",
   "Atención: este proveedor tenía los precios SIN IVA, pero en este albarán los totales indican que SÍ llevan IVA.": "注意：这个供应商之前是不含税价，但这张送货单的合计显示价格已含税。",
   "Atención: este proveedor tenía los precios CON IVA, pero en este albarán los totales indican que NO llevan IVA.": "注意：这个供应商之前是含税价，但这张送货单的合计显示价格不含税。",
