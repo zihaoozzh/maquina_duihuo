@@ -8,6 +8,7 @@ import {
   columnCount,
   columnLetter,
   effectiveIva,
+  ivaAdvice,
   MAP_FIELDS,
   type ExcelMapping,
   type MapField,
@@ -170,7 +171,13 @@ export default function ColumnMapper({
   // «Listo» solo si todo cuadra: si no, se pide ayuda (una vez; luego se recuerda)
   const needsHelp = columnsMissing || check?.kind === "mismatch" || absurd > 0 || unread.length > 0;
   const [showColumns, setShowColumns] = useState(columnsMissing);
-  const final = { ...mapping, pricesWithIva: iva.pricesWithIva };
+  const advice = useMemo(() => ivaAdvice(matrix, mapping, allLines, unread.length), [matrix, mapping, allLines, unread.length]);
+  const [conflictDismissed, setConflictDismissed] = useState(false);
+  const askIva = !!advice.ask;
+  const ivaConflict = advice.conflict && !conflictDismissed ? advice.conflict : undefined;
+  const needsIvaHelp = askIva || !!ivaConflict;
+  // Si los totales lo dejan claro, el IVA se recuerda para este proveedor sin preguntar
+  const final = { ...mapping, pricesWithIva: iva.pricesWithIva, ...(advice.learn ? { ivaMode: advice.learn } : {}) };
   const total = lines.reduce((s, l) => s + (l.total ?? 0), 0);
   const cols = columnCount(matrix);
   const set = (patch: Partial<ExcelMapping>) =>
@@ -210,7 +217,7 @@ export default function ColumnMapper({
   const matches = check?.kind === "final" || check?.kind === "base";
 
   // Excel que se lee bien: mismo resultado que un PDF o una foto (pantalla de revisión común)
-  const skip = !!autoReview && !!onReview && ok && !needsHelp && lines.length > 0;
+  const skip = !!autoReview && !!onReview && ok && !needsHelp && !needsIvaHelp && lines.length > 0;
   const reviewed = useRef(false);
   useEffect(() => {
     if (!skip || reviewed.current) return;
@@ -237,7 +244,38 @@ export default function ColumnMapper({
             {needsHelp ? t("Necesito tu ayuda con las columnas") : t("Listo")}
           </span>
         </div>
-        {src === "recordado" && !needsHelp && (
+        {askIva && !needsHelp && (
+          <div className="space-y-3 rounded-2xl bg-amber-50 px-3 py-3 text-amber-900">
+            <p className="text-base font-bold">{t("¿Los precios de este albarán ya llevan IVA?")}</p>
+            <p className="text-sm">{t("El albarán no trae totales para comprobarlo. Solo te lo pregunto esta vez: se recuerda para este proveedor.")}</p>
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" className="btn-primary !min-h-[52px]" onClick={() => set({ ivaMode: "no" })}>
+                {t("Sí, ya llevan IVA")}
+              </button>
+              <button type="button" className="btn-ghost !min-h-[52px] bg-white" onClick={() => set({ ivaMode: "si" })}>
+                {t("No, sin IVA")}
+              </button>
+            </div>
+          </div>
+        )}
+        {ivaConflict && !needsHelp && (
+          <div className="space-y-3 rounded-2xl bg-amber-50 px-3 py-3 text-amber-900">
+            <p className="text-base font-bold">
+              {ivaConflict === "no"
+                ? t("Atención: este proveedor tenía los precios SIN IVA, pero en este albarán los totales indican que SÍ llevan IVA.")
+                : t("Atención: este proveedor tenía los precios CON IVA, pero en este albarán los totales indican que NO llevan IVA.")}
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              <button type="button" className="btn-primary !min-h-[52px]" onClick={() => set({ ivaMode: ivaConflict })}>
+                {ivaConflict === "no" ? t("Usar «con IVA»") : t("Usar «sin IVA»")}
+              </button>
+              <button type="button" className="btn-ghost !min-h-[52px] bg-white" onClick={() => setConflictDismissed(true)}>
+                {t("Dejarlo como estaba")}
+              </button>
+            </div>
+          </div>
+        )}
+        {src === "recordado" && !needsHelp && !needsIvaHelp && (
           <p className="flex items-start gap-2 rounded-2xl bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800">
             <Icon name="check" className="mt-0.5 h-4 w-4" />
             {fromDocument
@@ -806,7 +844,7 @@ export default function ColumnMapper({
         <button
           type="button"
           className="btn-primary w-full !min-h-[52px] !py-2 text-lg"
-          disabled={!ok || saving}
+          disabled={!ok || saving || askIva}
           onClick={() => onImport(final, lines, meta)}
         >
           <Icon name="check" /> {actionLabel ?? `${t("Importar")} ${lines.length} ${t("productos")}`}
