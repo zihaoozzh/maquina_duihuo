@@ -12,7 +12,6 @@ import { t } from "../lib/i18n";
 import { useCloud } from "../lib/cloud";
 import Icon from "../components/Icon";
 import PageTitle from "../components/PageTitle";
-import WeixinHelp from "../components/WeixinHelp";
 import MoreOptions from "../components/MoreOptions";
 import ColumnMapper, { type MapperMeta } from "../components/ColumnMapper";
 import { lineKey, supplierKey, type ExcelMapping } from "../lib/excelMapping";
@@ -420,9 +419,6 @@ export default function UploadPage() {
             <Icon name="alert" className="mt-0.5" /> {notice}
           </p>
         )}
-        <MoreOptions title="¿Lo tienes en WeChat?">
-          <WeixinHelp onPick={() => fileRef.current?.click()} />
-        </MoreOptions>
       </div>
     );
   }
