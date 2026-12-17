@@ -280,6 +280,7 @@ const ZH: Record<string, string> = {
   "Precio de venta (€)": "售价（€）",
   "Opcional": "可不填",
   "Último precio de venta": "上次售价",
+  "Ahora en Bohao": "博浩现价",
   "Escribe un precio válido, por ejemplo 3,50, o déjalo vacío.": "请输入正确的价格，例如 3,50，或留空。",
   "No hay albaranes por comprobar": "没有待核对的送货单",
   "Ver todos": "查看全部",
