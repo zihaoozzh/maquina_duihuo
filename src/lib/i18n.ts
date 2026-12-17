@@ -4,6 +4,14 @@ import { useSyncExternalStore } from "react";
 export type Lang = "es" | "zh";
 
 const ZH: Record<string, string> = {
+  "¿Los precios de este albarán ya llevan IVA?": "这张送货单的价格已经含税了吗？",
+  "El albarán no trae totales para comprobarlo. Solo te lo pregunto esta vez: se recuerda para este proveedor.": "送货单没有合计，无法核对。只问这一次：会为这个供应商记住。",
+  "No, sin IVA": "不，不含税",
+  "Atención: este proveedor tenía los precios SIN IVA, pero en este albarán los totales indican que SÍ llevan IVA.": "注意：这个供应商之前是不含税价，但这张送货单的合计显示价格已含税。",
+  "Atención: este proveedor tenía los precios CON IVA, pero en este albarán los totales indican que NO llevan IVA.": "注意：这个供应商之前是含税价，但这张送货单的合计显示价格不含税。",
+  "Usar «con IVA»": "按“含税”处理",
+  "Usar «sin IVA»": "按“不含税”处理",
+  "Dejarlo como estaba": "保持原样",
   "Escanear": "扫码",
   "Escanear producto": "扫描商品",
   "Subir albarán": "上传送货单",
