@@ -15,6 +15,7 @@ import { formatEur, formatQty } from "../lib/num";
 import { docTotal, docTotalWithTax, hasLineTaxes, lineAmount, pricingOf, showsIva, unitPrice } from "../lib/pricing";
 import { t } from "../lib/i18n";
 import Icon from "../components/Icon";
+import { CheaperInDoc } from "../components/Cheaper";
 import { exportDocToExcel } from "../lib/export";
 import { originalFileUrl } from "../lib/sync";
 import { setWorkerName, useWorkerName } from "../lib/worker";
@@ -224,6 +225,9 @@ export default function DocDetailPage() {
           </div>
         </div>
       </div>
+
+      {/* Un solo aviso, y no mientras se comprueba la mercancía (para no estorbar el 对货) */}
+      {!checking && <CheaperInDoc docId={doc.id} />}
 
       {!checking &&
         (showPricing ? (
