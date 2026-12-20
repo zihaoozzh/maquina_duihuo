@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useLiveQuery } from "dexie-react-hooks";
 import Scanner from "../components/Scanner";
+import KeyboardScan from "../components/KeyboardScan";
 import CheckSheet from "../components/CheckSheet";
 import BohaoEstado from "../components/BohaoEstado";
 import LinesEditor, { fromEditable, toEditable, type EditableLine } from "../components/LinesEditor";
@@ -30,6 +31,8 @@ export default function DocDetailPage() {
   const [params] = useSearchParams();
   const [checking, setChecking] = useState(params.get("comprobar") === "1");
   const [open, setOpen] = useState<DocLine | null>(null);
+  /** Aviso para la ventana de cantidad que se acaba de abrir */
+  const [sheetNotice, setSheetNotice] = useState("");
   const [flash, setFlash] = useState<{ ok: boolean; text: string } | null>(null);
   const [editing, setEditing] = useState<{ meta: { supplier: string; number: string; date: string }; lines: EditableLine[] } | null>(null);
   const [saving, setSaving] = useState(false);
@@ -57,31 +60,58 @@ export default function DocDetailPage() {
   if (doc === undefined || lines === undefined) return <div className="card text-slate-600">…</div>;
   if (!doc) return <div className="card">—</div>;
 
-  function onScan(code: string) {
+  /** La línea de ese código (o referencia): primero una que aún no esté comprobada */
+  function findLine(code: string): DocLine | undefined {
     const key = barcodeKey(code);
     const ref = code.trim().toLowerCase();
     const matches = (l: DocLine) => (key !== "" && l.key === key) || (ref !== "" && l.ref.trim().toLowerCase() === ref);
-    // La primera línea con ese código (o referencia) que aún no esté comprobada
-    const line = lines!.find((l) => matches(l) && !l.checkedAt) ?? lines!.find(matches);
+    return lines!.find((l) => matches(l) && !l.checkedAt) ?? lines!.find(matches);
+  }
+
+  function onScan(code: string) {
+    const line = findLine(code);
     if (!line) {
       navigator.vibrate?.([80, 60, 80]);
       setFlash({ ok: false, text: `${code} · ${t("No está en este albarán")}` });
       return;
     }
     setFlash(null);
+    setSheetNotice("");
     setOpen(line);
   }
 
-  async function confirmLine(line: DocLine, received: number, salePrice: number | null) {
+  /** Con la ventana de cantidad abierta llega un código (la pistola escribió en la casilla) */
+  function onScanInSheet(current: DocLine, code: string): "opened" | "same" | "missing" {
+    const line = findLine(code);
+    if (!line) {
+      navigator.vibrate?.([80, 60, 80]);
+      return "missing";
+    }
+    // Mismo producto: si tiene varias líneas, se sigue en la que está abierta
+    if (line.id === current.id || (line.key !== "" && line.key === current.key)) return "same";
+    // Otro producto: lo escrito para el anterior NO se guarda (no se sabe si era una cantidad de verdad)
+    const name = `«${current.description || current.ean}»`;
+    setSheetNotice(
+      current.checkedAt
+        ? `${t("Lo escrito para")} ${name} ${t("no se ha guardado")} (${t("se queda en")} ${formatQty(current.received)}). ${t("Ahora estás en este producto.")}`
+        : `${name} ${t("sigue sin comprobar.")} ${t("Ahora estás en este producto.")}`,
+    );
+    setOpen(line);
+    return "opened";
+  }
+
+  async function confirmLine(line: DocLine, received: number, salePrice: number | null, delta: number) {
     await attempt(async () => {
       await checkLine(line.id, received, worker, salePrice);
       if (doc) void altaSiProcede(doc, line, salePrice);
       if (doc) void enviarPvpDeLinea(doc, line, salePrice);
       setOpen(null);
       const d = line.qty == null ? 0 : received - line.qty;
+      // Si ya se llevaba algo, se enseña la suma: «+24 → 48 uds»
+      const sum = line.checkedAt && delta !== received ? `${delta < 0 ? "−" : "+"}${formatQty(Math.abs(delta))} → ` : "";
       setFlash({
         ok: d === 0,
-        text: `${line.description} · ${formatQty(received)} ${t("uds")}${d === 0 ? "" : ` · ${d < 0 ? t("Faltan") : t("Sobran")} ${formatQty(Math.abs(d))}`}`,
+        text: `${line.description} · ${sum}${formatQty(received)} ${t("uds")}${d === 0 ? "" : ` · ${d < 0 ? t("Faltan") : t("Sobran")} ${formatQty(Math.abs(d))}`}`,
       });
     });
   }
@@ -276,6 +306,7 @@ export default function DocDetailPage() {
         <div className="card space-y-3">
           {done === 0 && <p className="rounded-2xl bg-blue-50 p-3 text-center text-lg font-bold text-blue-900">{t("Ahora coge cada producto de la caja y escanéalo")}</p>}
           <p className="text-center text-sm text-slate-600">{t("Escanea un producto o toca una línea")}</p>
+          {!open && <KeyboardScan onCode={onScan} />}
           <div className="overflow-hidden rounded-2xl">
             <Scanner onCode={onScan} paused={!!open} />
           </div>
@@ -352,7 +383,10 @@ export default function DocDetailPage() {
               <button
                 type="button"
                 className={`card relative block w-full overflow-hidden p-3 pl-4 text-left transition active:scale-[0.99] ${state === "ok" ? "bg-emerald-50/40" : state === "diff" ? "bg-amber-50/50" : ""}`}
-                onClick={() => setOpen(l)}
+                onClick={() => {
+                  setSheetNotice("");
+                  setOpen(l);
+                }}
               >
                 <span
                   className={`absolute inset-y-0 left-0 w-1 ${state === "ok" ? "bg-emerald-500" : state === "diff" ? "bg-amber-400" : "bg-transparent"}`}
@@ -428,7 +462,9 @@ export default function DocDetailPage() {
           line={open}
           pricing={pricing}
           onClose={() => setOpen(null)}
-          onConfirm={(n, pvp) => confirmLine(open, n, pvp)}
+          onConfirm={(n, pvp, delta) => confirmLine(open, n, pvp, delta)}
+          onScanned={(code) => onScanInSheet(open, code)}
+          notice={sheetNotice}
           onUncheck={() =>
             attempt(async () => {
               await checkLine(open.id, null);
