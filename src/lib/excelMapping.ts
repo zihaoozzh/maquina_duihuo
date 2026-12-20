@@ -137,6 +137,13 @@ export function guessMapping(sheet: Sheet, defaults: { pricesWithIva?: boolean; 
         }).length;
       if (fits(net) > fits(columns.price)) columns.price = net;
     }
+    // Columna «Código de barras» vacía y los códigos en otra («GENCOD»): se usa la que los tiene
+    if (columns.ean != null) {
+      const counts = barcodeCounts(sheet.matrix.slice(header.rowIndex + 1));
+      const best = [...counts.entries()].sort((a, b) => b[1] - a[1])[0];
+      const own = counts.get(columns.ean) ?? 0;
+      if (best && best[0] !== columns.ean && own * 5 < best[1] && !Object.values(columns).includes(best[0])) columns.ean = best[0];
+    }
     // Si no hay columna de código de barras con título, la que tenga más códigos válidos
     if (columns.ean == null) {
       const eanCol = mostBarcodes(sheet.matrix.slice(header.rowIndex + 1));
@@ -210,7 +217,7 @@ function findExtraDiscounts(matrix: string[][], headerRow: number, columns: Exce
     const h = normalizeText(cell);
     if (used.has(c) || !h || score("discount", h) === 0 || score("price", h) > 0 || score("total", h) > 0 || score("net", h) > 0) return;
     const values = body.map((r) => parseDiscount(r[c] ?? "")).filter((v): v is number => v != null);
-    if (values.length && values.every((v) => v >= 0 && v < 100)) out.push(c);
+    if (values.length && values.every((v) => Math.abs(v) < 100)) out.push(c);
   });
   return out;
 }
@@ -274,7 +281,7 @@ function inferFromParsed(matrix: string[][]): ExcelMapping["columns"] {
 }
 
 /** Filas de totales, base imponible, IVA… (no son productos ni cuentan como línea) */
-const TOTALS_RE = /(^|\s)(totales|total|sub ?total|suma( y sigue)?|base imponible|i\.?v\.?a\.?|recargo|合计|总计|小计)(\s|:|$)/i;
+const TOTALS_RE = /(^|\s)(totales|total|sub ?total|importe de (los )?bienes|importe|m[eé]todo de pago|forma de pago|suma( y sigue)?|base imponible|i\.?v\.?a\.?|recargo|合计|总计|小计)(\s|:|$)/i;
 /** Gastos que el proveedor suma al total: portes, envases, embalaje… (cuentan en el total) */
 const CHARGE_RE = /(^|\s)(portes?|transporte|env[ií]o|envases?|embalajes?|gastos|palets?|运费|包装费)(\s|:|$)/i;
 /** Descuentos y abonos del albarán (restan del total) */
@@ -361,6 +368,8 @@ export function applyMapping(matrix: string[][], m: ExcelMapping, include: numbe
   const headerCells = m.headerRow >= 0 ? (matrix[m.headerRow] ?? []) : [];
   const headerKey = headerCells.map((c) => normalizeText(c)).join("|");
   const perBoxCol = headerCells.findIndex((c, i) => !mapped.has(i) && PER_BOX_RE.test(c));
+  // Unidades de regalo («GRATIS»): llegan a la tienda pero no se cobran
+  const freeCol = headerCells.findIndex((c, i) => !mapped.has(i) && /^(gratis|regalo|sin cargo|free|uds? gratis)$/.test(normalizeText(c)));
   const altEan = [...barcodeCounts(matrix.slice(m.headerRow + 1)).entries()]
     .filter(([c]) => !mapped.has(c))
     .sort((a, b) => Number(PACK_RE.test(headerCells[a[0]] ?? "")) - Number(PACK_RE.test(headerCells[b[0]] ?? "")) || b[1] - a[1])
@@ -405,7 +414,8 @@ export function applyMapping(matrix: string[][], m: ExcelMapping, include: numbe
     let description = rawDescription ? cleanName(rawDescription) : "";
     let qty = parseNumber(get(r, "qty"));
     let price = parseNumber(get(r, "price"));
-    const discount = cascadeDiscount([parseDiscount(get(r, "discount")), ...extraDiscountCols.map((c) => parseDiscount((r[c] ?? "").trim()))]);
+    const discountParts = [parseDiscount(get(r, "discount")), ...extraDiscountCols.map((c) => parseDiscount((r[c] ?? "").trim()))];
+    let discount = cascadeDiscount(discountParts);
     let total = parseNumber(get(r, "total"));
     const texts = r.map((c) => normalizeText(c));
     const numbers = r.map((c) => parseNumber(c)).filter((n): n is number => n != null);
@@ -481,6 +491,22 @@ export function applyMapping(matrix: string[][], m: ExcelMapping, include: numbe
         warnings.push("Cantidad: cajas × unidades por caja");
       }
     }
+    // Descuento en tanto por uno y con signo («-0,15» = 15 %): si así cuadra con el importe y tal cual no
+    if (discount != null && discount !== 0 && discountParts.every((d) => d == null || Math.abs(d) < 1) && qty && price && total != null) {
+      const tol = Math.max(0.05, Math.abs(total) * 0.01);
+      const asIs = Math.abs(qty * price * (1 - discount / 100) - total) <= tol;
+      const frac = cascadeDiscount(discountParts.map((d) => (d == null ? null : Math.abs(d) * 100)))!;
+      if (!asIs && Math.abs(qty * price * (1 - frac / 100) - total) <= tol) discount = round(frac, 4);
+    }
+    // Con unidades gratis el importe es (cantidad − gratis) × precio: se cuenta como descuento de la línea
+    if (freeCol >= 0 && qty && price && total != null) {
+      const free = parseNumber(r[freeCol]);
+      const f = 1 - (discount ?? 0) / 100;
+      if (free && free > 0 && free <= qty && Math.abs((qty - free) * price * f - total) <= Math.max(0.05, Math.abs(total) * 0.01)) {
+        discount = round((1 - total / (qty * price)) * 100, 4);
+        warnings.push("Unidades de regalo: no se cobran");
+      }
+    }
     if (total == null && qty != null && price != null) total = round(qty * price * (1 - (discount ?? 0) / 100));
     if (price == null && qty && total != null) price = round(total / qty / (1 - (discount ?? 0) / 100), 4);
     if (qty == null && price && total != null) qty = round(total / (price * (1 - (discount ?? 0) / 100)), 3);
@@ -497,7 +523,9 @@ export function applyMapping(matrix: string[][], m: ExcelMapping, include: numbe
     if ((total ?? 0) < 0 || (qty ?? 0) < 0) warnings.push("Devolución (importe negativo)");
     if (qty != null && price != null && total != null && Math.abs(qty * price * (1 - (discount ?? 0) / 100) - total) > Math.max(0.05, Math.abs(total) * 0.02))
       warnings.push("Cantidad × precio no coincide con el importe");
-    const iva = m.taxColumns?.iva != null ? parsePct(r[m.taxColumns.iva]) : null;
+    // «0,21» en vez de «21»: el IVA viene en tanto por uno
+    const ivaRaw = m.taxColumns?.iva != null ? parsePct(r[m.taxColumns.iva]) : null;
+    const iva = ivaRaw != null && ivaRaw > 0 && ivaRaw < 1 ? round(ivaRaw * 100, 2) : ivaRaw;
     const recargo = m.taxColumns?.recargo != null ? parsePct(r[m.taxColumns.recargo]) : null;
     lines.push({ ean, ref, description, qty, price, discount, total, ...(iva != null ? { iva } : {}), ...(recargo != null ? { recargo } : {}), warnings });
     usedRows.add(i);
@@ -508,7 +536,7 @@ export function applyMapping(matrix: string[][], m: ExcelMapping, include: numbe
 // ---------------------------------------------------------------------------
 // ¿Los precios llevan IVA? (mismas reglas que el conversor de proveedores)
 
-export type IvaReason = "iva_sin" | "iva_con" | "iva_total" | "iva_def" | "no_cuadra" | "dto_iva" | "header_con";
+export type IvaReason = "iva_sin" | "iva_con" | "iva_total" | "total_con_iva" | "iva_def" | "no_cuadra" | "dto_iva" | "header_con";
 
 const numbersIn = (v: string): number[] => {
   const n = parseNumber(v);
@@ -547,6 +575,15 @@ export function decideIva(matrix: string[][], m: ExcelMapping, lines: ParsedLine
   const near = (a: number, b: number) => Math.abs(a - b) <= 0.01 * b;
   for (const S of sums) if (nums.some((n) => near(n, S * rate))) return { pricesWithIva: false, reason: "iva_sin" };
   for (const S of sums) if (nums.some((n) => near(n, S)) && nums.some((n) => near(n, S / rate))) return { pricesWithIva: true, reason: "iva_con" };
+  // «TOTAL C/ IVA 4907,05» y la suma es 4907,05: el documento ya es el total final, no hay IVA que sumar
+  // (facturas de otro país de la UE, sin IVA español)
+  for (const r of matrix)
+    for (let c = 0; c < r.length; c++) {
+      if (!r[c] || !/total.*(c\/ ?iva|con iva|iva incl)|iva incluido/i.test(r[c])) continue;
+      let ns = numbersIn(r[c]);
+      if (!ns.length) for (let k = c + 1; k < r.length; k++) if (r[k]) { ns = numbersIn(r[k]); break; }
+      for (const S of sums) if (ns.some((n) => Math.abs(n - S) <= Math.max(0.05, 0.005 * S))) return { pricesWithIva: true, reason: "total_con_iva" };
+    }
   const talksIva = texts.some((t) => /\biva\b|neto|impuesto|base imponible|税/i.test(t));
   const totals: number[] = [];
   for (const r of matrix)

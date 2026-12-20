@@ -231,6 +231,73 @@ describe("Excel reales de proveedores", () => {
     expect(prepared.meta).toMatchObject({ supplier: "", number: "AI00000001", date: "2026-10-06" });
   });
 
+  it("factura francesa: GENCOD, CTDAD, PU, unidades GRATIS, pie «IMPORTE DE BIENES» y «TOTAL C/ IVA» sin IVA", async () => {
+    const [a, b, c] = [ean13("370000000001"), ean13("370000000002"), ean13("370000000003")];
+    const at = (cells: Record<number, string | number>) => {
+      const r: (string | number | null)[] = Array(15).fill(null);
+      for (const [k, v] of Object.entries(cells)) r[Number(k)] = v;
+      return r;
+    };
+    const line = (ref: string, name: string, ean: string, pack: string, qty: number, free: number, pu: string, total: number) =>
+      at({ 2: ref, 3: name, 4: "100 BLANC", 5: ean, 6: "CN", 7: pack, 8: "3924900090", 9: 0.0179, 10: 6.8, 11: qty, 12: free, 13: pu, 14: total });
+    const data = build([
+      at({ 0: "1 RUE DE EJEMPLO", 2: "FACTURA : FC00000001" }),
+      at({ 0: "42000 VILLE", 2: "28/09/2026" }),
+      at({ 0: "DIRECCION DE FACTURACION", 2: "LUGAR DE ENTREGA" }),
+      at({ 0: "TIENDA EJEMPLO SL GUADIX", 2: "TIENDA EJEMPLO SL GUADIX" }),
+      at({ 0: "TIENDA EJEMPLO SL", 2: "TIENDA EJEMPLO SL" }),
+      at({ 0: "N°26000000001 - 28/09/2026 - TIENDA EJEMPLO SL GUADIX - 18500 GUADIX" }),
+      at({ 0: "VISUAL", 1: "CODIGO DE BARRAS", 2: "REFERENCE", 3: "DESCRIPCION", 4: "COLORES", 5: "GENCOD", 6: "EL ORIGEN", 7: "Ctdad Pqte", 8: "NDP", 9: "VOLUMEN", 10: "PVP", 11: "CTDAD", 12: "GRATIS", 13: "PU", 14: "Importe línea" }),
+      line("1101100", "CORTINA DE DUCHA PEVA 180X200 CM - BLANCO", a, "12", 12, 0, "2,82", 33.84),
+      line("2200100", "CONJUNTO DE 12 ANILLAS DE DUCHA PVC - BLANCO", b, "12", 24, 0, "0,45", 10.8),
+      line("4407100", "TAPA WC PP 18 PULGADAS - BLANCO", c, "6", 1, 1, "4,9", 0),
+      at({ 0: "TRANSPORTE - 100 KGS - 1 M3" }),
+      at({ 13: "IMPORTE DE BIENES FI", 14: "44,64 EUR" }),
+      at({ 13: "TOTAL PRECIO NETO S/IVA", 14: "44,64 EUR" }),
+      at({ 13: "TOTAL C/ IVA", 14: "44,64 EUR" }),
+      at({ 0: "La propiedad de los bienes está reservada a la empresa EJEMPLO hasta el pago total del precio acordado." }),
+    ]);
+    const r = read(data);
+    expect(r.lines.map((l) => l.ean)).toEqual([a, b, c]);
+    // El código está en GENCOD (la columna «CODIGO DE BARRAS» viene vacía): sin aviso de «otra columna»
+    expect(r.lines[0]).toMatchObject({ ref: "1101100", qty: 12, price: 2.82, total: 33.84, warnings: [] });
+    // Unidad de regalo: llega, pero no se cobra
+    expect(r.lines[2]).toMatchObject({ qty: 1, price: 4.9, discount: 100, total: 0 });
+    expect(r.lines[2].warnings).toContain("Unidades de regalo: no se cobran");
+    expect(r.unread).toEqual([]);
+    // «TOTAL C/ IVA» = la suma: no hay IVA que sumar (factura de otro país de la UE)
+    expect(r.iva).toEqual({ pricesWithIva: true, reason: "total_con_iva" });
+    const prepared = await prepareExcel(readSheets(data), { useAi: false, findShared: async () => [] });
+    // El proveedor no es el cliente (ni la línea que repite su nombre): sale del pie legal
+    expect(prepared.meta).toMatchObject({ supplier: "EJEMPLO", number: "FC00000001", date: "2026-09-28" });
+  });
+
+  it("factura con «Nombre de Cliente:», descuentos en tanto por uno negativos (-0,15) e IVA 0,21", async () => {
+    const [a, b] = [ean13("848000000001"), ean13("848000000002")];
+    const data = build([
+      ["Recibo", null, null, null, "CIF/NIF:", null, null, "B00000000"],
+      [null, null, null, null, "Nombre de Cliente:", null, null, "TIENDA EJEMPLO S.L"],
+      ["Nº Factura", null, "ES00000001", null, "Teléfono:", null, null, "+34900000000"],
+      ["PAPELERIA EJEMPLO S.L.", null, "ESB00000000", null, "Dirección :", null, null, "AV. Ejemplo, 1"],
+      ["Fecha documento", null, "18/09/2026"],
+      ["Producto", "EAN", "EAN PAQ", "Descripción", "Cant", "IVA", "% Dto1", "% Dto2", "precio sin dto.", "precio sin iva", "precio con iva", "Importe \nNeto"],
+      ["03235062001A", a, "4004764432455", "ROTULADOR NEGRO.", 10, 0.21, -0.15, null, 0.472, 0.401, 0.485, 4.01],
+      ["PA203-01", b, "18435250907387", "FUNDA PARA FLAUTA.", 12, 0.21, -0.15, -0.1, 1.635, 1.251, 1.514, 15.01],
+      ["Metodo de pago:", null, "Transf Recibida", null, null, null, "Importe ", null, null, "19.02 EUR"],
+      [null, null, null, null, null, null, "Total", null, null, "19.02 EUR"],
+      [null, null, null, null, null, null, "Impuestos", null, null, "3.99 EUR"],
+      [null, null, null, null, null, null, "Total", null, null, "23.01 EUR"],
+    ]);
+    const r = read(data);
+    expect(r.lines.map((l) => l.description)).toEqual(["ROTULADOR NEGRO.", "FUNDA PARA FLAUTA."]);
+    // -0,15 = 15 %; -0,15 y -0,10 = 23,5 %
+    expect(r.lines[0]).toMatchObject({ ean: a, qty: 10, price: 0.472, discount: 15, total: 4.01, iva: 21, warnings: [] });
+    expect(r.lines[1]).toMatchObject({ price: 1.635, discount: 23.5, total: 15.01, warnings: [] });
+    expect(r.unread).toEqual([]);
+    const prepared = await prepareExcel(readSheets(data), { useAi: false, findShared: async () => [] });
+    expect(prepared.meta).toMatchObject({ supplier: "PAPELERIA EJEMPLO S.L.", number: "ES00000001", date: "2026-09-18" });
+  });
+
   it("descuentos en cascada", () => {
     expect(cascadeDiscount([20, 5])).toBe(24);
     expect(cascadeDiscount([17.35, 0, 0])).toBe(17.35);

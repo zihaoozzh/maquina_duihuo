@@ -52,6 +52,7 @@ const IVA_REASON: Record<string, string> = {
     "La suma es el total y aparece la base sin IVA: los precios ya llevan IVA.",
   iva_total:
     "La suma coincide con el total del albarán y no se habla de IVA: se dejan los precios como están.",
+  total_con_iva: "El total «con IVA» del archivo es la suma: no hay IVA que sumar (p. ej. factura de otro país de la UE).",
   iva_def: "No hay totales con los que comparar: se suma el IVA por defecto.",
   no_cuadra:
     "La suma no cuadra con el total del archivo (ni con IVA ni sin él): no se suma el IVA. Revisa las columnas o elige abajo.",
