@@ -63,7 +63,7 @@ export async function prepareExcel(
   const { s: sheet, doc } = sheets.map((s) => ({ s, doc: parseDocument(toRows(s.matrix)) })).sort((a, b) => b.doc.lines.length - a.doc.lines.length)[0];
   const guess = guessMapping(sheet);
   const fromCols = metaFromColumns(sheet.matrix, guess.headerRow, doc.supplier);
-  const meta: ImportMeta = { supplier: fromCols.supplier, number: doc.number || fromCols.number, date: doc.date || today() };
+  const meta: ImportMeta = { supplier: fromCols.supplier, number: doc.number || fromCols.number, date: doc.date || fromCols.date || today() };
   const base = { sheets, auto: guess, footerTotals: doc.footerTotals };
 
   const names = sheets.map((x) => x.name);

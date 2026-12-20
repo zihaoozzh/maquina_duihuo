@@ -7,7 +7,7 @@
  */
 import { cleanBarcode, looksLikeBarcode } from "./ean";
 import { parseDiscount, parseNumber, round } from "./num";
-import { parsePct, findHeader, LINE_HEADER_MATCHERS, normalizeText, parseDocument, stripCjk, type Cell, type LineField, type ParsedLine, type Row } from "./parse";
+import { parsePct, findDate, findHeader, LINE_HEADER_MATCHERS, normalizeText, parseDocument, stripCjk, type Cell, type LineField, type ParsedLine, type Row } from "./parse";
 
 export type MapField = "ean" | "ref" | "description" | "qty" | "price" | "discount" | "total";
 export const MAP_FIELDS: MapField[] = ["ean", "description", "qty", "price", "total", "discount", "ref"];
@@ -161,23 +161,40 @@ export function guessMapping(sheet: Sheet, defaults: { pricesWithIva?: boolean; 
 
 /**
  * Datos del documento que vienen en las columnas (Excel «listado» sin cabecera de documento):
- * - si lo que se ha tomado por proveedor es en realidad un título de columna («Número de Factura»), no vale;
- * - el número de factura/albarán, si hay una columna con ese título y el mismo valor en todas las filas.
+ * - si lo que se ha tomado por proveedor es en realidad un título de columna («Número de Factura»)
+ *   o un dato que se repite en las filas (el nombre del cliente en la columna «NOMBRE»), no vale;
+ * - el número de factura/albarán y la fecha, si hay una columna con ese título y el mismo valor en todas las filas.
  */
-export function metaFromColumns(matrix: string[][], headerRow: number, supplier: string): { supplier: string; number: string } {
+export function metaFromColumns(matrix: string[][], headerRow: number, supplier: string): { supplier: string; number: string; date: string } {
   const head = headerRow >= 0 ? (matrix[headerRow] ?? []) : [];
   const titles = head.map((c) => normalizeText(c));
-  const sup = supplier && titles.includes(normalizeText(supplier)) ? "" : supplier;
-  let number = "";
-  const c = titles.findIndex((t) => /^(n(u|ú)mero|num\.?|n[ºo°.]?)? ?(de )?(factura|albaran|documento|doc\.?)$/.test(t));
-  if (c >= 0) {
-    const values = new Set(matrix.slice(headerRow + 1).map((r) => (r[c] ?? "").trim()).filter(Boolean));
-    if (values.size === 1) {
-      const [v] = values;
-      if (/\d/.test(v) && v.length <= 30) number = v;
-    }
+  const body = headerRow >= 0 ? matrix.slice(headerRow + 1) : [];
+  const sup = normalizeText(supplier);
+  const inBody = sup ? body.filter((r) => r.some((c) => normalizeText(c) === sup)).length : 0;
+  const supplierOk = supplier && !titles.includes(sup) && inBody < 2 ? supplier : "";
+  const single = (re: RegExp): string => {
+    const c = titles.findIndex((t) => re.test(t));
+    if (c < 0) return "";
+    const values = new Set(body.map((r) => (r[c] ?? "").trim()).filter(Boolean));
+    return values.size === 1 ? [...values][0] : "";
+  };
+  const n = single(/^(n(u|ú)mero|num\.?|n[ºo°.]?)? ?(de )?(factura|albaran|documento|doc\.?|oper|operacion)$/);
+  const number = /\d/.test(n) && n.length <= 30 ? n : "";
+  return { supplier: supplierOk, number, date: columnDate(single(/^fecha( (factura|albaran|documento|doc\.?))?$/)) };
+}
+
+const MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+
+/** «06-oct-26», «08/10/2026» o «2026-10-08» (fecha guardada como fecha) → 2026-10-08 */
+function columnDate(v: string): string {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return v;
+  const m = /^(\d{1,2})[-/ .]([a-z]{3})[a-z]*\.?[-/ .](\d{2}|\d{4})$/i.exec(normalizeText(v));
+  if (m) {
+    const mm = MONTHS.indexOf(m[2]) + 1;
+    if (mm < 1 || Number(m[1]) < 1 || Number(m[1]) > 31) return "";
+    return `${m[3].length === 2 ? "20" + m[3] : m[3]}-${String(mm).padStart(2, "0")}-${m[1].padStart(2, "0")}`;
   }
-  return { supplier: sup, number };
+  return findDate(v);
 }
 
 /**
@@ -535,6 +552,8 @@ export function decideIva(matrix: string[][], m: ExcelMapping, lines: ParsedLine
   for (const r of matrix)
     r.forEach((v, c) => {
       if (!v || !/^\s*(total\b|总金额|合计|总计)/i.test(v)) return;
+      // «total: 8 palets», «Total bultos 12»: no es un importe
+      if (/palet|bult|caja|uds|unid|kg|peso|art[ií]culos|l[ií]neas|cantidad/i.test(v)) return;
       let ns = numbersIn(v);
       if (!ns.length) for (let k = c + 1; k < r.length; k++) if (r[k]) { ns = numbersIn(r[k]); break; }
       totals.push(...ns);

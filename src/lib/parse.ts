@@ -88,15 +88,17 @@ export const LINE_HEADER_MATCHERS: Record<LineField, Matcher[]> = {
   ref: [kw(["referencia", "ref.", "ref", "codigo", "cod.", "cod", "货号", "编号", "款号", "item"], 2), kw(["articulo", "art."], 1)],
   description: [
     (h) => (/(^|[^a-z])(cod|codigo|ref|local)([^a-z]|$)/.test(h) ? 0 : kw(["descripcion", "concepto", "denominacion", "producto", "detalle", "品名", "名称", "商品", "description"], 3)(h)),
+    // «Nombre» (del artículo) solo si no hay «Descripción»: en algunos listados «NOMBRE» es el del cliente
+    (h) => (h === "nombre" || h === "nombre articulo" || h === "nombre producto" ? 2 : 0),
     kw(["articulo"], 1),
   ],
   // «Cantidad»/«CNT» ganan a «Uds/E» (unidades por embalaje) cuando hay las dos
-  qty: [kw(["cantidad", "cant.", "cant", "cnt", "qty", "quantity", "pcs", "数量", "件数"], 3), (h) => (/paq|pack|embal/.test(h) ? 0 : kw(["uds", "uds.", "unid", "unidades", "ud", "ud."], 2.5)(h))],
-  price: [(h) => (/[+]|(^|[^a-z])(dto|dt|iva|final|neto)([^a-z]|$)/.test(h) ? 0 : kw(["precio", "€/ud", "eur/ud", "p.unit", "p. unit", "p.unidad", "p. unidad", "pr.unit", "p/u", "unitario", "price", "单价", "价格"], 3)(h))],
+  qty: [kw(["cantidad", "cant.", "cant", "cnt", "qty", "quantity", "pcs", "数量", "件数"], 3), (h) => (/paq|pack|embal/.test(h) ? 0 : kw(["uds", "uds.", "unid", "unidades", "ud", "ud."], 2.5)(h)), kw(["unid_oper", "umv"], 2)],
+  price: [(h) => (/[+]|(^|[^a-z])(dto|dt|iva|final|neto)([^a-z]|$)/.test(h) ? 0 : kw(["precio", "€/ud", "eur/ud", "p.unit", "p. unit", "p.unidad", "p. unidad", "pr.unit", "p/u", "unitario", "price", "单价", "价格"], 3)(h)), (h) => (h === "tarifa" ? 2 : 0)],
   discount: [(h) => (/[+]/.test(h) ? 0 : kw(["dtos", "dto", "dto.", "desc.", "descuento", "% desc", "desc.%", "desc %", "%dto", "折扣"], 3)(h))],
-  total: [(h) => (/[+]/.test(h) ? 0 : kw(["importe", "imp", "total", "neto", "subtotal", "amount", "金额", "合计"], 3)(h))],
+  total: [(h) => (/[+]/.test(h) ? 0 : kw(["importe", "imp", "total", "neto", "subtotal", "amount", "金额", "合计"], 3)(h)), kw(["tot_linea", "tot linea", "total linea", "importe linea"], 5)],
   // Precio ya con descuento (y a veces impuestos): "Precio+DTO", "Precio IVA+DT", "Pre.F"…
-  net: [kw(["precio+dto", "precio + dto", "precio dto", "precio iva+dt", "iva+dt", "pre.f", "precio final", "precio neto", "civa", "c.iva", "precio con iva", "precio c/iva", "precio iva incl"], 4)],
+  net: [kw(["precio+dto", "precio + dto", "precio dto", "precio iva+dt", "iva+dt", "pre.f", "precio final", "precio neto", "civa", "c.iva", "precio con iva", "precio c/iva", "precio iva incl"], 4), (h) => (h === "neto" ? 2 : 0)],
   // IVA y recargo de equivalencia de cada línea («IVA», «IVA R», «% IVA», «Rec.»)
   iva: [(h) => (/^(% ?)?iva( ?%)?$|^tipo( de)? iva$|^iva ?%?$/.test(h) ? 3 : 0)],
   recargo: [(h) => (/^iva ?r$|^r\.? ?e\.?$|recargo|^rec\.?$|^req\.?$|^% ?(rec|re)\.?$/.test(h) ? 3 : 0)],
@@ -636,6 +638,12 @@ const DOC_TITLE_RE = /^(factura|albaran|albarán|pedido|presupuesto|duplicado|or
 
 /** Proveedor: primera celda con forma de empresa (S.L., S.A.…); si no hay, la primera que no sea el título. */
 export function findSupplier(rows: Row[]): string {
+  // «Proveedor | UNIMASA» (título en una celda y el nombre en la de al lado)
+  for (const row of rows.slice(0, 25)) {
+    const i = row.findIndex((c) => /^(proveedor|supplier|vendedor|emisor)\s*:?$/i.test(c.text.trim()));
+    const name = i >= 0 ? row[i + 1]?.text.trim() : "";
+    if (name && /[a-zA-Z]{3,}/.test(name) && name.length <= 80) return name;
+  }
   // "Proveedor: ACME S.L." → "ACME S.L." (la etiqueta no forma parte del nombre)
   const cells = rows
     .slice(0, 25)
@@ -654,19 +662,27 @@ export function findSupplier(rows: Row[]): string {
   return (cells.find((t) => !DOC_TITLE_RE.test(t)) ?? "").slice(0, 60);
 }
 
+/** NIF/CIF español (B19511807, 12345678Z): no es un número de factura */
+const NIF_RE = /^([A-HJ-NP-SUVW]\d{7}[0-9A-J]|\d{8}[A-Z]|[XYZ]\d{7}[A-Z])$/i;
+
 /** Número del documento: el que está bajo la cabecera "Factura / Fecha / Cliente" o "Nº de documento". */
 export function findNumberUnderHeader(rows: Row[]): string {
   const label = /^(factura|albaran|pedido|presupuesto|numero|num\.?|n[ºo°.]? ?(de )?(factura|albaran|pedido|documento|doc\.?))$/;
   for (let r = 0; r < rows.length - 1; r++) {
     const heads = rows[r].filter((c) => label.test(normalizeText(c.text)));
     if (heads.length === 0 || !rows[r].some((c) => /^fecha/.test(normalizeText(c.text)))) continue;
+    // «N.Factura | 2260004803 | Fecha | …»: el número va justo a la derecha de su título
+    for (const h of heads) {
+      const next = rows[r].filter((c) => c.x0 >= h.x1).sort((a, b) => a.x0 - b.x0)[0];
+      if (next && /^(?=.*\d)[A-Z0-9][\w/.-]{3,}$/i.test(next.text) && !DATE_RE.test(next.text) && !NIF_RE.test(next.text)) return next.text;
+    }
     for (const h of heads) {
       const hc = (h.x0 + h.x1) / 2;
       for (let j = r + 1; j <= r + 4 && j < rows.length; j++) {
         let best: Cell | null = null;
         let bd = Infinity;
         for (const c of rows[j]) {
-          if (!/^(?=.*\d)[A-Z0-9][\w/.-]{3,}$/i.test(c.text) || DATE_RE.test(c.text)) continue;
+          if (!/^(?=.*\d)[A-Z0-9][\w/.-]{3,}$/i.test(c.text) || DATE_RE.test(c.text) || NIF_RE.test(c.text)) continue;
           const d = Math.abs((c.x0 + c.x1) / 2 - hc);
           if (d < bd) {
             bd = d;
