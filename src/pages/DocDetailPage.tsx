@@ -8,7 +8,7 @@ import BohaoEstado from "../components/BohaoEstado";
 import LinesEditor, { fromEditable, toEditable, type EditableLine } from "../components/LinesEditor";
 import MoreOptions from "../components/MoreOptions";
 import PricingControls from "../components/PricingControls";
-import { checkLine, db, deleteDocument, updateDocument, updatePricing, type DocLine } from "../lib/db";
+import { addCount, db, deleteDocument, uncheckLine, updateDocument, updatePricing, type DocLine } from "../lib/db";
 import { altaSiProcede, enviarCambiosDePrecio, enviarPvpDeLinea } from "../lib/bohaoAlta";
 import { sincronizarConBohao } from "../lib/bohaoAuto";
 import { barcodeKey } from "../lib/ean";
@@ -100,9 +100,10 @@ export default function DocDetailPage() {
     return "opened";
   }
 
-  async function confirmLine(line: DocLine, received: number, salePrice: number | null, delta: number) {
+  async function confirmLine(line: DocLine, salePrice: number | null, delta: number) {
     await attempt(async () => {
-      await checkLine(line.id, received, worker, salePrice);
+      // Se guarda lo que ha contado esta persona (+24); si otro móvil cuenta a la vez, se suman
+      const received = await addCount(line.id, delta, worker, salePrice);
       if (doc) void altaSiProcede(doc, line, salePrice);
       if (doc) void enviarPvpDeLinea(doc, line, salePrice);
       setOpen(null);
@@ -462,12 +463,12 @@ export default function DocDetailPage() {
           line={open}
           pricing={pricing}
           onClose={() => setOpen(null)}
-          onConfirm={(n, pvp, delta) => confirmLine(open, n, pvp, delta)}
+          onConfirm={(_total, pvp, delta) => confirmLine(open, pvp, delta)}
           onScanned={(code) => onScanInSheet(open, code)}
           notice={sheetNotice}
           onUncheck={() =>
             attempt(async () => {
-              await checkLine(open.id, null);
+              await uncheckLine(open.id, worker);
               setOpen(null);
             })
           }

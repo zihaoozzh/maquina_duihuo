@@ -1,5 +1,6 @@
 import "fake-indexeddb/auto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { summarize } from "./counts";
 
 // --- Supabase simulado en memoria (solo lo que usa sync.ts) ---------------
 type Row = Record<string, unknown>;
@@ -15,11 +16,12 @@ class Query {
   private rangeArg: [number, number] | null = null;
   private orders: string[] = [];
   private single = false;
+  private ignoreDuplicates = false;
   constructor(private table: string) {}
   select() { this.op = this.op === "select" ? "select" : this.op; return this; }
   update(v: Row) { this.op = "update"; this.payload = v; return this; }
   delete() { this.op = "delete"; return this; }
-  upsert(v: Row | Row[], _opts?: { onConflict?: string }) { void _opts; this.op = "upsert"; this.payload = v; return this; }
+  upsert(v: Row | Row[], opts?: { onConflict?: string; ignoreDuplicates?: boolean }) { this.op = "upsert"; this.payload = v; this.ignoreDuplicates = !!opts?.ignoreDuplicates; return this; }
   in(c: string, vals: unknown[]) { this.filters.push((r) => vals.includes(r[c])); return this; }
   eq(c: string, v: unknown) { this.filters.push((r) => r[c] === v); return this; }
   neq(c: string, v: unknown) { this.filters.push((r) => r[c] !== v); return this; }
@@ -35,7 +37,9 @@ class Query {
     if (this.op === "upsert") {
       for (const r of ([] as Row[]).concat(this.payload as Row)) {
         const k = String(r[pk(this.table)]);
+        if (this.ignoreDuplicates && t.has(k)) continue;
         t.set(k, { ...(t.get(k) ?? {}), ...r, updated_at: stamp() });
+        if (this.table === "recuentos") applyCountsTrigger(String(r.line_id));
       }
       return null;
     }
@@ -46,9 +50,22 @@ class Query {
     if (this.rangeArg) rows = rows.slice(this.rangeArg[0], this.rangeArg[1] + 1);
     return this.single ? (rows[0] ?? null) : rows;
   }
-  then(ok: (v: { data: unknown; error: null }) => unknown, bad?: (e: unknown) => unknown) {
+  then(ok: (v: { data: unknown; error: { message: string } | null }) => unknown, bad?: (e: unknown) => unknown) {
+    if (missingTables.has(this.table)) return Promise.resolve({ data: null, error: { message: `relation "public.${this.table}" does not exist` } }).then(ok, bad);
     return Promise.resolve({ data: this.run(), error: null }).then(ok, bad);
   }
+}
+/** Tablas que el servidor «todavía no tiene» (migración sin aplicar) */
+const missingTables = new Set<string>();
+/** Lo que hace el disparador de la migración 20261220000000: recalcula la línea con su lista de sumas */
+function applyCountsTrigger(lineId: string) {
+  const events = [...T("recuentos").values()]
+    .filter((r) => r.line_id === lineId)
+    .map((r) => ({ id: String(r.id), lineId, kind: r.tipo as "sumar" | "quitar", qty: Number(r.cantidad), at: Number(r.en), by: (r.por as string) ?? null }));
+  const l = T("lines").get(lineId);
+  if (!l) return;
+  const sum = summarize(events);
+  Object.assign(l, { received: sum.received, checked_at: sum.checkedAt, checked_by: sum.checkedBy, con_lista: true, updated_at: new Date((clock += 1000)).toISOString() });
 }
 const storage = new Map<string, Blob>();
 const fakeClient = {
@@ -63,12 +80,12 @@ const fakeClient = {
 let currentUser: string | null = "user-a";
 vi.mock("./cloud", () => ({ getClient: () => fakeClient, isReady: () => true, getUserId: () => currentUser, subscribeCloud: () => () => {} }));
 
-const { db, saveDocument, deleteDocument, checkLine, updateDocument, replaceCatalog, updatePricing } = await import("./db");
+const { db, saveDocument, deleteDocument, checkLine, updateDocument, replaceCatalog, updatePricing, addCount, uncheckLine } = await import("./db");
 const { syncNow, ensureAccount } = await import("./sync");
 
 /** Simula "otro móvil": borra la base de datos local */
 async function otherPhone() {
-  await Promise.all([db.docs.clear(), db.lines.clear(), db.catalog.clear(), db.meta.clear(), db.tombstones.clear(), db.files.clear(), db.mappings.clear()]);
+  await Promise.all([db.docs.clear(), db.lines.clear(), db.catalog.clear(), db.meta.clear(), db.tombstones.clear(), db.files.clear(), db.mappings.clear(), db.counts.clear()]);
 }
 
 const line = (ean: string, qty: number, price: number) => ({ ean, ref: "", description: `P${ean}`, qty, price, discount: null, total: qty * price });
@@ -307,5 +324,110 @@ describe("una cuenta = una tienda", () => {
     await db.docs.update(id, { pricesWithIva: true, ivaRate: 4, discountOff: true, dirty: 0 }); // el primero seguía con lo antiguo
     await syncNow();
     expect(await db.docs.get(id)).toMatchObject({ pricesWithIva: false, ivaRate: 21, discountOff: false });
+  });
+});
+
+describe("对货 con varios móviles: lista de sumas", () => {
+  beforeEach(async () => {
+    for (const k of Object.keys(tables)) delete tables[k];
+    missingTables.clear();
+    await otherPhone();
+    currentUser = "user-a";
+  });
+
+  /** Otro móvil sube una caja (como hace la app: una fila con su propio id) */
+  const otherPhoneAdds = (lineId: string, qty: number, by = "Papá") => {
+    T("recuentos").set(`otro-${qty}-${clock}`, { id: `otro-${qty}-${clock}`, line_id: lineId, tipo: "sumar", cantidad: qty, en: Date.now() - 1000, por: by, updated_at: new Date((clock += 1000)).toISOString() });
+    applyCountsTrigger(lineId);
+  };
+
+  async function oneLine(qty = 48) {
+    await saveDocument({ supplier: "P", number: "", date: "", fileName: "", source: "manual" }, [line("8436539078173", qty, 1)]);
+    await syncNow();
+    return (await db.lines.toArray())[0];
+  }
+
+  it("caja a caja en el mismo móvil: 24 + 24 = 48", async () => {
+    const l = await oneLine();
+    expect(await addCount(l.id, 24, "Mamá")).toBe(24);
+    expect(await addCount(l.id, 24, "Mamá")).toBe(48);
+    expect(await addCount(l.id, -6, "Mamá")).toBe(42);
+    await syncNow();
+    expect(T("lines").get(l.id)).toMatchObject({ received: 42, checked_by: "Mamá", con_lista: true });
+    expect(T("recuentos").size).toBe(3);
+  });
+
+  it("dos móviles a la vez suman en vez de pisarse (24 + 24 = 48)", async () => {
+    const l = await oneLine();
+    await addCount(l.id, 24, "Mamá"); // este móvil, todavía sin subir
+    otherPhoneAdds(l.id, 24); // el otro móvil ya lo ha subido
+    await syncNow();
+    expect(T("lines").get(l.id)).toMatchObject({ received: 48 });
+    expect(await db.lines.get(l.id)).toMatchObject({ received: 48 });
+    expect(await db.counts.where("dirty").equals(1).count()).toBe(0);
+  });
+
+  it("reintentar la subida tras un corte no suma dos veces", async () => {
+    const l = await oneLine();
+    await addCount(l.id, 24, "Mamá");
+    await syncNow();
+    // Como si la respuesta del servidor se hubiera perdido: la misma fila vuelve a subirse
+    await db.counts.toCollection().modify({ dirty: 1 });
+    await syncNow();
+    await syncNow();
+    expect(T("recuentos").size).toBe(1);
+    expect(T("lines").get(l.id)).toMatchObject({ received: 24 });
+  });
+
+  it("quitar la marca de comprobado vale para todos los móviles", async () => {
+    const l = await oneLine();
+    await addCount(l.id, 24, "Mamá");
+    await syncNow();
+    await uncheckLine(l.id, "Mamá");
+    expect(await db.lines.get(l.id)).toMatchObject({ received: 0, checkedAt: null });
+    await syncNow();
+    expect(T("lines").get(l.id)).toMatchObject({ received: 0, checked_at: null });
+    await otherPhone();
+    await syncNow();
+    expect(await db.lines.get(l.id)).toMatchObject({ received: 0, checkedAt: null });
+  });
+
+  it("lo contado antes de la lista se conserva y no se cuenta dos veces", async () => {
+    const l = await oneLine();
+    await checkLine(l.id, 24, "Ana"); // forma antigua: total
+    await syncNow();
+    await addCount(l.id, 24, "Mamá");
+    expect(await db.lines.get(l.id)).toMatchObject({ received: 48 });
+    // La migración ya había creado la misma fila «base» en el servidor
+    T("recuentos").set(`base:${l.id}`, { id: `base:${l.id}`, line_id: l.id, tipo: "sumar", cantidad: 24, en: 1, por: "Ana" });
+    await syncNow();
+    expect(T("lines").get(l.id)).toMatchObject({ received: 48 });
+    expect(await db.lines.get(l.id)).toMatchObject({ received: 48 });
+  });
+
+  it("una línea que ya sale de la lista no crea otra fila «base» (evita 24 + 24 + 24)", async () => {
+    const l = await oneLine();
+    otherPhoneAdds(l.id, 24);
+    await syncNow(); // baja la línea (con_lista) y la fila del otro móvil
+    await db.counts.clear(); // como un móvil que aún no tenía la fila pero sí la línea
+    await addCount(l.id, 24, "Mamá");
+    await syncNow();
+    expect(T("lines").get(l.id)).toMatchObject({ received: 48 });
+    expect(await db.lines.get(l.id)).toMatchObject({ received: 48 });
+  });
+
+  it("sin la tabla en el servidor (migración sin aplicar) funciona como antes", async () => {
+    missingTables.add("recuentos");
+    const l = await oneLine();
+    await addCount(l.id, 24, "Mamá");
+    await addCount(l.id, 24, "Mamá");
+    await syncNow();
+    expect(T("lines").get(l.id)).toMatchObject({ received: 48, checked_by: "Mamá" });
+    expect(await db.counts.count()).toBe(0);
+    expect(await db.lines.get(l.id)).toMatchObject({ received: 48 });
+    // Y se puede seguir sumando: lo ya contado pasa a ser la base
+    await addCount(l.id, -8, "Mamá");
+    await syncNow();
+    expect(T("lines").get(l.id)).toMatchObject({ received: 40 });
   });
 });

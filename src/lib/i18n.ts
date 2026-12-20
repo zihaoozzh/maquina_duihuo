@@ -537,6 +537,7 @@ const ZH: Record<string, string> = {
   "¿Cuántas añades ahora?": "这次加多少？",
   "Total contado": "点到的总数",
   "Ya llevas": "已经点了",
+  "Línea no encontrada": "找不到这一行",
   "Corregir el total": "直接改总数",
   "Volver a sumar caja a caja": "改回一箱一箱加",
   "Escribe lo que hay en esta caja. Para quitar, pulsa − o pon un número negativo, por ejemplo -6.": "写这一箱里有多少。要减就按 −，或者写负数，比如 -6。",
