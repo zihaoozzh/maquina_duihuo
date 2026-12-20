@@ -25,13 +25,17 @@ export function sheetMatrix(sheet: XLSX.WorkSheet): string[][] {
   const r0 = ref?.s.r ?? 0;
   const c0 = ref?.s.c ?? 0;
   const out = m.map((r) => r.map(cellText));
+  // Filas que tienen algún dato propio (antes de copiar las combinadas). Una fila que solo
+  // tendría datos copiados de celdas combinadas es la mitad de abajo de una fila «alta» del
+  // proveedor (toda la fila combinada con la de arriba): si se rellenara, el producto saldría dos veces.
+  const hasOwn = out.map((r) => r.some((c) => c !== ""));
   for (const mg of sheet["!merges"] ?? []) {
     if (mg.e.r === mg.s.r) continue;
     const v = out[mg.s.r - r0]?.[mg.s.c - c0] ?? "";
     if (!v) continue;
     for (let r = mg.s.r + 1; r <= mg.e.r; r++) {
       const row = out[r - r0];
-      if (!row) continue;
+      if (!row || !hasOwn[r - r0]) continue;
       if (!row[mg.s.c - c0]) row[mg.s.c - c0] = v;
     }
   }
