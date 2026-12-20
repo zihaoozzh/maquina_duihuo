@@ -30,6 +30,11 @@ export interface ExcelMapping {
   headerRow: number;
   /** Columna de cada dato (0 = A, 1 = B…) */
   columns: Partial<Record<MapField, number>>;
+  /**
+   * Más columnas de descuento además de `columns.discount` («Dto 1», «Dto 2», «Dto 3»): se aplican
+   * en cascada (20 % y luego 5 % = 24 %).
+   */
+  extraDiscounts?: number[];
   /** Columnas de IVA y de recargo de equivalencia de cada línea (si el Excel las trae) */
   taxColumns?: { iva?: number; recargo?: number };
   /** Los precios del Excel ya llevan IVA (lo que se usa al final) */
@@ -141,10 +146,64 @@ export function guessMapping(sheet: Sheet, defaults: { pricesWithIva?: boolean; 
         delete columns.ref;
       } else if (eanCol != null && !Object.values(columns).includes(eanCol)) columns.ean = eanCol;
     }
+    const extraDiscounts = columns.discount != null ? findExtraDiscounts(sheet.matrix, header.rowIndex, columns) : [];
     // toRows conserva una fila por cada fila de la hoja, así que el índice es el mismo
-    return { ...base, headerRow: header.rowIndex, columns, ...(Object.keys(taxColumns).length ? { taxColumns } : {}) };
+    return {
+      ...base,
+      headerRow: header.rowIndex,
+      columns,
+      ...(extraDiscounts.length ? { extraDiscounts } : {}),
+      ...(Object.keys(taxColumns).length ? { taxColumns } : {}),
+    };
   }
   return { ...base, headerRow: -1, columns: inferFromParsed(sheet.matrix) };
+}
+
+/**
+ * Datos del documento que vienen en las columnas (Excel «listado» sin cabecera de documento):
+ * - si lo que se ha tomado por proveedor es en realidad un título de columna («Número de Factura»), no vale;
+ * - el número de factura/albarán, si hay una columna con ese título y el mismo valor en todas las filas.
+ */
+export function metaFromColumns(matrix: string[][], headerRow: number, supplier: string): { supplier: string; number: string } {
+  const head = headerRow >= 0 ? (matrix[headerRow] ?? []) : [];
+  const titles = head.map((c) => normalizeText(c));
+  const sup = supplier && titles.includes(normalizeText(supplier)) ? "" : supplier;
+  let number = "";
+  const c = titles.findIndex((t) => /^(n(u|ú)mero|num\.?|n[ºo°.]?)? ?(de )?(factura|albaran|documento|doc\.?)$/.test(t));
+  if (c >= 0) {
+    const values = new Set(matrix.slice(headerRow + 1).map((r) => (r[c] ?? "").trim()).filter(Boolean));
+    if (values.size === 1) {
+      const [v] = values;
+      if (/\d/.test(v) && v.length <= 30) number = v;
+    }
+  }
+  return { supplier: sup, number };
+}
+
+/**
+ * Otras columnas de descuento («Dto 2», «Dto 3»…) además de la elegida: título de descuento que no
+ * sea un precio ni un importe («Precio con descuento») y valores que parezcan porcentajes.
+ */
+function findExtraDiscounts(matrix: string[][], headerRow: number, columns: ExcelMapping["columns"]): number[] {
+  const used = new Set(Object.values(columns));
+  const score = (f: LineField, h: string) => Math.max(0, ...LINE_HEADER_MATCHERS[f].map((fn) => fn(h)));
+  const body = matrix.slice(headerRow + 1, headerRow + 301);
+  const out: number[] = [];
+  (matrix[headerRow] ?? []).forEach((cell, c) => {
+    const h = normalizeText(cell);
+    if (used.has(c) || !h || score("discount", h) === 0 || score("price", h) > 0 || score("total", h) > 0 || score("net", h) > 0) return;
+    const values = body.map((r) => parseDiscount(r[c] ?? "")).filter((v): v is number => v != null);
+    if (values.length && values.every((v) => v >= 0 && v < 100)) out.push(c);
+  });
+  return out;
+}
+
+/** Descuento total de varios descuentos en cascada: 20 y 5 → 24 */
+export function cascadeDiscount(parts: (number | null)[]): number | null {
+  const ds = parts.filter((d): d is number => d != null);
+  if (!ds.length) return null;
+  if (ds.length === 1) return ds[0];
+  return round((1 - ds.reduce((acc, d) => acc * (1 - d / 100), 1)) * 100, 4);
 }
 
 function barcodeCounts(matrix: string[][]): Map<number, number> {
@@ -198,7 +257,7 @@ function inferFromParsed(matrix: string[][]): ExcelMapping["columns"] {
 }
 
 /** Filas de totales, base imponible, IVA… (no son productos ni cuentan como línea) */
-const TOTALS_RE = /(^|\s)(total|sub ?total|suma( y sigue)?|base imponible|i\.?v\.?a\.?|recargo|合计|总计|小计)(\s|:|$)/i;
+const TOTALS_RE = /(^|\s)(totales|total|sub ?total|suma( y sigue)?|base imponible|i\.?v\.?a\.?|recargo|合计|总计|小计)(\s|:|$)/i;
 /** Gastos que el proveedor suma al total: portes, envases, embalaje… (cuentan en el total) */
 const CHARGE_RE = /(^|\s)(portes?|transporte|env[ií]o|envases?|embalajes?|gastos|palets?|运费|包装费)(\s|:|$)/i;
 /** Descuentos y abonos del albarán (restan del total) */
@@ -280,6 +339,8 @@ export function applyMapping(matrix: string[][], m: ExcelMapping, include: numbe
   // Otras columnas con códigos de barras (p. ej. el de la caja): por si en una fila falta el de la unidad.
   // Las de cajas/paquetes van al final.
   const mapped = new Set(Object.values(m.columns));
+  // Más descuentos en cascada («Dto 2», «Dto 3»): solo si hay columna de descuento y no son otra columna elegida
+  const extraDiscountCols = m.columns.discount != null ? (m.extraDiscounts ?? []).filter((c) => !mapped.has(c)) : [];
   const headerCells = m.headerRow >= 0 ? (matrix[m.headerRow] ?? []) : [];
   const headerKey = headerCells.map((c) => normalizeText(c)).join("|");
   const perBoxCol = headerCells.findIndex((c, i) => !mapped.has(i) && PER_BOX_RE.test(c));
@@ -327,7 +388,7 @@ export function applyMapping(matrix: string[][], m: ExcelMapping, include: numbe
     let description = rawDescription ? cleanName(rawDescription) : "";
     let qty = parseNumber(get(r, "qty"));
     let price = parseNumber(get(r, "price"));
-    const discount = parseDiscount(get(r, "discount"));
+    const discount = cascadeDiscount([parseDiscount(get(r, "discount")), ...extraDiscountCols.map((c) => parseDiscount((r[c] ?? "").trim()))]);
     let total = parseNumber(get(r, "total"));
     const texts = r.map((c) => normalizeText(c));
     const numbers = r.map((c) => parseNumber(c)).filter((n): n is number => n != null);

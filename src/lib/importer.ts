@@ -7,7 +7,7 @@
  * 3. Sin IA (sin internet, desactivada o con error): la detección de siempre.
  */
 import { askAiExcel, sheetFromAiDocument, type AiDocument } from "./ai";
-import { applyMapping, guessMapping, headerFingerprint, supplierKey, toRows, type ExcelMapping, type Sheet } from "./excelMapping";
+import { applyMapping, guessMapping, headerFingerprint, metaFromColumns, supplierKey, toRows, type ExcelMapping, type Sheet } from "./excelMapping";
 import { findSavedDocChoice, findSavedMapping } from "./mappings";
 import { applySupplierMapping, type Supplier } from "./suppliers";
 import { findSharedFormats, type SharedFormat } from "./sharedFormats";
@@ -61,8 +61,9 @@ export async function prepareExcel(
   if (sheets.length === 0) throw new Error("No se ha encontrado ninguna línea de producto.");
   // La hoja con más líneas de producto
   const { s: sheet, doc } = sheets.map((s) => ({ s, doc: parseDocument(toRows(s.matrix)) })).sort((a, b) => b.doc.lines.length - a.doc.lines.length)[0];
-  const meta: ImportMeta = { supplier: doc.supplier, number: doc.number, date: doc.date || today() };
   const guess = guessMapping(sheet);
+  const fromCols = metaFromColumns(sheet.matrix, guess.headerRow, doc.supplier);
+  const meta: ImportMeta = { supplier: fromCols.supplier, number: doc.number || fromCols.number, date: doc.date || today() };
   const base = { sheets, auto: guess, footerTotals: doc.footerTotals };
 
   const names = sheets.map((x) => x.name);
@@ -77,14 +78,14 @@ export async function prepareExcel(
   // Proveedor elegido pero sin Excel guardado todavía: se detecta como siempre y se guarda con su nombre
   const withName = options.supplier ? { ...meta, supplier: options.supplier.name } : meta;
 
-  const saved = options.supplier ? undefined : await findSavedMapping(sheet.matrix, guess.headerRow, doc.supplier);
+  const saved = options.supplier ? undefined : await findSavedMapping(sheet.matrix, guess.headerRow, meta.supplier);
   if (saved) {
     const mapping = applySupplierMapping(saved.mapping, guess, names);
     return { ...base, mapping, source: "recordado", meta: meta.supplier ? meta : { ...meta, supplier: saved.supplier } };
   }
 
   // Catálogo común: otra tienda ya importó este formato. Se usa el más confirmado que cuadre.
-  const shared = await (options.findShared ?? findSharedFormats)("excel", headerFingerprint(sheet.matrix, guess.headerRow), supplierKey(withName.supplier || doc.supplier));
+  const shared = await (options.findShared ?? findSharedFormats)("excel", headerFingerprint(sheet.matrix, guess.headerRow), supplierKey(withName.supplier || meta.supplier));
   for (const f of shared) {
     const mapping = applySupplierMapping(f.mapping, guess, names);
     const target = sheets.find((x) => x.name === mapping.sheet) ?? sheet;

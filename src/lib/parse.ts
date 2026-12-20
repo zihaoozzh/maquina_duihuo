@@ -92,7 +92,7 @@ export const LINE_HEADER_MATCHERS: Record<LineField, Matcher[]> = {
   ],
   // «Cantidad»/«CNT» ganan a «Uds/E» (unidades por embalaje) cuando hay las dos
   qty: [kw(["cantidad", "cant.", "cant", "cnt", "qty", "quantity", "pcs", "数量", "件数"], 3), (h) => (/paq|pack|embal/.test(h) ? 0 : kw(["uds", "uds.", "unid", "unidades", "ud", "ud."], 2.5)(h))],
-  price: [(h) => (/[+]|(^|[^a-z])(dto|dt|iva|final|neto)([^a-z]|$)/.test(h) ? 0 : kw(["precio", "€/ud", "eur/ud", "p.unit", "p. unit", "pr.unit", "p/u", "unitario", "price", "单价", "价格"], 3)(h))],
+  price: [(h) => (/[+]|(^|[^a-z])(dto|dt|iva|final|neto)([^a-z]|$)/.test(h) ? 0 : kw(["precio", "€/ud", "eur/ud", "p.unit", "p. unit", "p.unidad", "p. unidad", "pr.unit", "p/u", "unitario", "price", "单价", "价格"], 3)(h))],
   discount: [(h) => (/[+]/.test(h) ? 0 : kw(["dtos", "dto", "dto.", "desc.", "descuento", "% desc", "desc.%", "desc %", "%dto", "折扣"], 3)(h))],
   total: [(h) => (/[+]/.test(h) ? 0 : kw(["importe", "imp", "total", "neto", "subtotal", "amount", "金额", "合计"], 3)(h))],
   // Precio ya con descuento (y a veces impuestos): "Precio+DTO", "Precio IVA+DT", "Pre.F"…
