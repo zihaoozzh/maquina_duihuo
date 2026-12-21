@@ -27,6 +27,8 @@ export interface DeliveryDoc {
   bohaoId?: number | null;
   /** Obsoleto: siempre false (el precio unitario es siempre sin descuento) */
   discountOff?: boolean;
+  /** Cuándo se pulsó «Quitar aviso» en «No llegó todo» (Inicio): las faltas contadas antes ya no avisan */
+  shortagesSeenAt?: number | null;
   /** Ruta del archivo original en Supabase Storage ("" o ausente = todavía no subido) */
   filePath?: string;
   /** 1 = cambios pendientes de subir a la base de datos compartida */
@@ -237,6 +239,12 @@ export async function updatePricing(id: string, patch: Pick<DeliveryDoc, "prices
   notifyLocalChange();
 }
 
+/** Inicio: quita el aviso «No llegó todo» de un albarán (en todos los móviles). */
+export async function dismissShortages(id: string): Promise<void> {
+  await db.docs.update(id, { shortagesSeenAt: Date.now(), ...touched() });
+  notifyLocalChange();
+}
+
 export async function deleteDocument(id: string): Promise<void> {
   await db.transaction("rw", [db.docs, db.lines, db.tombstones, db.files], async () => {
     await db.files.delete(id);
@@ -270,6 +278,12 @@ export function mergedPricing(docs: Pick<DeliveryDoc, "pricesWithIva" | "ivaRate
   };
 }
 
+/** Aviso «No llegó todo» del albarán unido: solo sigue quitado si se había quitado en TODOS. */
+export function mergedShortagesSeenAt(docs: Pick<DeliveryDoc, "shortagesSeenAt">[]): number | null {
+  const seen = docs.map((d) => d.shortagesSeenAt ?? 0);
+  return Math.min(...seen) || null;
+}
+
 /**
  * Junta varios albaranes en uno: las líneas de los demás pasan al más antiguo (conservando lo
  * comprobado en 对货), se recalcula el total y los otros albaranes se borran. Devuelve el id del resultante.
@@ -287,7 +301,7 @@ export async function mergeDocuments(ids: string[]): Promise<string> {
     await db.docs.bulkDelete(others.map((d) => d.id));
     await db.files.bulkDelete(others.map((d) => d.id));
     const total = rows.reduce((s, l) => s + (l.total ?? 0), 0);
-    await db.docs.update(target.id, { ...mergedMeta(docs), ...mergedPricing(docs), lineCount: rows.length, total: Math.round(total * 100) / 100, ...touched() });
+    await db.docs.update(target.id, { ...mergedMeta(docs), ...mergedPricing(docs), shortagesSeenAt: mergedShortagesSeenAt(docs), lineCount: rows.length, total: Math.round(total * 100) / 100, ...touched() });
   });
   notifyLocalChange();
   return target.id;

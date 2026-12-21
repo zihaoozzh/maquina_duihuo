@@ -37,7 +37,7 @@ export default function DocDetailPage() {
   const [typed, setTyped] = useState("");
   const [error, setError] = useState("");
   const [showPricing, setShowPricing] = useState(false);
-  const [filter, setFilter] = useState<"all" | "todo" | "diff">("all");
+  const [filter, setFilter] = useState<"all" | "todo" | "diff">(params.get("filtro") === "diferencias" ? "diff" : "all");
 
   // Envío automático a Bohao: alta de productos nuevos y, al terminar de comprobar, el albarán completo
   useEffect(() => {
@@ -327,7 +327,7 @@ export default function DocDetailPage() {
         </MoreOptions>
       )}
 
-      {lines.length > 8 && (
+      {(lines.length > 8 || filter !== "all") && (
         <div className="flex gap-2" role="group" aria-label={t("líneas")}>
           {([["all", "Todas"], ["todo", "Pendientes"], ["diff", "Con diferencias"]] as const).map(([k, label]) => (
             <button

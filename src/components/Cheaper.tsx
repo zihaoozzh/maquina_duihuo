@@ -98,6 +98,13 @@ export function CheaperInDoc({ docId }: { docId: string }) {
             </li>
           ))}
           <li className="text-center text-sm text-slate-600">{t("Precio por unidad, sin IVA")}</li>
+          {data.comparisons.length > items.length && (
+            <li>
+              <Link to="/mas-barato" className="btn-secondary w-full">
+                {t("Dónde es más barato")}: {t("Ver todos").toLowerCase()} ({data.comparisons.length})
+              </Link>
+            </li>
+          )}
         </ul>
       )}
     </div>
@@ -127,9 +134,4 @@ export function CheaperList() {
       ))}
     </div>
   );
-}
-
-/** Fila para el inicio: solo aparece si hay algo que comparar. */
-export function useCheaperCount(): number {
-  return useComparisons()?.comparisons.length ?? 0;
 }

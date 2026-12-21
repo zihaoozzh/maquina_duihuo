@@ -293,6 +293,21 @@ describe("una cuenta = una tienda", () => {
     expect((await db.meta.get("accountId"))?.value).toBe("user-b");
   });
 
+  it("quitar el aviso «No llegó todo» llega a otro móvil y no toca el IVA", async () => {
+    const id = await saveDocument({ supplier: "P", number: "", date: "", fileName: "", source: "excel", pricesWithIva: true, ivaRate: 10 }, [line("96385074", 5, 1)]);
+    await syncNow();
+    const { dismissShortages } = await import("./db");
+    await dismissShortages(id);
+    const seen = (await db.docs.get(id))!.shortagesSeenAt;
+    expect(seen).toBeGreaterThan(0);
+    await syncNow();
+    await otherPhone();
+    await syncNow();
+    expect(await db.docs.get(id)).toMatchObject({ shortagesSeenAt: seen, pricesWithIva: true, ivaRate: 10 });
+    await syncNow();
+    expect((await db.docs.get(id))!.shortagesSeenAt).toBe(seen);
+  });
+
   it("los ajustes de precios (IVA y descuento) llegan a otro móvil", async () => {
     const id = await saveDocument({ supplier: "P", number: "", date: "", fileName: "", source: "excel", pricesWithIva: true, ivaRate: 10, discountOff: true }, [line("96385074", 5, 1)]);
     await syncNow();
