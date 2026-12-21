@@ -11,6 +11,8 @@ import { formatEur, formatQty, parseNumber } from "../lib/num";
 import { interpretCount, looksLikeScannedCode, MAX_TYPED_QTY, suggestedAdd, type CountMode } from "../lib/countInput";
 import { unitPrice, type Pricing } from "../lib/pricing";
 import { t } from "../lib/i18n";
+import { canRemember } from "../lib/boxCodes";
+import { KnownProduct } from "./MissingCode";
 import Icon from "./Icon";
 
 interface Props {
@@ -25,14 +27,20 @@ interface Props {
   onScanned: (code: string) => "opened" | "same" | "missing";
   /** Aviso al abrir (p. ej. «no se ha guardado lo del producto anterior») */
   notice?: string;
+  /** Código recordado con el que se ha abierto este producto ("" = ninguno) */
+  viaCode: string;
+  /** «Es este producto»: recordar que ese código es de este producto */
+  onRemember: (code: string) => Promise<void>;
+  /** «No es este producto»: olvidar el código recordado y elegir otro */
+  onWrongCode: () => void;
 }
 
-export default function CheckSheet({ line, pricing, onConfirm, onUncheck, onClose, onScanned, notice: initialNotice }: Props) {
+export default function CheckSheet({ line, pricing, onConfirm, onUncheck, onClose, onScanned, notice: initialNotice, viaCode, onRemember, onWrongCode }: Props) {
   const checked = !!line.checkedAt;
   const already = checked ? line.received : 0;
   const [mode, setMode] = useState<CountMode>("add");
   const [value, setValue] = useState(() => suggestedAdd(line.qty, already, checked));
-  const [notice, setNotice] = useState<{ tone: "info" | "error"; text: string } | null>(initialNotice ? { tone: "info", text: initialNotice } : null);
+  const [notice, setNotice] = useState<{ tone: "info" | "error"; text: string; missing?: string } | null>(initialNotice ? { tone: "info", text: initialNotice } : null);
   const [pvp, setPvp] = useState(line.salePrice != null ? String(line.salePrice).replace(".", ",") : "");
   // Último precio de venta de este producto en otros albaranes (se precarga si esta línea aún no tiene)
   const [last, setLast] = useState<number | null>(null);
@@ -82,7 +90,7 @@ export default function CheckSheet({ line, pricing, onConfirm, onUncheck, onClos
     setNotice(
       r === "same"
         ? { tone: "info", text: t("Ya estás en este producto: escribe cuántas.") }
-        : { tone: "error", text: `${code} · ${t("No está en este albarán")}. ${t("Un número tan largo es un código de barras, no una cantidad.")}` },
+        : { tone: "error", text: `${code} · ${t("No está en este albarán")}. ${t("Un número tan largo es un código de barras, no una cantidad.")}`, missing: code },
     );
     focusQty();
   }
@@ -136,6 +144,32 @@ export default function CheckSheet({ line, pricing, onConfirm, onUncheck, onClos
           <p role="alert" className={`rounded-2xl p-3 text-center text-base font-semibold ${notice.tone === "error" ? "bg-red-50 text-red-700" : "bg-blue-50 text-blue-900"}`}>
             {notice.text}
           </p>
+        )}
+        {notice?.missing && canRemember(notice.missing) && (
+          <>
+            <KnownProduct code={notice.missing} />
+            <button
+              type="button"
+              className="btn-secondary w-full"
+              onClick={async () => {
+                await onRemember(notice.missing!);
+                setNotice(null);
+                focusQty();
+              }}
+            >
+              {t("Es este producto")}
+            </button>
+          </>
+        )}
+        {viaCode && !notice?.missing && (
+          <div className="rounded-2xl bg-blue-50 px-3 pt-3 text-center text-blue-900">
+            <p className="text-base font-semibold">
+              {t("Código recordado")}: <span className="font-mono">{viaCode}</span>
+            </p>
+            <button type="button" className="min-h-11 text-base font-semibold underline" onClick={onWrongCode}>
+              {t("No es este producto")}
+            </button>
+          </div>
         )}
 
         {checked && (

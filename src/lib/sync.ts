@@ -11,6 +11,7 @@ import { useSyncExternalStore } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { db, getMeta, onLocalChange, recomputeFromCounts, touched, type CatalogMeta, type DeliveryDoc, type DocLine, type SavedMapping } from "./db";
 import type { CountEvent } from "./counts";
+import { BOX_PREFIX, type BoxCode } from "./boxCodes";
 import { getClient, getUserId, isReady, subscribeCloud } from "./cloud";
 import type { CatalogProduct } from "./catalog";
 
@@ -315,6 +316,7 @@ async function push(sb: SupabaseClient) {
 
   await pushFiles(sb);
   await pushMappings(sb);
+  await pushBoxCodes(sb);
 
   // Productos de la caja (importación de Bohao hecha en este móvil)
   const cat = await getMeta<CatalogMeta>("catalog");
@@ -412,6 +414,45 @@ async function pullMappings(sb: SupabaseClient) {
 }
 
 // ---------------------------------------------------------------------------
+// Códigos recordados con «Es este producto» (tabla meta, «boxcode:<código>»; ver boxCodes.ts)
+
+async function pushBoxCodes(sb: SupabaseClient) {
+  const dirty = (await db.meta.where("key").startsWith(BOX_PREFIX).toArray()).filter((r) => (r.value as BoxCode).dirty);
+  for (let i = 0; i < dirty.length; i += BATCH) {
+    const chunk = dirty.slice(i, i + BATCH);
+    const rows = chunk.map((r) => {
+      const { dirty: _dirty, rev: _rev, ...value } = r.value as BoxCode;
+      void _dirty;
+      void _rev;
+      return { key: r.key, value };
+    });
+    check(await sb.from("meta").upsert(rows, { onConflict: "shop_id,key" }));
+    await db.transaction("rw", db.meta, async () => {
+      for (const r of chunk) {
+        const cur = (await db.meta.get(r.key))?.value as BoxCode | undefined;
+        // Solo si no ha vuelto a cambiar mientras se subía
+        if (cur && cur.rev === (r.value as BoxCode).rev) await db.meta.put({ key: r.key, value: { ...cur, dirty: 0 } });
+      }
+    });
+  }
+}
+
+async function pullBoxCodes(sb: SupabaseClient) {
+  const rows: { key: string; value: BoxCode }[] = [];
+  for (let from = 0; ; from += PAGE) {
+    const page = check(await sb.from("meta").select("key,value").like("key", `${BOX_PREFIX}%`).order("key", { ascending: true }).range(from, from + PAGE - 1)) as { key: string; value: BoxCode }[];
+    rows.push(...page);
+    if (page.length < PAGE) break;
+  }
+  if (rows.length === 0) return;
+  await db.transaction("rw", db.meta, async () => {
+    const local = await db.meta.bulkGet(rows.map((r) => r.key));
+    // Lo cambiado aquí y sin subir no se pisa: se subirá y ganará
+    await db.meta.bulkPut(rows.filter((_, i) => !(local[i]?.value as BoxCode | undefined)?.dirty).map((r) => ({ key: r.key, value: r.value })));
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Bajar
 
 async function fetchSince<T extends { updated_at?: string }>(sb: SupabaseClient, table: string, since: string | null): Promise<T[]> {
@@ -504,6 +545,7 @@ async function pull(sb: SupabaseClient) {
   });
 
   await pullMappings(sb);
+  await pullBoxCodes(sb);
 
   // Productos de la caja: si otro móvil (o el agente de Bohao) ha subido un catálogo más nuevo, bajarlo
   const metaRow = check(await sb.from("meta").select("value").eq("key", "catalog").maybeSingle()) as { value: Omit<CatalogMeta, "pushed"> } | null;
