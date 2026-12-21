@@ -534,7 +534,7 @@ export function ivaAdvice(matrix: string[][], m: ExcelMapping, lines: ParsedLine
   if (unreadRows > 0 || lines.length === 0) return {};
   const d = decideIva(matrix, m, lines);
   // «si» = sumar el IVA (los precios no lo llevan); «no» = los precios ya lo llevan
-  const sure = d.reason === "iva_sin" || d.reason === "iva_con" || d.reason === "header_con" || d.reason === "dto_iva" ? (d.pricesWithIva ? "no" : "si") : undefined;
+  const sure = d.reason === "iva_sin" || d.reason === "iva_con" || d.reason === "header_con" || d.reason === "dto_iva" || d.reason === "doc_con_req" ? (d.pricesWithIva ? "no" : "si") : undefined;
   const mode = m.ivaMode ?? "auto";
   if (mode === "auto") {
     if (sure) return { learn: sure };
