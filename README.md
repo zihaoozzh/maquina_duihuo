@@ -26,6 +26,9 @@ cantidades y precios**, y luego se escanea el producto con el móvil para ver su
   La cantidad **se suma caja a caja** (24 y luego 24 = 48; un número negativo resta) y se puede
   «Corregir el total». Un número de 5 cifras o más, mayor de 999 o que empieza por 0 es un **código de barras**,
   nunca una cantidad: con la pistola (escáner del ordenador) se abre ese producto aunque la ventana de cantidad esté abierta.
+  Si un código no está en el albarán (p. ej. el de la caja grande), el aviso ofrece **«Es este producto»**: se toca
+  cuál es y la app lo recuerda en todos los móviles (tabla `meta`, `boxcode:<código>`; ver `src/lib/boxCodes.ts`).
+  Solo abre el producto: no cambia su código ni la cantidad. Se corrige con «No es este producto».
   Varios móviles pueden contar el mismo producto a la vez: cada cantidad aceptada se guarda como una fila
   de la **lista de sumas** (tabla `recuentos`) y el total es la suma, así no se pisan (ver `src/lib/counts.ts`).
 - **Productos de la caja**: se importa el Excel exportado de **Bohao Market**.

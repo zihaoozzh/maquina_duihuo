@@ -117,6 +117,11 @@ const ZH: Record<string, string> = {
   "Completo": "齐全",
   "Escanea los productos que han llegado": "扫描到货的商品",
   "No está en este albarán": "不在这个送货单中",
+  "Es este producto": "就是这个商品",
+  "¿Qué producto es? Tócalo": "是哪个商品？请点一下",
+  "Ojo: este código es de": "注意：这个条码是",
+  "Código recordado": "已记住的条码",
+  "No es este producto": "不是这个商品",
   "Importar Excel de Bohao": "导入博皓 Excel",
   "Exporta los productos desde Bohao Market a Excel y súbelo aquí. Cada importación sustituye a la anterior.":
     "从博皓收银系统导出商品 Excel 并上传。每次导入会替换之前的数据。",

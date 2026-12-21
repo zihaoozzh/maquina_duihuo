@@ -97,6 +97,30 @@ describe("sincronización", () => {
     await otherPhone();
   });
 
+  it("«Es este producto»: el código recordado llega a los demás móviles, y olvidarlo también", async () => {
+    const { rememberBoxCode, forgetBoxCode, loadBoxCodes } = await import("./boxCodes");
+    const id = await saveDocument({ supplier: "Uno", number: "1", date: "", fileName: "", source: "excel" }, [line("8410000000012", 24, 1)]);
+    const [l] = await db.lines.where("docId").equals(id).toArray();
+    await rememberBoxCode("18410000000019", l, "Uno");
+    await syncNow();
+    expect(T("meta").get("boxcode:18410000000019")?.value).toEqual({ key: "8410000000012", ref: "", supplier: "Uno", description: "P8410000000012", lineId: l.id });
+    expect((await loadBoxCodes()).get("18410000000019")?.dirty).toBeFalsy();
+
+    await otherPhone();
+    await syncNow();
+    expect((await loadBoxCodes()).get("18410000000019")).toMatchObject({ key: "8410000000012" });
+    await forgetBoxCode("18410000000019");
+    await syncNow();
+
+    await otherPhone();
+    await syncNow();
+    expect((await loadBoxCodes()).get("18410000000019")?.forgotten).toBe(true);
+    // Volver a recordarlo quita el olvido
+    await rememberBoxCode("18410000000019", l, "Uno");
+    await syncNow();
+    expect((T("meta").get("boxcode:18410000000019")?.value as Row).forgotten).toBeUndefined();
+  });
+
   it("sube un albarán y otro móvil lo recibe", async () => {
     const id = await saveDocument({ supplier: "Prov", number: "A1", date: "2026-01-02", fileName: "a.pdf", source: "pdf" }, [line("8410076472519", 2, 1.5)]);
     await syncNow();

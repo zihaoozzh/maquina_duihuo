@@ -4,6 +4,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import Scanner from "../components/Scanner";
 import KeyboardScan from "../components/KeyboardScan";
 import CheckSheet from "../components/CheckSheet";
+import MissingCode from "../components/MissingCode";
 import BohaoEstado from "../components/BohaoEstado";
 import LinesEditor, { fromEditable, toEditable, type EditableLine } from "../components/LinesEditor";
 import MoreOptions from "../components/MoreOptions";
@@ -11,7 +12,7 @@ import PricingControls from "../components/PricingControls";
 import { addCount, db, deleteDocument, uncheckLine, updateDocument, updatePricing, type DocLine } from "../lib/db";
 import { altaSiProcede, enviarCambiosDePrecio, enviarPvpDeLinea } from "../lib/bohaoAlta";
 import { sincronizarConBohao } from "../lib/bohaoAuto";
-import { barcodeKey } from "../lib/ean";
+import { findScannedLine, forgetBoxCode, loadBoxCodes, rememberBoxCode } from "../lib/boxCodes";
 import { formatEur, formatQty } from "../lib/num";
 import { docTotal, docTotalWithTax, hasLineTaxes, lineAmount, pricingOf, showsIva, unitPrice } from "../lib/pricing";
 import { t } from "../lib/i18n";
@@ -26,6 +27,7 @@ export default function DocDetailPage() {
   const doc = useLiveQuery(() => db.docs.get(id), [id]);
   const lines = useLiveQuery(() => db.lines.where("docId").equals(id).sortBy("pos"), [id]);
   const hasLocalFile = useLiveQuery(async () => !!(await db.files.get(id)), [id]);
+  const boxCodes = useLiveQuery(loadBoxCodes, []);
   const worker = useWorkerName();
   const [nameDraft, setNameDraft] = useState("");
   const [params] = useSearchParams();
@@ -33,6 +35,10 @@ export default function DocDetailPage() {
   const [open, setOpen] = useState<DocLine | null>(null);
   /** Aviso para la ventana de cantidad que se acaba de abrir */
   const [sheetNotice, setSheetNotice] = useState("");
+  /** Código recordado («Es este producto») con el que se ha abierto la ventana; "" = se abrió con su propio código */
+  const [viaCode, setViaCode] = useState("");
+  /** Código escaneado que no está en el albarán */
+  const [missing, setMissing] = useState<{ code: string; picking: boolean } | null>(null);
   const [flash, setFlash] = useState<{ ok: boolean; text: string } | null>(null);
   const [editing, setEditing] = useState<{ meta: { supplier: string; number: string; date: string }; lines: EditableLine[] } | null>(null);
   const [saving, setSaving] = useState(false);
@@ -57,46 +63,71 @@ export default function DocDetailPage() {
     }
   }
 
-  if (doc === undefined || lines === undefined) return <div className="card text-slate-600">…</div>;
+  if (doc === undefined || lines === undefined || boxCodes === undefined) return <div className="card text-slate-600">…</div>;
   if (!doc) return <div className="card">—</div>;
 
-  /** La línea de ese código (o referencia): primero una que aún no esté comprobada */
-  function findLine(code: string): DocLine | undefined {
-    const key = barcodeKey(code);
-    const ref = code.trim().toLowerCase();
-    const matches = (l: DocLine) => (key !== "" && l.key === key) || (ref !== "" && l.ref.trim().toLowerCase() === ref);
-    return lines!.find((l) => matches(l) && !l.checkedAt) ?? lines!.find(matches);
+  const findLine = (code: string) => findScannedLine(code, lines, doc.supplier, boxCodes);
+
+  /** Abre la ventana de cantidad. `via` = código recordado con el que se ha llegado (para poder corregirlo) */
+  function openLine(line: DocLine, via = "", notice = "") {
+    setFlash(null);
+    setMissing(null);
+    setSheetNotice(notice);
+    setViaCode(via);
+    setOpen(line);
   }
 
   function onScan(code: string) {
-    const line = findLine(code);
-    if (!line) {
+    const found = findLine(code);
+    if (!found) {
       navigator.vibrate?.([80, 60, 80]);
-      setFlash({ ok: false, text: `${code} · ${t("No está en este albarán")}` });
+      setFlash(null);
+      setMissing({ code, picking: false });
       return;
     }
-    setFlash(null);
-    setSheetNotice("");
-    setOpen(line);
+    openLine(found.line, found.remembered ? code : "");
+  }
+
+  /** «Es este producto»: se recuerda el código y se sigue contando con normalidad */
+  async function rememberAs(code: string, line: DocLine) {
+    await attempt(async () => {
+      await rememberBoxCode(code, line, doc!.supplier);
+      openLine(line, code);
+    });
+  }
+
+  /** «No es este producto»: se olvida y se vuelve a preguntar cuál es */
+  async function correctCode(code: string) {
+    await attempt(async () => {
+      await forgetBoxCode(code);
+      setOpen(null);
+      setMissing({ code, picking: true });
+    });
   }
 
   /** Con la ventana de cantidad abierta llega un código (la pistola escribió en la casilla) */
   function onScanInSheet(current: DocLine, code: string): "opened" | "same" | "missing" {
-    const line = findLine(code);
-    if (!line) {
+    const found = findLine(code);
+    if (!found) {
       navigator.vibrate?.([80, 60, 80]);
       return "missing";
     }
+    const { line } = found;
+    const via = found.remembered ? code : "";
     // Mismo producto: si tiene varias líneas, se sigue en la que está abierta
-    if (line.id === current.id || (line.key !== "" && line.key === current.key)) return "same";
+    if (line.id === current.id || (line.key !== "" && line.key === current.key)) {
+      setViaCode(via);
+      return "same";
+    }
     // Otro producto: lo escrito para el anterior NO se guarda (no se sabe si era una cantidad de verdad)
     const name = `«${current.description || current.ean}»`;
-    setSheetNotice(
+    openLine(
+      line,
+      via,
       current.checkedAt
         ? `${t("Lo escrito para")} ${name} ${t("no se ha guardado")} (${t("se queda en")} ${formatQty(current.received)}). ${t("Ahora estás en este producto.")}`
         : `${name} ${t("sigue sin comprobar.")} ${t("Ahora estás en este producto.")}`,
     );
-    setOpen(line);
     return "opened";
   }
 
@@ -309,7 +340,7 @@ export default function DocDetailPage() {
           <p className="text-center text-sm text-slate-600">{t("Escanea un producto o toca una línea")}</p>
           {!open && <KeyboardScan onCode={onScan} />}
           <div className="overflow-hidden rounded-2xl">
-            <Scanner onCode={onScan} paused={!!open} />
+            <Scanner onCode={onScan} paused={!!open || !!missing?.picking} />
           </div>
           <form
             className="flex gap-2"
@@ -325,8 +356,18 @@ export default function DocDetailPage() {
               <Icon name="search" />
             </button>
           </form>
+          {missing && (
+            <MissingCode
+              key={missing.code}
+              code={missing.code}
+              lines={lines}
+              picking={missing.picking}
+              onPicking={(picking) => setMissing({ code: missing.code, picking })}
+              onPick={(line) => void rememberAs(missing.code, line)}
+            />
+          )}
           {flash && (
-            <p className={`flex items-center justify-center gap-2 rounded-2xl p-3 text-center font-semibold ${flash.ok ? "bg-emerald-50 text-emerald-800" : flash.text.includes(t("No está en este albarán")) ? "bg-red-50 text-red-700" : "bg-amber-50 text-amber-900"}`}>
+            <p className={`flex items-center justify-center gap-2 rounded-2xl p-3 text-center font-semibold ${flash.ok ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-900"}`}>
               <Icon name={flash.ok ? "check" : "alert"} /> {flash.text}
             </p>
           )}
@@ -384,10 +425,7 @@ export default function DocDetailPage() {
               <button
                 type="button"
                 className={`card relative block w-full overflow-hidden p-3 pl-4 text-left transition active:scale-[0.99] ${state === "ok" ? "bg-emerald-50/40" : state === "diff" ? "bg-amber-50/50" : ""}`}
-                onClick={() => {
-                  setSheetNotice("");
-                  setOpen(l);
-                }}
+                onClick={() => openLine(l)}
               >
                 <span
                   className={`absolute inset-y-0 left-0 w-1 ${state === "ok" ? "bg-emerald-500" : state === "diff" ? "bg-amber-400" : "bg-transparent"}`}
@@ -466,6 +504,14 @@ export default function DocDetailPage() {
           onConfirm={(_total, pvp, delta) => confirmLine(open, pvp, delta)}
           onScanned={(code) => onScanInSheet(open, code)}
           notice={sheetNotice}
+          viaCode={viaCode}
+          onRemember={(code) =>
+            attempt(async () => {
+              await rememberBoxCode(code, open, doc.supplier);
+              setViaCode(code);
+            })
+          }
+          onWrongCode={() => void correctCode(viaCode)}
           onUncheck={() =>
             attempt(async () => {
               await uncheckLine(open.id, worker);
