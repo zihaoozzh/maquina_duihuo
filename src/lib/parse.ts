@@ -87,7 +87,7 @@ export const LINE_HEADER_MATCHERS: Record<LineField, Matcher[]> = {
   ean: [kw(["cod. barras", "cod.barras", "cod.barra", "cod barra", "codigo de barras", "codigo barras", "cod barras", "c.barras", "c. barras", "ean", "gtin", "barcode", "条码", "条形码"], 4)],
   ref: [kw(["referencia", "ref.", "ref", "codigo", "cod.", "cod", "货号", "编号", "款号", "item"], 2), kw(["articulo", "art."], 1)],
   description: [
-    (h) => (/(^|[^a-z])(cod|codigo|ref|local)([^a-z]|$)/.test(h) ? 0 : kw(["descripcion", "concepto", "denominacion", "producto", "detalle", "品名", "名称", "商品", "description"], 3)(h)),
+    (h) => (/(^|[^a-z])(cod|codigo|ref|local)([^a-z]|$)/.test(h) ? 0 : kw(["descripcion", "discripcion", "concepto", "denominacion", "producto", "detalle", "品名", "名称", "商品", "description"], 3)(h)),
     kw(["articulo"], 1),
   ],
   // «Cantidad»/«CNT» ganan a «Uds/E» (unidades por embalaje) cuando hay las dos
@@ -631,17 +631,26 @@ export function findDocNumber(text: string): string {
   return "";
 }
 
-const COMPANY_RE = /\b(S\.?\s?L\.?\s?U?|S\.?\s?A\.?\s?U?|S\.?\s?L\.?\s?L|S\.?\s?C\.?|C\.?\s?B\.?)\.?(?=\s|,|$)/i;
+// «S.L.», «SL» y también «S,L» (hay facturas que escriben la coma en vez del punto)
+const COMPANY_RE = /\b(S[.,]?\s?L[.,]?\s?U?|S\.?\s?A\.?\s?U?|S[.,]?\s?L[.,]?\s?L|S\.?\s?C\.?|C\.?\s?B\.?)\.?(?=\s|,|$)/i;
 const DOC_TITLE_RE = /^(factura|albaran|albarán|pedido|presupuesto|duplicado|original|hoja)\b/i;
 
 /** Proveedor: primera celda con forma de empresa (S.L., S.A.…); si no hay, la primera que no sea el título. */
 export function findSupplier(rows: Row[]): string {
+  // Excel de una plataforma china con el bloque del cliente arriba («客户编号», «客户姓名», «公司» = la empresa del
+  // cliente): la empresa que sale ahí es el cliente, nunca el proveedor. Solo vale un «供应商 / 供货商 / 卖方» explícito.
+  const flat = rows.slice(0, 25).flat();
+  if (flat.some((c) => /^客户/.test(c.text.trim()))) {
+    const i = flat.findIndex((c) => /^(供应商|供货商|卖方)/.test(c.text.trim()));
+    const value = i >= 0 ? flat.slice(i + 1).find((c) => c.text.trim()) : undefined;
+    return value ? value.text.trim().slice(0, 60) : "";
+  }
   // "Proveedor: ACME S.L." → "ACME S.L." (la etiqueta no forma parte del nombre)
   const cells = rows
     .slice(0, 25)
     .flat()
     .map((c) => c.text.trim().replace(/^(proveedor|supplier|vendedor|emisor)\s*:\s*/i, ""))
-    .filter((t) => /[a-zA-Z]{3,}/.test(t) && !/^(p[aá]gina|page|operario|operador)\b/i.test(t));
+    .filter((t) => /[a-zA-Z]{3,}/.test(t) && !/^(p[aá]gina|page|pag|operario|operador)\b/i.test(t));
   // Albarán que solo trae el bloque del cliente ("Cliente ID: …"): el proveedor no consta
   if (!cells.some((t) => COMPANY_RE.test(t) && t.length <= 80 && !/^[\d\s]+$/.test(t)) && cells.some((t) => /^cliente\b/i.test(t))) return "";
   const company = cells.find((t) => COMPANY_RE.test(t) && t.length <= 80 && !/^[\d\s]+$/.test(t));
@@ -680,6 +689,9 @@ export function findNumberUnderHeader(rows: Row[]): string {
   return "";
 }
 
+/** Importe del pie: 1-2 decimales, o 3 con coma («1436,662»: hay facturas que llevan la base con tres decimales) */
+const FOOTER_AMOUNT_RE = /\d[.,]\d{1,2}$|\d,\d{3}$/;
+
 /** Importes del pie del documento (base, total…) para comprobar que la suma de líneas cuadra. */
 export function findFooterTotals(rows: Row[], fromRow: number): number[] {
   const out = new Set<number>();
@@ -689,7 +701,7 @@ export function findFooterTotals(rows: Row[], fromRow: number): number[] {
     for (const c of rows[r]) {
       if (/%/.test(c.text)) continue;
       for (const tok of c.text.split(/\s+/)) {
-        const n = /\d[.,]\d{1,2}$/.test(tok) ? parseNumber(tok.replace(/[()]/g, "")) : null;
+        const n = FOOTER_AMOUNT_RE.test(tok) ? parseNumber(tok.replace(/[()]/g, "")) : null;
         if (n != null && n > 0) out.add(round(n, 2));
       }
     }
@@ -729,7 +741,7 @@ export function findFooterBlockTotals(rows: Row[]): number[] {
     for (const c of row) {
       if (/%/.test(c.text)) continue;
       for (const tok of c.text.split(/\s+/)) {
-        const n = /\d[.,]\d{1,2}$/.test(tok) ? parseNumber(tok) : null;
+        const n = FOOTER_AMOUNT_RE.test(tok) ? parseNumber(tok) : null;
         if (n != null && n > 0) block.push(round(n, 2));
       }
     }
@@ -760,11 +772,20 @@ export function parseDocument(rows: Row[], forced?: ForcedColumns): ParsedDocume
   const order = blockTotals.length ? /pedido\s*:\s*([A-Z0-9]{5,})/i.exec(allText)?.[1] : undefined;
   const footerTotals = findFooterTotals(rows, lastLineRow + 1);
   if (blockTotals.length) footerTotals.push(round(blockTotals.reduce((a, b) => a + b, 0), 2));
+  // Excel de plataformas chinas: el total («总额 1813.07€») y la fecha («导出日期 2026-12-19») están en la cabecera
+  const cells = rows.flat();
+  const after = (label: RegExp) => {
+    const i = cells.findIndex((c) => label.test(c.text.trim()));
+    return i >= 0 ? cells.slice(i + 1).find((c) => c.text.trim())?.text.trim() : undefined;
+  };
+  const headTotal = parseNumber(after(/^总额$/));
+  if (headTotal != null && headTotal > 0 && !footerTotals.includes(round(headTotal, 2))) footerTotals.push(round(headTotal, 2));
+  const iso = /(\d{4})-(\d{2})-(\d{2})/.exec(after(/^(导出日期|日期)$/) ?? "");
   return {
     lines,
     supplier: findSupplier(rows),
     number: labelled ?? order ?? (findNumberUnderHeader(rows) || findDocNumber(allText)),
-    date: findDate(allText),
+    date: iso ? `${iso[1]}-${iso[2]}-${iso[3]}` : findDate(allText),
     mode: header ? "header" : "heuristic",
     footerTotals,
     adjustments,
