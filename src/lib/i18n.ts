@@ -544,6 +544,23 @@ const ZH: Record<string, string> = {
   "Leer fotos con IA es un extra que no está activado en tu cuenta (contacta con nosotros si lo quieres). Se ha leído con el lector básico.": "照片 AI 识别是附加功能，你的账户尚未开通（如需要请联系我们）。已用基础识别读取。",
   "Ya has usado las lecturas con IA de este mes. Se ha leído con el lector básico.": "本月的 AI 识别次数已用完。已用基础识别读取。",
   "Albarán en papel: hacer fotos": "纸质送货单：拍照",
+  "¿Cuántas añades ahora?": "这次加多少？",
+  "Total contado": "点到的总数",
+  "Ya llevas": "已经点了",
+  "Línea no encontrada": "找不到这一行",
+  "Corregir el total": "直接改总数",
+  "Volver a sumar caja a caja": "改回一箱一箱加",
+  "Escribe lo que hay en esta caja. Para quitar, pulsa − o pon un número negativo, por ejemplo -6.": "写这一箱里有多少。要减就按 −，或者写负数，比如 -6。",
+  "Esto es un código de barras, no una cantidad": "这是条形码，不是数量",
+  "máximo": "最多",
+  "No puede quedar menos de 0": "不能少于 0",
+  "Ya estás en este producto: escribe cuántas.": "就是这个商品：请写数量。",
+  "Un número tan largo es un código de barras, no una cantidad.": "这么长的数字是条形码，不是数量。",
+  "Lo escrito para": "给",
+  "no se ha guardado": "写的数没有保存",
+  "se queda en": "还是",
+  "Ahora estás en este producto.": "现在是这个商品。",
+  "sigue sin comprobar.": "还没核对。",
 };
 
 const KEY = "lang";

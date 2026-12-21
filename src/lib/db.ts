@@ -5,6 +5,7 @@
 import Dexie, { type EntityTable } from "dexie";
 import type { CatalogProduct } from "./catalog";
 import { barcodeKey } from "./ean";
+import { baseCountId, summarize, type CountEvent } from "./counts";
 
 export type DocSource = "pdf" | "excel" | "manual" | "photo";
 
@@ -56,6 +57,8 @@ export interface DocLine {
    *  Si es 0, al subir la línea no se tocan esos dos campos en el servidor, para no pisar
    *  lo que otro móvil haya comprobado mientras tanto. */
   checkDirty?: number;
+  /** true = en el servidor, lo comprobado de esta línea ya sale de la lista de sumas (ver counts.ts) */
+  fromList?: boolean;
   /** Precio de venta (PVP, con IVA) escrito al comprobar; null/undefined = vacío */
   salePrice?: number | null;
   /** IVA de la línea en % (si el albarán lo trae por línea); null = el del albarán */
@@ -108,6 +111,7 @@ export const db = new Dexie("maquina-duihuo") as Dexie & {
   tombstones: EntityTable<Tombstone, "id">;
   files: EntityTable<StoredFile, "docId">;
   mappings: EntityTable<SavedMapping, "key">;
+  counts: EntityTable<CountEvent, "id">;
 };
 
 db.version(1).stores({
@@ -189,6 +193,18 @@ db.version(6).stores({
   tombstones: "id",
   files: "docId",
   mappings: "key, dirty",
+});
+
+// v7: lista de sumas de 对货 (cada cantidad aceptada es una fila; el total es la suma)
+db.version(7).stores({
+  docs: "id, createdAt, date, supplier, dirty",
+  lines: "id, docId, key, ref, dirty",
+  catalog: "key, ref, name",
+  meta: "key",
+  tombstones: "id",
+  files: "docId",
+  mappings: "key, dirty",
+  counts: "id, lineId, dirty",
 });
 
 let revCounter = 0;
@@ -293,7 +309,10 @@ export async function mergeDocuments(ids: string[]): Promise<string> {
   return target.id;
 }
 
-/** 对货: guarda la cantidad que ha llegado y marca la línea como comprobada (o la desmarca con null). */
+/**
+ * 对货 (forma antigua): guarda el TOTAL que ha llegado y marca la línea como comprobada (o la desmarca con null).
+ * La app usa addCount / uncheckLine; esto queda para lo que aún trabaja con totales.
+ */
 export async function checkLine(lineId: string, received: number | null, by = "", salePrice?: number | null): Promise<void> {
   await db.lines.update(lineId, {
     ...(salePrice !== undefined ? { salePrice } : {}),
@@ -303,6 +322,61 @@ export async function checkLine(lineId: string, received: number | null, by = ""
     checkDirty: 1,
     ...touched(),
   });
+  notifyLocalChange();
+}
+
+/** Vuelve a calcular lo comprobado de unas líneas a partir de su lista de sumas (las que no tienen lista no se tocan). */
+export async function recomputeFromCounts(lineIds: Iterable<string>): Promise<void> {
+  await db.transaction("rw", db.lines, db.counts, async () => {
+    for (const id of new Set(lineIds)) {
+      const events = await db.counts.where("lineId").equals(id).toArray();
+      if (events.length === 0) continue;
+      const line = await db.lines.get(id);
+      if (!line) continue;
+      const sum = summarize(events);
+      if (sum.received !== line.received || (sum.checkedAt ?? null) !== (line.checkedAt ?? null) || (sum.checkedBy ?? null) !== (line.checkedBy ?? null))
+        await db.lines.update(id, { received: sum.received, checkedAt: sum.checkedAt, checkedBy: sum.checkedBy });
+    }
+  });
+}
+
+/** Añade una fila a la lista de sumas de una línea (dentro de una transacción con lines y counts). */
+async function addCountEvent(line: DocLine, event: Omit<CountEvent, "id" | "lineId" | "at" | "dirty">) {
+  // Lo que ya estaba contado antes de usar la lista pasa a ser la primera fila, con el mismo
+  // identificador en todos los móviles (y en la base de datos), así no se cuenta dos veces.
+  const hasEvents = (await db.counts.where("lineId").equals(line.id).count()) > 0;
+  if (!hasEvents && !line.fromList && line.checkedAt && line.received) {
+    await db.counts.put({ id: baseCountId(line.id), lineId: line.id, kind: "sumar", qty: line.received, at: line.checkedAt, by: line.checkedBy ?? null, dirty: 1 });
+  }
+  // Un momento siempre posterior a los de la lista (por si el reloj del móvil va atrasado)
+  const latest = (await db.counts.where("lineId").equals(line.id).toArray()).reduce((m, e) => Math.max(m, e.at), 0);
+  await db.counts.add({ ...event, id: uuid(), lineId: line.id, at: Math.max(Date.now(), latest + 1), dirty: 1 });
+}
+
+/**
+ * 对货: suma (o resta, si es negativo) lo que ha contado esta persona. Varios móviles a la vez
+ * suman entre sí. Devuelve el total nuevo de la línea en este móvil.
+ */
+export async function addCount(lineId: string, delta: number, by = "", salePrice?: number | null): Promise<number> {
+  await db.transaction("rw", db.lines, db.counts, async () => {
+    const line = await db.lines.get(lineId);
+    if (!line) throw new Error("Línea no encontrada");
+    await addCountEvent(line, { kind: "sumar", qty: delta, by: by.trim() || null });
+    if (salePrice !== undefined) await db.lines.update(lineId, { salePrice, ...touched() });
+  });
+  await recomputeFromCounts([lineId]);
+  notifyLocalChange();
+  return (await db.lines.get(lineId))?.received ?? 0;
+}
+
+/** 对货: quita la marca de comprobado (lo contado hasta ahora deja de contar, también en los demás móviles). */
+export async function uncheckLine(lineId: string, by = ""): Promise<void> {
+  await db.transaction("rw", db.lines, db.counts, async () => {
+    const line = await db.lines.get(lineId);
+    if (!line) throw new Error("Línea no encontrada");
+    await addCountEvent(line, { kind: "quitar", qty: 0, by: by.trim() || null });
+  });
+  await recomputeFromCounts([lineId]);
   notifyLocalChange();
 }
 

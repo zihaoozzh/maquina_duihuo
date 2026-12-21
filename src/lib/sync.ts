@@ -4,11 +4,13 @@
  * - La app siempre lee y escribe en el móvil, así funciona sin cobertura.
  * - Lo modificado aquí queda marcado (dirty) y se sube en cuanto hay conexión.
  * - Se bajan los cambios de los demás móviles cada poco tiempo.
- * - Si dos móviles cambian lo mismo, gana el último en subirlo.
+ * - Si dos móviles cambian lo mismo, gana el último en subirlo. Excepto lo contado en 对货:
+ *   cada cantidad es una fila de la lista de sumas (counts.ts) y los móviles suman entre sí.
  */
 import { useSyncExternalStore } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { db, getMeta, onLocalChange, type CatalogMeta, type DeliveryDoc, type DocLine, type SavedMapping } from "./db";
+import { db, getMeta, onLocalChange, recomputeFromCounts, touched, type CatalogMeta, type DeliveryDoc, type DocLine, type SavedMapping } from "./db";
+import type { CountEvent } from "./counts";
 import { getClient, getUserId, isReady, subscribeCloud } from "./cloud";
 import type { CatalogProduct } from "./catalog";
 
@@ -55,9 +57,25 @@ type RemoteLine = {
   precio_venta?: number | null;
   iva?: number | null;
   recargo?: number | null;
+  /** true = lo comprobado lo calcula el servidor con la lista de sumas (columna nueva: puede no existir) */
+  con_lista?: boolean;
   deleted: boolean;
   updated_at?: string;
 };
+
+/** Una fila de la lista de sumas de 对货 (tabla `recuentos`, ver counts.ts) */
+type RemoteCount = {
+  id: string;
+  line_id: string;
+  tipo: "sumar" | "quitar";
+  cantidad: number;
+  en: number;
+  por: string | null;
+  updated_at?: string;
+};
+
+export const countToRemote = (c: CountEvent): RemoteCount => ({ id: c.id, line_id: c.lineId, tipo: c.kind, cantidad: c.qty, en: c.at, por: c.by ?? null });
+export const countFromRemote = (r: RemoteCount): CountEvent => ({ id: r.id, lineId: r.line_id, kind: r.tipo === "quitar" ? "quitar" : "sumar", qty: Number(r.cantidad), at: Number(r.en), by: r.por ?? null, dirty: 0 });
 
 /** Ajustes de precios de cada albarán: van en la tabla `meta` (clave `docopts:<id>`), que ya existe
  *  en todas las tiendas, así que no hace falta cambiar la base de datos. */
@@ -162,6 +180,7 @@ export const lineFromRemote = (r: RemoteLine): DocLine => ({
   received: Number(r.received ?? 0),
   checkedAt: r.checked_at == null ? null : Number(r.checked_at),
   checkedBy: r.checked_by ?? null,
+  ...(r.con_lista ? { fromList: true } : {}),
   dirty: 0,
 });
 
@@ -217,7 +236,7 @@ async function clearDirty(table: typeof db.docs | typeof db.lines, sent: { id: s
   });
 }
 
-async function push(sb: SupabaseClient) {
+async function pushDocsAndLines(sb: SupabaseClient) {
   // Borrados
   const tombs = await db.tombstones.toArray();
   for (const table of ["docs", "lines"] as const) {
@@ -238,6 +257,10 @@ async function push(sb: SupabaseClient) {
     await clearDirty(db.docs, chunk);
   }
 
+  await pushLines(sb);
+}
+
+async function pushLines(sb: SupabaseClient) {
   const lines = await db.lines.where("dirty").equals(1).toArray();
   for (let i = 0; i < lines.length; i += BATCH) {
     const chunk = lines.slice(i, i + BATCH);
@@ -249,6 +272,46 @@ async function push(sb: SupabaseClient) {
     if (withoutCheck.length) await upsertLines(sb, withoutCheck);
     await clearDirty(db.lines, chunk);
   }
+}
+
+/** ¿Existe la tabla de la lista de sumas en el servidor? Se desactiva sola si el servidor responde que no. */
+let countsTable = true;
+const missingCountsTable = (msg: string) => /recuentos/i.test(msg) && /(does not exist|not find|schema cache|no existe)/i.test(msg);
+
+/**
+ * Sube la lista de sumas de 对货 (después de las líneas). Cada fila tiene su identificador: si se
+ * reintenta tras un corte, el servidor la ignora (no suma dos veces).
+ * Si el servidor todavía no tiene la tabla (migración sin aplicar), la app funciona como antes:
+ * el total de cada línea se sube como siempre y la lista de este móvil se descarta.
+ */
+async function pushCounts(sb: SupabaseClient) {
+  const pending = await db.counts.where("dirty").equals(1).toArray();
+  if (pending.length === 0) return;
+  if (countsTable) {
+    for (let i = 0; i < pending.length; i += BATCH) {
+      const chunk = pending.slice(i, i + BATCH);
+      const res = await sb.from("recuentos").upsert(chunk.map(countToRemote), { onConflict: "id", ignoreDuplicates: true });
+      if (res.error && missingCountsTable(res.error.message)) {
+        countsTable = false;
+        break;
+      }
+      check(res);
+      await db.counts.bulkUpdate(chunk.map((c) => ({ key: c.id, changes: { dirty: 0 } })));
+    }
+    if (countsTable) return;
+  }
+  // Sin tabla: se sube el total de cada línea (como antes) y se olvida la lista de este móvil
+  const lineIds = [...new Set(pending.map((c) => c.lineId))];
+  await db.transaction("rw", db.lines, db.counts, async () => {
+    await db.counts.where("lineId").anyOf(lineIds).delete();
+    for (const id of lineIds) if (await db.lines.get(id)) await db.lines.update(id, { checkDirty: 1, ...touched() });
+  });
+  await pushLines(sb);
+}
+
+async function push(sb: SupabaseClient) {
+  await pushDocsAndLines(sb);
+  await pushCounts(sb);
 
   await pushFiles(sb);
   await pushMappings(sb);
@@ -367,10 +430,20 @@ const maxUpdated = (rows: { updated_at?: string }[], prev: string | null) =>
   rows.reduce<string | null>((m, r) => (r.updated_at && (!m || r.updated_at > m) ? r.updated_at : m), prev);
 
 async function pull(sb: SupabaseClient) {
-  const marks = (await getMeta<{ docs: string | null; lines: string | null }>("pulledAt")) ?? { docs: null, lines: null };
+  const marks = (await getMeta<{ docs: string | null; lines: string | null; counts?: string | null }>("pulledAt")) ?? { docs: null, lines: null, counts: null };
 
   const remoteDocs = await fetchSince<RemoteDoc>(sb, "docs", marks.docs);
   const remoteLines = await fetchSince<RemoteLine>(sb, "lines", marks.lines);
+  // Lista de sumas de 对货 (si el servidor ya tiene la tabla)
+  let remoteCounts: RemoteCount[] = [];
+  if (countsTable) {
+    try {
+      remoteCounts = await fetchSince<RemoteCount>(sb, "recuentos", marks.counts ?? null);
+    } catch (e) {
+      if (!(e instanceof Error && missingCountsTable(e.message))) throw e;
+      countsTable = false;
+    }
+  }
 
   await db.transaction("rw", [db.docs, db.lines, db.tombstones], async () => {
     for (const r of remoteDocs) {
@@ -416,7 +489,19 @@ async function pull(sb: SupabaseClient) {
       }
     });
   }
-  await db.meta.put({ key: "pulledAt", value: { docs: maxUpdated(remoteDocs, marks.docs), lines: maxUpdated(remoteLines, marks.lines) } });
+  if (remoteCounts.length) {
+    await db.transaction("rw", db.counts, async () => {
+      // Las filas no cambian nunca: las que ya hay aquí se quedan como están
+      const have = new Set((await db.counts.bulkGet(remoteCounts.map((c) => c.id))).filter(Boolean).map((c) => c!.id));
+      await db.counts.bulkPut(remoteCounts.filter((c) => !have.has(c.id)).map(countFromRemote));
+    });
+  }
+  // Lo comprobado de cada línea sale de su lista de sumas (lo que trae la línea del servidor puede ir por detrás)
+  await recomputeFromCounts([...remoteLines.map((r) => r.id), ...remoteCounts.map((c) => c.line_id)]);
+  await db.meta.put({
+    key: "pulledAt",
+    value: { docs: maxUpdated(remoteDocs, marks.docs), lines: maxUpdated(remoteLines, marks.lines), counts: maxUpdated(remoteCounts, marks.counts ?? null) },
+  });
 
   await pullMappings(sb);
 
@@ -504,8 +589,8 @@ export async function ensureAccount(): Promise<boolean> {
     await db.meta.put({ key: "accountId", value: id });
     return false;
   }
-  await db.transaction("rw", [db.docs, db.lines, db.catalog, db.tombstones, db.meta, db.files, db.mappings], async () => {
-    await Promise.all([db.docs.clear(), db.lines.clear(), db.catalog.clear(), db.tombstones.clear(), db.meta.clear(), db.files.clear(), db.mappings.clear()]);
+  await db.transaction("rw", [db.docs, db.lines, db.catalog, db.tombstones, db.meta, db.files, db.mappings, db.counts], async () => {
+    await Promise.all([db.docs.clear(), db.lines.clear(), db.catalog.clear(), db.tombstones.clear(), db.meta.clear(), db.files.clear(), db.mappings.clear(), db.counts.clear()]);
     await db.meta.put({ key: "accountId", value: id });
   });
   return true;

@@ -23,6 +23,11 @@ cantidades y precios**, y luego se escanea el producto con el móvil para ver su
   el último coste y todas las veces que el producto aparece en albaranes.
 - **Comprobar mercancía (对货)**: dentro de un albarán, al escanear un producto sale con su precio,
   se escribe cuántas han llegado y queda «✓ 已对» (con 缺/多 si no coincide) y el nombre de quien lo comprobó.
+  La cantidad **se suma caja a caja** (24 y luego 24 = 48; un número negativo resta) y se puede
+  «Corregir el total». Un número de 5 cifras o más, mayor de 999 o que empieza por 0 es un **código de barras**,
+  nunca una cantidad: con la pistola (escáner del ordenador) se abre ese producto aunque la ventana de cantidad esté abierta.
+  Varios móviles pueden contar el mismo producto a la vez: cada cantidad aceptada se guarda como una fila
+  de la **lista de sumas** (tabla `recuentos`) y el total es la suma, así no se pisan (ver `src/lib/counts.ts`).
 - **Productos de la caja**: se importa el Excel exportado de **Bohao Market**.
 - Español / 中文.
 

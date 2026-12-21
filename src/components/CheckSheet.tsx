@@ -1,8 +1,14 @@
-/** 对货: ventana que sale al escanear un producto del albarán. Pregunta cuántas han llegado. */
+/**
+ * 对货: ventana que sale al escanear un producto del albarán. Pregunta cuántas han llegado.
+ * La cantidad se SUMA a lo que ya se lleva (caja a caja: 24 y luego 24 = 48; un negativo resta),
+ * y se puede pasar a «Corregir el total» para escribir el total directamente.
+ * Un número largo (la pistola de códigos escribiendo aquí) no se guarda nunca como cantidad: se abre ese producto.
+ */
 import { useEffect, useRef, useState } from "react";
 import { db, type DocLine } from "../lib/db";
 import { parseSalePrice, pickLastSalePrice } from "../lib/salePrice";
 import { formatEur, formatQty, parseNumber } from "../lib/num";
+import { interpretCount, looksLikeScannedCode, MAX_TYPED_QTY, suggestedAdd, type CountMode } from "../lib/countInput";
 import { unitPrice, type Pricing } from "../lib/pricing";
 import { t } from "../lib/i18n";
 import Icon from "./Icon";
@@ -11,14 +17,22 @@ interface Props {
   line: DocLine;
   /** Ajustes de precios del albarán (IVA y descuento) */
   pricing: Pricing;
-  onConfirm: (received: number, salePrice: number | null) => void;
+  /** received = total nuevo; delta = lo que ha añadido (o quitado) esta persona */
+  onConfirm: (received: number, salePrice: number | null, delta: number) => void;
   onUncheck: () => void;
   onClose: () => void;
+  /** Se ha escaneado (o escrito) un código en vez de una cantidad. «same» = es este mismo producto. */
+  onScanned: (code: string) => "opened" | "same" | "missing";
+  /** Aviso al abrir (p. ej. «no se ha guardado lo del producto anterior») */
+  notice?: string;
 }
 
-export default function CheckSheet({ line, pricing, onConfirm, onUncheck, onClose }: Props) {
-  const initial = line.checkedAt ? line.received : (line.qty ?? 1);
-  const [value, setValue] = useState(String(initial).replace(".", ","));
+export default function CheckSheet({ line, pricing, onConfirm, onUncheck, onClose, onScanned, notice: initialNotice }: Props) {
+  const checked = !!line.checkedAt;
+  const already = checked ? line.received : 0;
+  const [mode, setMode] = useState<CountMode>("add");
+  const [value, setValue] = useState(() => suggestedAdd(line.qty, already, checked));
+  const [notice, setNotice] = useState<{ tone: "info" | "error"; text: string } | null>(initialNotice ? { tone: "info", text: initialNotice } : null);
   const [pvp, setPvp] = useState(line.salePrice != null ? String(line.salePrice).replace(".", ",") : "");
   // Último precio de venta de este producto en otros albaranes (se precarga si esta línea aún no tiene)
   const [last, setLast] = useState<number | null>(null);
@@ -45,12 +59,40 @@ export default function CheckSheet({ line, pricing, onConfirm, onUncheck, onClos
     inputRef.current?.select();
   }, []);
 
-  const n = parseNumber(value);
-  const valid = n != null && n >= 0;
+  const result = interpretCount(value, already, mode);
+  const valid = result.kind === "ok";
+  const newTotal = result.kind === "ok" ? result.total : null;
   const pvpParsed = parseSalePrice(pvp);
-  const pvpOk = pvpParsed.ok;
-  const diff = valid && line.qty != null ? n - line.qty : 0;
-  const step = (d: number) => setValue(String(Math.max(0, (n ?? 0) + d)).replace(".", ","));
+  const pvpOk = pvpParsed.ok || looksLikeScannedCode(pvp);
+  const diff = newTotal != null && line.qty != null ? newTotal - line.qty : 0;
+  const step = (d: number) => {
+    const n = parseNumber(value) ?? 0;
+    // Sumando se puede bajar hasta quitar todo lo que se lleva; corrigiendo, hasta 0
+    const min = mode === "add" ? -already : 0;
+    setValue(String(Math.round(Math.max(min, n + d) * 1000) / 1000).replace(".", ","));
+  };
+  const focusQty = () => setTimeout(() => inputRef.current?.select(), 0);
+
+  /** Un código en lugar de una cantidad: abrir ese producto (lo escrito aquí no se guarda) */
+  function handleCode(code: string) {
+    const r = onScanned(code);
+    if (r === "opened") return; // esta ventana se cierra y se abre la del otro producto
+    setValue(suggestedAdd(line.qty, already, checked));
+    if (pvp.trim() && looksLikeScannedCode(pvp)) setPvp("");
+    setNotice(
+      r === "same"
+        ? { tone: "info", text: t("Ya estás en este producto: escribe cuántas.") }
+        : { tone: "error", text: `${code} · ${t("No está en este albarán")}. ${t("Un número tan largo es un código de barras, no una cantidad.")}` },
+    );
+    focusQty();
+  }
+
+  function switchMode(next: CountMode) {
+    setMode(next);
+    setValue(next === "total" ? String(already).replace(".", ",") : suggestedAdd(line.qty, already, checked));
+    setNotice(null);
+    focusQty();
+  }
 
   return (
     <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/40" onClick={onClose}>
@@ -62,7 +104,9 @@ export default function CheckSheet({ line, pricing, onConfirm, onUncheck, onClos
         onClick={(e) => e.stopPropagation()}
         onSubmit={(e) => {
           e.preventDefault();
-          if (valid && pvpParsed.ok) onConfirm(n, pvpParsed.value);
+          if (result.kind === "barcode") return handleCode(result.code);
+          if (looksLikeScannedCode(pvp)) return handleCode(pvp.replace(/\s+/g, ""));
+          if (result.kind === "ok" && pvpParsed.ok) onConfirm(result.total, pvpParsed.value, result.delta);
         }}
       >
         <div className="mx-auto -mt-2 h-1.5 w-10 rounded-full bg-slate-200" />
@@ -88,29 +132,68 @@ export default function CheckSheet({ line, pricing, onConfirm, onUncheck, onClos
           </div>
         </div>
 
+        {notice && (
+          <p role="alert" className={`rounded-2xl p-3 text-center text-base font-semibold ${notice.tone === "error" ? "bg-red-50 text-red-700" : "bg-blue-50 text-blue-900"}`}>
+            {notice.text}
+          </p>
+        )}
+
+        {checked && (
+          <div className="flex items-center justify-between rounded-2xl bg-emerald-50 px-4 py-3">
+            <span className="text-lg font-semibold text-emerald-900">{t("Ya llevas")}</span>
+            <span className="text-3xl font-bold text-emerald-900">
+              {formatQty(already)}
+              {line.checkedBy && <span className="ml-2 align-middle text-sm font-normal text-emerald-800">({line.checkedBy})</span>}
+            </span>
+          </div>
+        )}
+
         <label className="block">
-          <span className="label">{t("¿Cuántas han llegado?")}</span>
+          <span className="label">{checked ? (mode === "add" ? t("¿Cuántas añades ahora?") : t("Total contado")) : t("¿Cuántas han llegado?")}</span>
           <div className="flex items-center gap-2">
             <button type="button" aria-label={t("Una menos")} className="btn-secondary w-14 text-2xl" onClick={() => step(-1)}>
               −
             </button>
             <input
               ref={inputRef}
-              aria-label={t("¿Cuántas han llegado?")}
+              aria-label={checked ? (mode === "add" ? t("¿Cuántas añades ahora?") : t("Total contado")) : t("¿Cuántas han llegado?")}
               className="input text-center text-3xl font-bold"
               inputMode="decimal"
+              autoComplete="off"
               value={value}
-              onChange={(e) => setValue(e.target.value)}
+              onChange={(e) => {
+                setValue(e.target.value);
+                if (notice?.tone === "error") setNotice(null);
+              }}
             />
             <button type="button" aria-label={t("Una más")} className="btn-secondary w-14 text-2xl" onClick={() => step(1)}>
               +
             </button>
           </div>
         </label>
+        {result.kind === "barcode" && (
+          <p className="text-center text-base font-semibold text-amber-800">
+            {t("Esto es un código de barras, no una cantidad")} ({t("máximo")} {MAX_TYPED_QTY})
+          </p>
+        )}
+        {result.kind === "negative" && <p className="text-center text-base font-semibold text-red-700">{t("No puede quedar menos de 0")}</p>}
+        {checked && mode === "add" && result.kind === "ok" && (
+          <p className="rounded-2xl bg-slate-50 p-3 text-center text-2xl font-bold" aria-live="polite">
+            {formatQty(already)} {result.delta < 0 ? "−" : "+"} {formatQty(Math.abs(result.delta))} = <span className="text-blue-700">{formatQty(result.total)}</span>
+          </p>
+        )}
         {valid && line.qty != null && diff !== 0 && (
           <p className={`text-center font-semibold ${diff < 0 ? "text-red-600" : "text-amber-700"}`}>
             {diff < 0 ? `${t("Faltan")} ${formatQty(-diff)}` : `${t("Sobran")} ${formatQty(diff)}`}
           </p>
+        )}
+        {checked && (
+          <div className="space-y-1 text-center">
+            {mode === "add" && <p className="text-sm text-slate-600">{t("Escribe lo que hay en esta caja. Para quitar, pulsa − o pon un número negativo, por ejemplo -6.")}</p>}
+            <button type="button" className="min-h-11 text-base font-semibold text-blue-700 underline" onClick={() => switchMode(mode === "add" ? "total" : "add")}>
+              {mode === "add" ? t("Corregir el total") : t("Volver a sumar caja a caja")}
+            </button>
+          </div>
         )}
 
         <label className="block">
@@ -134,7 +217,7 @@ export default function CheckSheet({ line, pricing, onConfirm, onUncheck, onClos
           <button type="button" className="btn-secondary flex-1" onClick={onClose}>
             {t("Cancelar")}
           </button>
-          <button type="submit" className="btn-primary flex-[2] py-4 text-lg" disabled={!valid || !pvpOk}>
+          <button type="submit" className="btn-primary flex-[2] py-4 text-lg" disabled={!(valid || result.kind === "barcode") || !pvpOk}>
             <Icon name="check" /> {t("Aceptar")}
           </button>
         </div>
