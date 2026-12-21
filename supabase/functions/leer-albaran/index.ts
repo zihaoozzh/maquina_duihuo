@@ -14,6 +14,8 @@
  * Secretos (Supabase → Edge Functions → Secrets):
  * - OPENAI_API_KEY (obligatorio)
  * - OPENAI_MODEL (opcional, para cambiar de modelo sin tocar el código; gpt-6-luna, el más barato con visión, si no se pone)
+ * - OPENAI_MODEL_SIN_TEXTO (opcional, modelo para PDF sin capa de texto —letra pequeña leída solo de la imagen—; OPENAI_MODEL si no se pone)
+ * - OPENAI_EFFORT_SIN_TEXTO (opcional: none, low, medium o high; "medium" si no se pone, solo para esos PDF)
  * - IA_LIMITE_DIA (opcional, llamadas por tienda y día; 150 si no se pone)
  */
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -148,7 +150,7 @@ Deno.serve(async (req) => {
   if (length > MAX_BODY) return json({ error: "Archivo demasiado grande" }, 413);
   const text = await req.text();
   if (text.length > MAX_BODY) return json({ error: "Archivo demasiado grande" }, 413);
-  let body: { kind?: string; rows?: unknown; media_type?: string; data?: string; pages?: { media_type?: string; data?: string }[] };
+  let body: { kind?: string; rows?: unknown; media_type?: string; data?: string; pages?: { media_type?: string; data?: string }[]; sin_texto?: boolean };
   try {
     body = JSON.parse(text);
   } catch {
@@ -159,7 +161,7 @@ Deno.serve(async (req) => {
   let content: Record<string, unknown>[];
   let schema: Record<string, unknown>;
   // Nivel de razonamiento: el mínimo que lee bien. Excel (decidir columnas) sin razonar; fotos y PDF con poco, para las cuentas
-  let effort: "none" | "low";
+  let effort: "none" | "low" | "medium" | "high" = "low";
   if (body.kind === "excel") {
     const rows = sanitizeRows(body.rows);
     if (!rows || rows.length === 0) return json({ error: "Sin filas" }, 400);
@@ -186,6 +188,12 @@ Deno.serve(async (req) => {
     content.push({ type: "input_text", text: DOC_PROMPT });
     schema = DOC_SCHEMA;
     effort = "low";
+    // PDF sin texto (la app manda sus páginas como imágenes y avisa con sin_texto): se lee solo de la imagen, así que
+    // se puede usar un modelo mejor y pensar más (configurable con los secretos; sin ellos, el mismo modelo con razonamiento medio)
+    if (body.sin_texto === true) {
+      const wanted = Deno.env.get("OPENAI_EFFORT_SIN_TEXTO");
+      effort = wanted === "none" || wanted === "low" || wanted === "medium" || wanted === "high" ? wanted : "medium";
+    }
   } else {
     return json({ error: "Petición no válida" }, 400);
   }
@@ -220,7 +228,7 @@ Deno.serve(async (req) => {
       headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
       signal: AbortSignal.timeout(OPENAI_TIMEOUT_MS),
       body: JSON.stringify({
-        model: Deno.env.get("OPENAI_MODEL") || DEFAULT_MODEL,
+        model: (body.kind === "documento" && body.sin_texto === true ? Deno.env.get("OPENAI_MODEL_SIN_TEXTO") : undefined) || Deno.env.get("OPENAI_MODEL") || DEFAULT_MODEL,
         input: [{ role: "user", content }],
         text: { format: { type: "json_schema", name: body.kind === "excel" ? "columnas_excel" : "albaran", schema, strict: true } },
         reasoning: { effort },

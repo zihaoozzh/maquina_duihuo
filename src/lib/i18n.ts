@@ -365,6 +365,8 @@ const ZH: Record<string, string> = {
   "No hay totales con los que comparar: se suma el IVA por defecto.": "文件中没有可以对比的总额：默认加增值税。",
   "El «descuento» (~17,3 %) es en realidad el IVA: el precio ya lleva IVA.": "“折扣”（约 17.3%）其实就是增值税：标注的价格已含税。",
   "La columna del precio dice que lleva IVA.": "价格那一列写着含税。",
+  "Escribe o elige el proveedor para poder importar.": "请填写或选择供应商后才能导入。",
+  "El archivo dice que los precios ya llevan IVA y recargo de equivalencia.": "文件写明价格已含 IVA 和平等附加税(REQ)。",
   "Lo has elegido tú.": "按你的选择。",
   "Proveedor conocido: se usa lo que se eligió la otra vez. Si todo está bien, pulsa «Importar».": "已知供应商：使用上次的选择。没问题就按「导入」。",
   "Leído con IA. Si todo está bien, pulsa «Importar» y se recordará para todos los móviles.": "已用AI读取。没问题就按「导入」，所有手机都会记住。",
