@@ -70,3 +70,32 @@ export async function renderPdfPages(data: ArrayBuffer, maxPages = 5): Promise<H
   }
   return out;
 }
+
+/**
+ * PDF sin texto (hecho con «Imprimir a PDF», escaneado…) → una imagen JPEG nítida por página para la IA.
+ * La IA lee mejor una imagen que el PDF sin texto (el PDF le llega a media calidad). `complete` = false si el PDF
+ * tiene más páginas que `maxPages` (entonces mejor mandarlo entero).
+ */
+export async function renderPdfJpegs(data: ArrayBuffer, maxPages: number): Promise<{ pages: Blob[]; complete: boolean }> {
+  const task = pdfjs.getDocument({ data: new Uint8Array(data) });
+  const doc = await task.promise;
+  const out: Blob[] = [];
+  try {
+    const total = doc.numPages;
+    for (let p = 1; p <= Math.min(total, maxPages); p++) {
+      const page = await doc.getPage(p);
+      // 2.200 px de ancho: letra pequeña legible (la IA reduce a 2.048 px de lado mayor como mucho)
+      const base = page.getViewport({ scale: 1 });
+      const viewport = page.getViewport({ scale: Math.min(4, 2200 / base.width) });
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.ceil(viewport.width);
+      canvas.height = Math.ceil(viewport.height);
+      await page.render({ canvas, viewport }).promise;
+      out.push(await new Promise<Blob>((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error(`jpeg ${p}`))), "image/jpeg", 0.9)));
+      page.cleanup();
+    }
+    return { pages: out, complete: total <= maxPages };
+  } finally {
+    await task.destroy();
+  }
+}

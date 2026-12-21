@@ -60,6 +60,7 @@ const IVA_REASON: Record<string, string> = {
   dto_iva:
     "El «descuento» (~17,3 %) es en realidad el IVA: el precio ya lleva IVA.",
   header_con: "La columna del precio dice que lleva IVA.",
+  doc_con_req: "El archivo dice que los precios ya llevan IVA y recargo de equivalencia.",
   user_si: "Lo has elegido tú.",
   user_no: "Lo has elegido tú.",
   ia_con: "La IA ha leído en el documento que los precios ya llevan IVA.",
@@ -88,6 +89,8 @@ interface Props {
   shared?: { confirmations: number; verified?: boolean };
   /** Texto del botón principal (por defecto «Importar N productos») */
   actionLabel?: string;
+  /** El archivo no dice quién es el proveedor: no se importa hasta que la persona lo ponga (y se recuerda para ese formato) */
+  requireSupplier?: boolean;
   meta: MapperMeta;
   footerTotals: number[];
   saving: boolean;
@@ -119,6 +122,7 @@ export default function ColumnMapper({
   absurd,
   shared,
   actionLabel,
+  requireSupplier,
   meta: initialMeta,
   footerTotals,
   saving,
@@ -210,7 +214,8 @@ export default function ColumnMapper({
   const matches = check?.kind === "final" || check?.kind === "base";
 
   // Excel que se lee bien: mismo resultado que un PDF o una foto (pantalla de revisión común)
-  const skip = !!autoReview && !!onReview && ok && !needsHelp && lines.length > 0;
+  const needsSupplier = !!requireSupplier && !meta.supplier.trim();
+  const skip = !!autoReview && !!onReview && ok && !needsHelp && !needsSupplier && lines.length > 0;
   const reviewed = useRef(false);
   useEffect(() => {
     if (!skip || reviewed.current) return;
@@ -740,6 +745,7 @@ export default function ColumnMapper({
             value={meta.supplier}
             onChange={(e) => setMeta({ ...meta, supplier: e.target.value })}
           />
+          {needsSupplier && <p className="mt-1 text-sm font-semibold text-red-700">{t("Escribe o elige el proveedor para poder importar.")}</p>}
           <datalist id="proveedores-guardados">
             {suppliers?.map((s) => (
               <option key={s.id} value={s.name} />
@@ -806,7 +812,7 @@ export default function ColumnMapper({
         <button
           type="button"
           className="btn-primary w-full !min-h-[52px] !py-2 text-lg"
-          disabled={!ok || saving}
+          disabled={!ok || saving || needsSupplier}
           onClick={() => onImport(final, lines, meta)}
         >
           <Icon name="check" /> {actionLabel ?? `${t("Importar")} ${lines.length} ${t("productos")}`}
