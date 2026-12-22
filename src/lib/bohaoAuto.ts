@@ -5,9 +5,8 @@
  *     simula y lo escribe solo (albarán, stock, coste y los PVP escritos). El stock entra solo aquí, nunca antes.
  */
 import { type DeliveryDoc, type DocLine } from "./db";
-import { enqueue, latestJob, loadMargin, type BohaoOptions } from "./bohao";
+import { enqueue, latestJob, type BohaoOptions } from "./bohao";
 import { altaSiProcede, enviarPreciosAlSubir, esAlbaranNuevo, resolverProveedor } from "./bohaoAlta";
-import { parseNumber } from "./num";
 import { pricingOf, rateOf, unitPrice } from "./pricing";
 
 const SENT_KEY = "bohao-final-enviados";
@@ -46,8 +45,8 @@ export async function sincronizarConBohao(doc: DeliveryDoc, lines: DocLine[], pr
     const options: BohaoOptions = {
       auto: true,
       update_prices: true,
-      margin_pct: parseNumber(loadMargin()),
-      prices_with_iva: !!pricing.pricesWithIva,
+      margin_pct: null,
+      prices_with_iva: false, // aunque el albarán lleve IVA: el agente no debe quitárselo al precio de compra
       iva_rate: rateOf(pricing),
       unit,
       pvp,

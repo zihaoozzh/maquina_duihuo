@@ -21,7 +21,7 @@ from decimal import Decimal
 
 import pymysql
 
-from agente import (D, buscar_articulo, coste_neto, dec, pvp_propuesto, redondea, simular)
+from agente import (D, buscar_articulo, coste_compra, dec, pvp_propuesto, redondea, simular)
 
 ALMACEN = 1
 MARCA = "[duihuo:%s]"
@@ -121,7 +121,7 @@ def escribir(con_lectura, con_escritura, albaran, job_id, resumen_aprobado=None,
                 continue
             if len(code) > 20:
                 raise EscrituraError("El codigo %s es demasiado largo para Bohao (maximo 20)." % code)
-            coste = coste_neto(l, bool(opciones.get("prices_with_iva")), opciones.get("iva_rate"))
+            coste = coste_compra(l)
             art, _como = buscar_articulo(cur, l.get("ean") or "", l.get("ref") or "")
             if not art and l.get("ref"):
                 art, _como = buscar_articulo(cur, l.get("ref"))
@@ -225,7 +225,7 @@ def crear_producto(con_lectura, con_escritura, job, job_id):
     if len(code) > 20:
         raise EscrituraError("El codigo %s es demasiado largo para Bohao (maximo 20)." % code)
     nombre = (job.get("description") or code).strip()[:255]
-    coste = coste_neto({"price": job.get("unit")}, bool(job.get("prices_with_iva")), job.get("iva_rate"))
+    coste = coste_compra({"price": job.get("unit")})
     pvp = dec(job.get("pvp"))
     origen = "indicado en la web"
     if pvp is None or pvp <= 0:
@@ -270,7 +270,7 @@ def actualizar_precio(con_escritura, job, job_id):
         raise EscrituraError("La linea no tiene codigo.")
     coste = None
     if job.get("unit") not in (None, ""):
-        coste = coste_neto({"price": job.get("unit")}, bool(job.get("prices_with_iva")), job.get("iva_rate"))
+        coste = coste_compra({"price": job.get("unit")})
         if not coste or coste <= 0:
             raise EscrituraError("Precio de compra no valido para %s." % code)
     pvp = dec(job.get("pvp")) if job.get("pvp") not in (None, "") else None

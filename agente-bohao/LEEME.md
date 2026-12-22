@@ -11,7 +11,7 @@ Programa pequeño (Python 3.7+, Windows 7 incluido) que se deja corriendo en el 
 Bohao se lee siempre con el usuario `duihuo_agent` y una sesión `READ ONLY`.
 
 ## Reglas de precios
-- Coste = precio unitario del albarán tal cual (sin restar el descuento de la línea), sin IVA (si el albarán lleva IVA se divide entre 1,21).
+- Coste = precio unitario del albarán tal cual, el mismo que la app enseña al escanear: sin restar el descuento y sin sumar ni quitar IVA.
 - PVP (con IVA): el de la línea si lo escribes en la web; si no, solo para productos **nuevos**: coste × (1 + margen %) × 1,21.
 - Un producto que ya existe solo cambia de PVP si la línea trae PVP propio y la opción «actualizar precios» está marcada.
 

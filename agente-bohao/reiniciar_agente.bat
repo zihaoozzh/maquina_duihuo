@@ -12,6 +12,6 @@ echo.
 echo Ultimas lineas del servicio_log.txt:
 powershell -NoProfile -Command "Get-Content 'D:\duihuo_agente\servicio_log.txt' -Tail 8"
 echo.
-echo Debe verse: Agente iniciado (ESCRITURA ACTIVADA)
+echo Debe verse: Agente iniciado, version 2026-12-22 precio exacto (ESCRITURA ACTIVADA)
 popd
 pause
