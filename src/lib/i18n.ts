@@ -291,6 +291,8 @@ const ZH: Record<string, string> = {
   "Opcional": "可不填",
   "Último precio de venta": "上次售价",
   "Ahora en Bohao": "博浩现价",
+  "Sin precio": "没有价格",
+  "Este albarán es antiguo. Si eliges proveedor, al estar todo comprobado se mete en Bohao y su stock se suma. ¿Seguir?": "这是旧送货单。选择供应商后，全部核对完就会录入博浩并增加库存。要继续吗？",
   "Escribe un precio válido, por ejemplo 3,50, o déjalo vacío.": "请输入正确的价格，例如 3,50，或留空。",
   "No hay albaranes por comprobar": "没有待核对的送货单",
   "Ver todos": "查看全部",
