@@ -5,6 +5,7 @@ import { barcodeKey } from "../lib/ean";
 import { formatEur, formatQty } from "../lib/num";
 import { pricingOf, unitPrice, withVat, withoutVat } from "../lib/pricing";
 import { t } from "../lib/i18n";
+import { CheaperForCode } from "./Cheaper";
 
 /** Todo lo que se sabe de un código: producto de la caja + líneas de albaranes. */
 export default function ProductInfo({ code }: { code: string }) {
@@ -49,6 +50,8 @@ export default function ProductInfo({ code }: { code: string }) {
           </p>
         )}
       </div>
+
+      <CheaperForCode code={code} />
 
       {(lastCost != null || product?.pvp != null) && (
         <div className="card">

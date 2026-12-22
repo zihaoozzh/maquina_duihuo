@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import Scanner from "../components/Scanner";
 import ProductInfo from "../components/ProductInfo";
 import { t } from "../lib/i18n";
@@ -6,7 +7,9 @@ import Icon from "../components/Icon";
 import PageTitle from "../components/PageTitle";
 
 export default function ScanPage() {
-  const [code, setCode] = useState("");
+  const [params] = useSearchParams();
+  // Desde «Dónde es más barato» se llega con el código ya puesto
+  const [code, setCode] = useState(params.get("codigo") ?? "");
   const [typed, setTyped] = useState("");
   return (
     <div className="space-y-4">
