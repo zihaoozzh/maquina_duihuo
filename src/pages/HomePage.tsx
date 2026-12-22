@@ -2,10 +2,11 @@ import { Link } from "react-router-dom";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "../lib/db";
 import Icon from "../components/Icon";
-import { formatDate } from "../lib/num";
+import { friendlyDate } from "../lib/num";
 import { t } from "../lib/i18n";
 import { useDocProgress } from "../lib/progress";
 import { useSyncState } from "../lib/sync";
+import { useReviewDraft } from "../lib/reviewDraft";
 import PageTitle from "../components/PageTitle";
 import Row, { Group } from "../components/Row";
 
@@ -19,6 +20,7 @@ export default function HomePage() {
     return !p || p.total === 0 || p.done < p.total;
   });
   const shown = pending.slice(0, 4);
+  const draft = useReviewDraft();
   const offline = sync.error === "Sin conexión";
   return (
     <div className="space-y-6">
@@ -34,6 +36,18 @@ export default function HomePage() {
       <Link to="/subir" className="btn-primary min-h-20 w-full text-2xl">
         {t("Ha llegado mercancía")}
       </Link>
+
+      {draft && (
+        <Link to="/subir?seguir=1" className="flex min-h-16 items-center justify-between gap-3 rounded-2xl bg-amber-50 px-4 py-3 ring-2 ring-amber-300">
+          <span className="min-w-0">
+            <span className="block text-lg font-bold text-amber-950">{t("Albarán sin guardar")}</span>
+            <span className="block truncate text-base text-amber-950">
+              {[draft.supplier, `${draft.count} ${t("productos")}`].filter(Boolean).join(" · ")}
+            </span>
+          </span>
+          <span className="shrink-0 text-lg font-bold text-blue-700">{t("Seguir")}</span>
+        </Link>
+      )}
 
       {docs !== undefined && progress !== undefined && (
         <section className="space-y-2">
@@ -51,11 +65,11 @@ export default function HomePage() {
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-lg font-bold text-slate-900">{d.supplier || d.fileName}</span>
                         <span className="block text-base text-slate-600">
-                          {formatDate(d.date)} · {t("Quedan")} {p.total - p.done} / {p.total}
+                          {friendlyDate(d.date)} · {t("Quedan")} {p.total - p.done}
                         </span>
                       </span>
                       <span className="shrink-0 text-lg font-bold text-blue-700">{p.done === 0 ? t("Empezar") : t("Seguir")}</span>
-                      <Icon name="chevron" className="h-5 w-5 text-slate-500" />
+                      <Icon name="chevron" className="h-5 w-5 text-slate-600" />
                     </span>
                     {p.done > 0 && (
                       <span className="block h-2 overflow-hidden rounded-full bg-slate-200">

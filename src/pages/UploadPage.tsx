@@ -10,6 +10,9 @@ import { db, saveDocument, type DocSource } from "../lib/db";
 import { docTotalWithTax, type Pricing } from "../lib/pricing";
 import { t } from "../lib/i18n";
 import Icon from "../components/Icon";
+import { ask } from "../components/ConfirmDialog";
+import { getReviewDraft, setReviewDraft } from "../lib/reviewDraft";
+import { normalizeText } from "../lib/parse";
 import PageTitle from "../components/PageTitle";
 import MoreOptions from "../components/MoreOptions";
 import ColumnMapper, { type IvaQuestion, type MapperMeta } from "../components/ColumnMapper";
@@ -101,7 +104,16 @@ async function readFiles(files: File[], onProgress: (f: number) => void): Promis
   return { doc, notice: doc.lines.length ? dropped : t("No se ha encontrado ninguna línea de producto.") };
 }
 
+/** ¿Sale el nombre del proveedor en el Excel (o en el nombre del archivo)? */
+function namedIn(supplier: string, matrix: string[][], fileName: string): boolean {
+  const flat = (s: string) => normalizeText(s).replace(/[^\p{L}\p{N}]/gu, "");
+  const name = flat(supplier.replace(COMPANY, ""));
+  return name.length > 2 && flat(`${fileName} ${matrix.map((r) => r.join(" ")).join(" ")}`).includes(name);
+}
+
 const COMPANY = /\bS\.?\s?(L|A|C)\.?(\s?[UL]\.?)?\s*$|\b(LDA|GMBH|LTD|SARL|SRL)\b/i;
+
+const askDuplicate = () => ask({ text: t("Este albarán ya está subido"), detail: t("Si lo guardas otra vez, saldrá dos veces."), yes: t("Guardar otra vez"), no: t("No guardar"), preferNo: true });
 
 export default function UploadPage() {
   const navigate = useNavigate();
@@ -129,6 +141,8 @@ export default function UploadPage() {
   }, []);
   /** Proveedor confirmado por la persona. Lo que pone el papel a veces es el nombre del cliente: si no es conocido, se pregunta. */
   const [confirmedSupplier, setConfirmedSupplier] = useState("");
+  /** Proveedor recordado por las columnas del Excel, pero que no sale en él: dos proveedores pueden usar el mismo formato */
+  const [guessed, setGuessed] = useState(false);
   const [choosing, setChoosing] = useState(false);
   /** Excel sin totales para saber si lleva IVA, o que contradice lo recordado: se pregunta aquí mismo */
   const [ivaQuestion, setIvaQuestion] = useState<IvaQuestion | null>(null);
@@ -204,6 +218,7 @@ export default function UploadPage() {
     setFiles(picked);
     setConfirmedSupplier(supplier?.name ?? "");
     setExcelChoice(null);
+    setGuessed(false);
     setStep({ kind: "reading", progress: 0 });
     try {
       const kind = kindOf(picked[0]);
@@ -288,29 +303,69 @@ export default function UploadPage() {
     setMeta({ ...meta, supplier: name });
     const sup = (await listSuppliers()).find((s) => supplierKey(s.name) === supplierKey(name));
     const knows = !!sup && (!!sup.doc || Object.keys(sup.excel?.mapping.columns ?? {}).length > 0);
+    // Columnas recordadas de otro proveedor: su IVA no vale para este. Si los totales no lo aclaran, se pregunta
+    if (excelChoice && guessed && !knows && before !== supplierKey(name) && check?.kind !== "final" && check?.kind !== "base") {
+      setPricingEdit(null);
+      setIvaQuestion("ask");
+    }
     if (sup && knows && before !== supplierKey(name) && files.length && kindOf(files[0]) !== "photo") void onFiles(files, sup);
   }
 
   const supplierKnown =
     !!meta.supplier.trim() &&
     (supplierKey(confirmedSupplier) === supplierKey(meta.supplier) ||
-      !!suppliers?.some((s) => supplierKey(s.name) === supplierKey(meta.supplier)) ||
-      !!bestBohaoSupplier(meta.supplier, bohaoList));
+      (!guessed && (!!suppliers?.some((s) => supplierKey(s.name) === supplierKey(meta.supplier)) || !!bestBohaoSupplier(meta.supplier, bohaoList))));
   const ivaPending = !!ivaQuestion && !pricingEdit;
 
-  /** ¿Ya se ha subido este albarán? (mismo proveedor y número; sin número: misma fecha y mismos productos): dos veces sumaría el stock dos veces */
-  async function alreadyUploaded(m: { supplier: string; number: string; date: string }, lineCount: number): Promise<boolean> {
+  // Si se sale de la revisión sin guardar, lo leído queda en Inicio para seguir
+  const savedRef = useRef(false);
+  const reviewState = { files, notice, footer, lines, meta, excelRead, excelChoice, confirmedSupplier, guessed, ivaQuestion, pricingEdit };
+  const latest = useRef({ reviewing: false, state: reviewState });
+  latest.current = { reviewing: step.kind === "review", state: reviewState };
+  useEffect(
+    () => () => {
+      const { reviewing, state } = latest.current;
+      if (reviewing && !savedRef.current) setReviewDraft({ supplier: state.confirmedSupplier, count: state.lines.length, state });
+    },
+    [],
+  );
+  const resume = params.get("seguir") === "1";
+  useEffect(() => {
+    if (!resume) return;
+    setParams({}, { replace: true });
+    const d = getReviewDraft()?.state as typeof reviewState | undefined;
+    if (!d) return;
+    setFiles(d.files);
+    setNotice(d.notice);
+    setFooter(d.footer);
+    setLines(d.lines);
+    setMeta(d.meta);
+    setExcelRead(d.excelRead);
+    setExcelChoice(d.excelChoice);
+    setConfirmedSupplier(d.confirmedSupplier);
+    setGuessed(d.guessed);
+    setIvaQuestion(d.ivaQuestion);
+    setPricingEdit(d.pricingEdit);
+    setStep({ kind: "review" });
+    setReviewDraft(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resume]);
+
+  /** ¿Ya se ha subido este albarán? (mismo proveedor y número; sin número: misma fecha y los mismos productos y cantidades): dos veces sumaría el stock dos veces */
+  async function alreadyUploaded(m: { supplier: string; number: string; date: string }, read: { ean: string; qty: number | null }[]): Promise<boolean> {
     const n = m.number.trim().toLowerCase();
-    return (await db.docs.toArray()).some(
-      (d) => supplierKey(d.supplier) === supplierKey(m.supplier) && d.number.trim().toLowerCase() === n && (n !== "" || (d.date === m.date && d.lineCount === lineCount)),
-    );
+    const same = (await db.docs.toArray()).filter((d) => supplierKey(d.supplier) === supplierKey(m.supplier) && d.number.trim().toLowerCase() === n);
+    if (n) return same.length > 0;
+    const products = (ls: { ean: string; qty: number | null }[]) => ls.map((l) => `${l.ean}×${l.qty}`).sort().join("|");
+    for (const d of same) if (d.date === m.date && products(await db.lines.where("docId").equals(d.id).toArray()) === products(read)) return true;
+    return false;
   }
 
   const fileMeta = () => ({ fileName: files.map((f) => f.name).join(", "), source: kindOf(files[0]) === "photo" ? ("manual" as const) : kindOf(files[0]) });
 
   /** Excel con las columnas elegidas: se guarda directamente (y se recuerdan las columnas) */
   async function importExcel(mapping: ExcelMapping, parsed: ParsedLine[], m: MapperMeta, matrix: string[][], fromDocument?: boolean, shared?: SharedFormat) {
-    if ((await alreadyUploaded(m, parsed.length)) && !window.confirm(t("Este albarán ya está subido. Si lo guardas otra vez, saldrá dos veces. ¿Guardarlo igualmente?"))) return;
+    if ((await alreadyUploaded(m, parsed)) && !(await askDuplicate())) return;
     setSaving(true);
     try {
       await saveMapping(matrix, mapping, m.supplier, fromDocument, shared);
@@ -319,6 +374,8 @@ export default function UploadPage() {
         parsed.map(({ warnings: _w, ...l }) => (void _w, l)),
         files[0],
       );
+      savedRef.current = true;
+      setReviewDraft(null);
       navigate(`/albaranes/${id}`, { replace: true });
     } catch (e) {
       console.error(e);
@@ -336,8 +393,8 @@ export default function UploadPage() {
       questionsRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
       return;
     }
-    if ((await alreadyUploaded(meta, clean.length)) && !window.confirm(t("Este albarán ya está subido. Si lo guardas otra vez, saldrá dos veces. ¿Guardarlo igualmente?"))) return;
-    if (check?.kind === "mismatch" && !window.confirm(t("Las cifras no cuadran con el total del albarán. ¿Seguro que las líneas están bien?"))) return;
+    if ((await alreadyUploaded(meta, clean)) && !(await askDuplicate())) return;
+    if (check?.kind === "mismatch" && !(await ask({ text: t("Las cuentas no cuadran con el papel"), detail: t("Mira si falta algún producto o hay algún precio mal."), yes: t("Guardar igualmente"), no: t("Volver a mirarlo"), preferNo: true }))) return;
     setSaving(true);
     try {
       if (excelChoice) {
@@ -352,6 +409,8 @@ export default function UploadPage() {
       // Queda en «Mis proveedores»: la próxima vez ya no se pregunta
       if (supplierKey(meta.supplier) && !(await listSuppliers()).some((s) => supplierKey(s.name) === supplierKey(meta.supplier))) await createSupplier(meta.supplier);
       const id = await saveDocument({ ...meta, ...fileMeta(), pricesWithIva: !!pricing.pricesWithIva, ivaRate: pricing.ivaRate ?? 21, discountOff: false }, clean, files[0]);
+      savedRef.current = true;
+      setReviewDraft(null);
       navigate(`/albaranes/${id}`, { replace: true });
     } catch (e) {
       console.error(e);
@@ -366,13 +425,13 @@ export default function UploadPage() {
       <div className="card flex flex-col items-center gap-4 py-12 text-center">
         <span className="h-10 w-10 animate-spin rounded-full border-4 border-blue-100 border-t-[var(--brand)]" />
         <p className="text-lg font-semibold text-slate-700">{t("Leyendo el albarán…")}</p>
-        {step.ai && <p className="-mt-2 text-sm text-slate-500">{t("Suele tardar entre 10 y 40 segundos")}</p>}
+        {step.ai && <p className="-mt-2 text-sm text-slate-600">{t("Suele tardar entre 10 y 40 segundos")}</p>}
         {step.progress > 0 && (
           <div className="w-full max-w-xs">
             <div className="h-2 overflow-hidden rounded-full bg-slate-100">
               <div className="h-full rounded-full bg-[var(--brand)] transition-all" style={{ width: `${Math.round(step.progress * 100)}%` }} />
             </div>
-            <p className="mt-1 text-sm text-slate-500">{Math.round(step.progress * 100)}%</p>
+            <p className="mt-1 text-sm text-slate-600">{Math.round(step.progress * 100)}%</p>
           </div>
         )}
       </div>
@@ -414,7 +473,9 @@ export default function UploadPage() {
             setPricingEdit(null);
             setIvaQuestion(question ?? null);
             setMissing(false);
+            setGuessed(!excel.fromDocument && !namedIn(m.supplier, matrixOf(mp), files[0]?.name ?? ""));
             setExcelRead(excel);
+            if (excel.absurd) setNotice(`${excel.absurd} ${t("línea(s) con cantidades o precios raros.")}`);
             setStep({ kind: "review" });
           }}
         />
@@ -478,7 +539,7 @@ export default function UploadPage() {
   }
 
   const cleanLines = lines.map(fromEditable).filter((l) => l.description || l.ean || l.ref);
-  const ask = `space-y-3 rounded-2xl bg-amber-50 p-4 text-amber-950 ring-2 ${missing ? "ring-red-600" : "ring-amber-300"}`;
+  const askBox = `space-y-3 rounded-2xl bg-amber-50 p-4 text-amber-950 ring-2 ${missing ? "ring-red-600" : "ring-amber-300"}`;
   return (
     <div className="space-y-4">
       <PageTitle>{t("Revisar albarán")}</PageTitle>
@@ -494,21 +555,27 @@ export default function UploadPage() {
             <span className="shrink-0 text-lg font-semibold text-blue-700">{t("Cambiar")}</span>
           </button>
         ) : (
-          <div className={ask}>
+          <div className={askBox}>
             <p className="text-lg font-bold">{t("¿De qué proveedor es este albarán?")}</p>
-            <button type="button" className="btn-primary w-full" onClick={() => setChoosing(true)}>
-              {t("Elegir proveedor")}
-            </button>
-            {/* Solo se propone si parece una empresa: a veces lo leído es el nombre del cliente */}
-            {COMPANY.test(meta.supplier) && (
-              <button type="button" className="btn-secondary w-full" onClick={() => setConfirmedSupplier(meta.supplier)}>
-                {t("Es")} «{meta.supplier}»
+            {/* Solo se propone si es uno recordado o parece una empresa: a veces lo leído es el nombre del cliente */}
+            {(guessed ? !!meta.supplier.trim() : COMPANY.test(meta.supplier)) ? (
+              <>
+                <button type="button" className="btn-primary w-full" onClick={() => setConfirmedSupplier(meta.supplier)}>
+                  {t("Es")} {meta.supplier}
+                </button>
+                <button type="button" className="btn-secondary w-full" onClick={() => setChoosing(true)}>
+                  {t("Es otro proveedor")}
+                </button>
+              </>
+            ) : (
+              <button type="button" className="btn-primary w-full" onClick={() => setChoosing(true)}>
+                {t("Elegir proveedor")}
               </button>
             )}
           </div>
         )}
         {ivaPending && (
-          <div className={ask}>
+          <div className={askBox}>
             <p className="text-lg font-bold">{t("¿Los precios de este albarán ya llevan IVA?")}</p>
             <p className="text-base">
               {ivaQuestion === "ask"
@@ -546,7 +613,7 @@ export default function UploadPage() {
           </p>
         )}
       </div>
-      {check?.kind === "mismatch" && <TotalsNotice check={check} />}
+      {check?.kind === "mismatch" && <TotalsNotice check={check} onColumns={excelRead && excelChoice ? () => setStep({ kind: "map", excel: excelRead, manual: true }) : undefined} />}
       {notice && (
         <p className="card flex gap-2 bg-amber-50 text-amber-900 ring-amber-200">
           <Icon name="alert" className="mt-0.5" /> {notice}
@@ -584,8 +651,10 @@ export default function UploadPage() {
           <button
             type="button"
             className="btn-secondary flex-1"
-            onClick={() => {
-              if (window.confirm(t("¿Descartar este albarán? Se perderá lo leído."))) setStep({ kind: "pick" });
+            onClick={async () => {
+              if (!(await ask({ text: t("¿No guardar este albarán?"), detail: t("Se borrará lo que se ha leído."), yes: t("No guardarlo"), no: t("Seguir revisando"), danger: true }))) return;
+              setReviewDraft(null);
+              setStep({ kind: "pick" });
             }}
           >
             {t("Cancelar")}
@@ -599,7 +668,7 @@ export default function UploadPage() {
   );
 }
 
-function TotalsNotice({ check }: { check: Extract<TotalsCheck, { kind: "mismatch" }> }) {
+function TotalsNotice({ check, onColumns }: { check: Extract<TotalsCheck, { kind: "mismatch" }>; onColumns?: () => void }) {
   return (
     <div className="card space-y-1 bg-amber-50 text-amber-950 ring-amber-300">
       <p className="flex gap-2 text-lg font-bold">
@@ -609,6 +678,11 @@ function TotalsNotice({ check }: { check: Extract<TotalsCheck, { kind: "mismatch
         {t("En el papel")}: <b>{formatEur(check.final)}</b> · {t("Sumando los productos")}: <b>{formatEur(check.calculated)}</b>
       </p>
       <p className="text-base">{t("Mira si falta algún producto o hay algún precio mal.")}</p>
+      {onColumns && (
+        <button type="button" className="min-h-12 text-base font-semibold text-blue-700 underline" onClick={onColumns}>
+          {t("Están mal todos: cambiar columnas")}
+        </button>
+      )}
     </div>
   );
 }

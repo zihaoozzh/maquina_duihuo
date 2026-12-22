@@ -225,17 +225,34 @@ export default function ColumnMapper({
   const matches = check?.kind === "final" || check?.kind === "base";
 
   const question: IvaQuestion | undefined = askIva ? "ask" : ivaConflict;
-  // Excel que se lee bien: mismo resultado que un PDF o una foto (pantalla de revisión común)
+  // Excel con productos: misma pantalla de revisión que un PDF o una foto. Si algo no cuadra se avisa allí, y las filas
+  // que no se han podido leer solas van marcadas como dudosas
   const needsSupplier = !!requireSupplier && !meta.supplier.trim();
-  const skip = !!autoReview && !!onReview && ok && !needsHelp && lines.length > 0;
+  const skip = !!autoReview && !!onReview && ok;
+  const [manual, setManual] = useState(false);
   const reviewed = useRef(false);
   useEffect(() => {
     if (!skip || reviewed.current) return;
     reviewed.current = true;
-    onReview?.(final, lines, meta, question);
+    onReview?.(final, unread.length ? applyMapping(matrix, mapping, unread.map((u) => u.row)).lines : lines, meta, question);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [skip]);
   if (skip) return null;
+  // No se reconoce nada: primero lo sencillo (otro archivo), y las columnas solo si la persona quiere
+  if (autoReview && onReview && !manual)
+    return (
+      <div className="card space-y-4">
+        <p className="text-xl font-bold text-slate-900">{t("No encuentro los productos en este archivo")}</p>
+        <p className="text-lg text-slate-700">{t("Puede que no sea el albarán, o que el proveedor lo haga de otra manera.")}</p>
+        <p className="break-all text-base text-slate-600">{fileName}</p>
+        <button type="button" className="btn-primary w-full" onClick={onCancel}>
+          {t("Elegir otro archivo")}
+        </button>
+        <button type="button" className="btn-secondary w-full" onClick={() => setManual(true)}>
+          {t("Es el albarán: decir yo qué es cada columna")}
+        </button>
+      </div>
+    );
 
   return (
     <div className="space-y-4">
@@ -354,7 +371,7 @@ export default function ColumnMapper({
         {src === "recordado" && !forgotten && onForget && (
           <button
             type="button"
-            className="text-xs font-semibold text-slate-500 underline"
+            className="text-xs font-semibold text-slate-600 underline"
             onClick={() => {
               onForget(mapping, meta);
               setForgotten(true);
@@ -366,20 +383,20 @@ export default function ColumnMapper({
           </button>
         )}
         {forgotten && (
-          <p className="text-xs text-slate-500">
+          <p className="text-xs text-slate-600">
             {t("Olvidado. Al importar se guardará lo que elijas ahora.")}
           </p>
         )}
 
         <div className="grid grid-cols-3 gap-2 text-center">
           <div className="rounded-2xl bg-slate-50 p-2">
-            <div className="text-sm font-medium text-slate-500">
+            <div className="text-sm font-medium text-slate-600">
               {t("productos")}
             </div>
             <div className="text-lg font-bold">{lines.length}</div>
           </div>
           <div className="rounded-2xl bg-slate-50 p-2">
-            <div className="text-sm font-medium text-slate-500">
+            <div className="text-sm font-medium text-slate-600">
               {t("Total")}
             </div>
             <div className="text-lg font-bold">{formatEur(total)}</div>
@@ -454,7 +471,7 @@ export default function ColumnMapper({
               </li>
             )}
             {skipped > 0 && (
-              <li className="flex gap-2 text-slate-500">
+              <li className="flex gap-2 text-slate-600">
                 <Icon name="list" className="mt-0.5 h-4 w-4" /> {skipped}{" "}
                 {t(
                   "fila(s) que no son productos (títulos, totales…), no incluidas",
@@ -477,7 +494,7 @@ export default function ColumnMapper({
           </ul>
         )}
 
-        <h3 className="pt-1 text-sm font-semibold text-slate-500">
+        <h3 className="pt-1 text-sm font-semibold text-slate-600">
           {t("Las primeras filas")}
         </h3>
         <ul className="divide-y divide-slate-100 rounded-2xl ring-1 ring-slate-100">
@@ -498,10 +515,10 @@ export default function ColumnMapper({
                 <span>
                   <b>{formatQty(l.qty)}</b> × {formatEur(l.price)}
                   {l.discount ? (
-                    <span className="text-slate-500"> −{l.discount}%</span>
+                    <span className="text-slate-600"> −{l.discount}%</span>
                   ) : null}
                 </span>
-                <span className="text-slate-500">= {formatEur(l.total)}</span>
+                <span className="text-slate-600">= {formatEur(l.total)}</span>
                 <span className="ml-auto font-semibold text-[var(--brand)]">
                   {t("Con IVA")}:{" "}
                   {formatEur(
@@ -834,7 +851,7 @@ export default function ColumnMapper({
         </div>
       </section>
 
-      <div className="flex justify-center gap-4 text-sm font-semibold text-slate-500">
+      <div className="flex justify-center gap-4 text-sm font-semibold text-slate-600">
         <button type="button" className="px-2 py-2" onClick={onCancel}>
           {t("Cancelar")}
         </button>

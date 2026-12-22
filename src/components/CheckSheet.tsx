@@ -6,6 +6,7 @@ import { parseSalePrice, pickLastSalePrice } from "../lib/salePrice";
 import { formatEur, formatQty, parseNumber } from "../lib/num";
 import { unitPrice, type Pricing } from "../lib/pricing";
 import { t } from "../lib/i18n";
+import { useBackToClose } from "../lib/backToClose";
 import Icon from "./Icon";
 
 interface Props {
@@ -18,6 +19,7 @@ interface Props {
 }
 
 export default function CheckSheet({ line, pricing, onConfirm, onUncheck, onClose }: Props) {
+  useBackToClose(onClose);
   const initial = line.checkedAt ? line.received : (line.qty ?? 1);
   const [value, setValue] = useState(String(initial).replace(".", ","));
   const [pvp, setPvp] = useState(line.salePrice != null ? String(line.salePrice).replace(".", ",") : "");
@@ -52,7 +54,7 @@ export default function CheckSheet({ line, pricing, onConfirm, onUncheck, onClos
   const step = (d: number) => setValue(String(Math.max(0, (n ?? 0) + d)).replace(".", ","));
 
   return (
-    <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/40" onClick={onClose}>
+    <div className="fixed inset-0 z-40 !m-0 flex items-end justify-center bg-black/40" onClick={onClose}>
       <form
         role="dialog"
         aria-modal="true"

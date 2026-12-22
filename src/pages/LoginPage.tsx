@@ -75,6 +75,7 @@ export default function LoginPage() {
         {error && (
           <p role="alert" className="rounded-2xl bg-red-50 p-4 text-base font-semibold text-red-700">
             {t(error)}
+            <span className="mt-1 block font-normal">{t("Si no recuerdas la contraseña, pídela a quien te dio la aplicación.")}</span>
           </p>
         )}
         <button className="btn-primary min-h-[60px] w-full" type="submit" disabled={busy || !email.trim() || !password}>

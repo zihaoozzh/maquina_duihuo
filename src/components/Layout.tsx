@@ -24,8 +24,8 @@ function titleFor(pathname: string): string {
     ["/ajustes", "Ajustes"],
     ["/mis-proveedores", "Mis proveedores"],
     ["/productos", "Productos de la tienda"],
-    ["/proveedores", "Proveedores"],
-    ["/admin", "Administración"],
+    ["/proveedores", "Cómo se lee cada proveedor"],
+    ["/admin", "Tiendas"],
   ];
   const hit = map.find(([p]) => pathname.startsWith(p));
   return hit ? t(hit[1]) : "对货";
@@ -51,7 +51,7 @@ export default function Layout({ children }: { children: ReactNode }) {
         ) : (
           <span />
         )}
-        <div className="truncate text-center text-[19px] font-bold text-blue-900">{titleFor(pathname)}</div>
+        <div className="truncate text-center text-xl font-bold text-blue-900">{titleFor(pathname)}</div>
         <span />
       </header>
       <main className="flex-1 px-4 pt-4 pb-[calc(var(--nav-h)+1.5rem)]">{children}</main>
@@ -67,7 +67,7 @@ export default function Layout({ children }: { children: ReactNode }) {
                 className={`flex h-16 flex-col items-center justify-center gap-0.5 ${active ? "font-bold text-blue-700" : "font-medium text-slate-600"}`}
               >
                 <Icon name={n.icon} className="h-[26px] w-[26px]" />
-                <span className="whitespace-nowrap text-[15px] leading-none">{t(n.label)}</span>
+                <span className="whitespace-nowrap text-xs leading-none">{t(n.label)}</span>
               </Link>
             );
           })}

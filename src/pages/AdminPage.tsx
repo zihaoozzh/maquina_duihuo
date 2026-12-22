@@ -13,7 +13,8 @@ import { useCloud } from "../lib/cloud";
 import { canPublish, fingerprintOf, isSpreadsheetName, prepareBulkItem, scoreItem, type BulkItem, type BulkStatus } from "../lib/adminCatalog";
 import { isAdmin, listAllFormats, publishVerified, retireFormat, type AdminFormat } from "../lib/sharedFormats";
 import { columnLetter } from "../lib/excelMapping";
-import AdminDevices from "../components/AdminDevices";
+import MoreOptions from "../components/MoreOptions";
+import { ask } from "../components/ConfirmDialog";
 import AdminShops from "../components/AdminShops";
 
 const STATUS: Record<BulkStatus, { text: string; cls: string }> = {
@@ -60,32 +61,29 @@ export default function AdminPage() {
         </Link>
       </div>
     );
-  if (section)
+  if (section === "formatos")
     return (
       <div className="space-y-6">
-        <PageTitle>{t("Administración")}</PageTitle>
-        {section === "tiendas" && <AdminShops />}
-        {section === "dispositivos" && <AdminDevices />}
-        {section === "catalogo" && (
-          <>
-            <BulkUpload />
-            <FormatList />
-          </>
-        )}
+        <PageTitle>{t("Formatos compartidos")}</PageTitle>
+        <BulkUpload />
+        <FormatList />
       </div>
     );
   return (
     <div className="space-y-4">
-      <PageTitle>{t("Administración")}</PageTitle>
-      <Group>
-        <Row icon="store" title={t("Tiendas")} subtitle={t("Crear cuentas y cambiar contraseñas")} to="/admin?ver=tiendas" />
-        <Row icon="user" title={t("Cuentas y dispositivos")} subtitle={t("Límites e IA de cada suscripción")} to="/admin?ver=dispositivos" />
-      </Group>
-      <Group>
-        <Row icon="truck" title={t("Proveedores y columnas")} to="/proveedores" />
-        <Row icon="globe" title={t("Catálogo común")} subtitle={t("Formatos que usan todas las tiendas")} to="/admin?ver=catalogo" />
-        <Row icon="box" title={t("Productos de la tienda")} subtitle={t("Importar a mano desde Bohao")} to="/productos" />
-      </Group>
+      <PageTitle>{t("Tiendas")}</PageTitle>
+      {!params.get("tienda") && <p className="px-1 text-base text-slate-700">{t("Aquí decides qué tiendas pueden usar la aplicación. Solo lo ves tú: las tiendas no ven esta pantalla.")}</p>}
+      <AdminShops />
+      {!params.get("tienda") && (
+        <MoreOptions title="Opciones técnicas">
+          <p className="text-base text-slate-600">{t("Casi nunca hacen falta: la aplicación aprende sola cómo es el albarán de cada proveedor.")}</p>
+          <Group>
+            <Row title={t("Cómo se lee cada proveedor")} subtitle={t("Columnas e IVA de sus albaranes")} to="/proveedores" />
+            <Row title={t("Formatos compartidos")} subtitle={t("Lo aprendido, para todas las tiendas")} to="/admin?ver=formatos" />
+            <Row title={t("Productos de la tienda")} subtitle={t("Importar a mano desde Bohao")} to="/productos" />
+          </Group>
+        </MoreOptions>
+      )}
     </div>
   );
 }
@@ -126,7 +124,7 @@ function BulkUpload() {
   const ready = items.filter(canPublish);
 
   async function publishAll() {
-    if (!window.confirm(t("¿Publicar estos formatos como verificados? Afecta a todas las tiendas: mandarán sobre lo que voten ellas."))) return;
+    if (!(await ask({ text: t("¿Publicar estos formatos para todas las tiendas?"), detail: t("Mandarán sobre lo que hayan aprendido ellas."), yes: t("Sí, publicar") }))) return;
     setPublishing(true);
     setMessage("");
     let ok = 0;
@@ -175,7 +173,7 @@ function BulkUpload() {
   return (
     <section className="card space-y-3">
       <h2 className="flex items-center gap-2 text-lg font-bold">
-        <Icon name="shield" className="text-[var(--brand)]" /> {t("Cargar proveedores al catálogo común")}
+        <Icon name="shield" className="text-[var(--brand)]" /> {t("Enseñar formatos nuevos")}
       </h2>
       <p className="text-sm text-slate-600">
         {t("Elige una carpeta (o varios archivos) con un Excel de ejemplo de cada proveedor. Se publican como «verificados»: mandan sobre lo que voten las tiendas. Solo se envía el formato (columnas e IVA), nunca precios ni artículos.")}
@@ -263,7 +261,7 @@ function FormatList() {
   }, []);
 
   async function toggle(f: AdminFormat) {
-    if (!f.retired && !window.confirm(t("¿Retirar este formato? Dejará de usarse en todas las tiendas (se puede volver a poner)."))) return;
+    if (!f.retired && !(await ask({ text: t("¿Retirar este formato?"), detail: t("Dejará de usarse en todas las tiendas. Se puede volver a poner."), yes: t("Sí, retirar"), danger: true }))) return;
     try {
       await retireFormat(f.id, !f.retired);
       await load();
@@ -279,7 +277,7 @@ function FormatList() {
   return (
     <section className="card space-y-3">
       <h2 className="flex items-center gap-2 text-lg font-bold">
-        <Icon name="globe" className="text-sky-600" /> {t("Formatos del catálogo común")}
+        <Icon name="globe" className="text-sky-600" /> {t("Formatos guardados")}
       </h2>
       <p className="text-sm text-slate-600">{t("Los retirados ya no se usan en ninguna tienda. Se pueden volver a poner.")}</p>
       <input className="input" placeholder={t("Buscar proveedor")} value={filter} onChange={(e) => setFilter(e.target.value)} />

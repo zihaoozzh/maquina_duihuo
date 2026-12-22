@@ -2,11 +2,12 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db, mergeDocuments, type DeliveryDoc } from "../lib/db";
-import { formatDate, formatEur } from "../lib/num";
+import { formatEur, friendlyDate } from "../lib/num";
 import { normalizeText } from "../lib/parse";
 import { supplierKey } from "../lib/excelMapping";
 import { t } from "../lib/i18n";
 import Icon from "../components/Icon";
+import { ask } from "../components/ConfirmDialog";
 import PageTitle from "../components/PageTitle";
 import { isFinished, useDocProgress } from "../lib/progress";
 
@@ -31,7 +32,7 @@ export default function DocsPage() {
   };
   const toggle = (id: string) => setSel((s) => { const n = new Set(s); if (n.has(id)) n.delete(id); else n.add(id); return n; });
   const merge = async () => {
-    if (!window.confirm(t("¿Juntar los albaranes elegidos en uno solo? Los demás se borrarán."))) return;
+    if (!(await ask({ text: t("¿Juntar estos albaranes en uno solo?"), detail: t("Los productos de todos quedarán en un solo albarán. No se pueden volver a separar."), yes: t("Sí, juntar") }))) return;
     const id = await mergeDocuments([...sel]);
     setSelecting(false);
     setSel(new Set());
@@ -49,56 +50,15 @@ export default function DocsPage() {
       .toArray();
   }, [query]);
 
-  return (
-    <div className="space-y-3">
-      <PageTitle>{t("Mis albaranes")}</PageTitle>
-      <div className="relative">
-        <Icon name="search" className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" />
-        <input className="input bg-white pl-11" placeholder={t("Buscar un producto")} aria-label={t("Buscar un producto")} value={q} onChange={(e) => setQ(e.target.value)} />
-      </div>
-      {selecting && (
-        <div className="sticky top-14 z-10 -mx-4 space-y-2 bg-[var(--bg)] px-4 py-2">
-          <p className="text-base font-semibold text-slate-700">{t("Toca los albaranes que quieres unir. Tienen que ser del mismo proveedor y estar sin terminar.")}</p>
-          <div className="flex gap-2">
-            <button type="button" className="btn-secondary flex-1" onClick={() => { setSelecting(false); setSel(new Set()); }}>
-              {t("Cancelar")}
-            </button>
-            <button type="button" className="btn-primary flex-1" disabled={sel.size < 2} onClick={merge}>
-              {t("Juntar")} ({sel.size})
-            </button>
-          </div>
-        </div>
-      )}
-      {hits ? (
-        <ul className="card divide-y divide-slate-100 p-0">
-          {hits.length === 0 && <li className="p-4 text-center text-slate-600">{t("Ningún producto con ese nombre o código")}</li>}
-          {hits.map((l) => (
-            <li key={l.id}>
-              <Link to={`/albaranes/${l.docId}`} className="flex items-center gap-3 px-4 py-3">
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate font-semibold">{l.description}</span>
-                  <span className="block font-mono text-xs text-slate-500">
-                    {l.ean || l.ref} · {l.qty} × {formatEur(l.price)}
-                  </span>
-                </span>
-                <Icon name="chevron" className="h-4 w-4 text-slate-300" />
-              </Link>
-            </li>
-          ))}
-        </ul>
-      ) : docs?.length === 0 ? (
-        <div className="card flex flex-col items-center gap-3 py-10 text-center">
-          <span className="grid h-14 w-14 place-items-center rounded-2xl bg-slate-100 text-slate-400">
-            <Icon name="file" className="h-7 w-7" />
-          </span>
-          <p className="text-slate-500">{t("Sin albaranes todavía.")}</p>
-          <Link to="/subir" className="btn-primary">
-            <Icon name="upload" /> {t("Subir albarán")}
-          </Link>
-        </div>
-      ) : (
+  const n = normalizeText(query);
+  const docHits = hits ? (docs ?? []).filter((d) => normalizeText(d.supplier).includes(n) || normalizeText(d.number).includes(n)) : [];
+
+  const section = (title: string, list: DeliveryDoc[] | undefined) =>
+    !!list?.length && (
+      <section className="space-y-2">
+        <h2 className="section-title">{title}</h2>
         <ul className="divide-y divide-slate-200 overflow-hidden rounded-2xl border border-slate-200 bg-white">
-          {docs?.map((d) => {
+          {list.map((d) => {
             const p = progress?.get(d.id);
             const chosen = selecting && sel.has(d.id);
             return (
@@ -115,7 +75,7 @@ export default function DocsPage() {
                       <span className="line-clamp-2 text-lg font-bold text-slate-900">{d.supplier || d.fileName}</span>
                     </span>
                     <span className="block text-base text-slate-600">
-                      {[d.number, formatDate(d.date)].filter(Boolean).join(" · ")}
+                      {[d.number, friendlyDate(d.date)].filter(Boolean).join(" · ")}
                       {(d.number || d.date) && " · "}
                       {d.lineCount} {t("líneas")}
                     </span>
@@ -134,6 +94,65 @@ export default function DocsPage() {
             );
           })}
         </ul>
+      </section>
+    );
+
+  return (
+    <div className="space-y-3">
+      <PageTitle>{t("Mis albaranes")}</PageTitle>
+      <div className="relative">
+        <Icon name="search" className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" />
+        <input className="input bg-white pl-11" placeholder={t("Buscar proveedor o producto")} aria-label={t("Buscar proveedor o producto")} value={q} onChange={(e) => setQ(e.target.value)} />
+      </div>
+      {selecting && (
+        <div className="sticky top-14 z-10 -mx-4 space-y-2 bg-[var(--bg)] px-4 py-2">
+          <p className="text-base font-semibold text-slate-700">{t("Toca los albaranes que quieres unir. Tienen que ser del mismo proveedor y estar sin terminar.")}</p>
+          <div className="flex gap-2">
+            <button type="button" className="btn-secondary flex-1" onClick={() => { setSelecting(false); setSel(new Set()); }}>
+              {t("Cancelar")}
+            </button>
+            <button type="button" className="btn-primary flex-1" disabled={sel.size < 2} onClick={merge}>
+              {t("Juntar")} ({sel.size})
+            </button>
+          </div>
+        </div>
+      )}
+      {hits ? (
+        <>
+        {section(t("Albaranes"), docHits)}
+        {hits.length > 0 && <h2 className="section-title">{t("Productos")}</h2>}
+        {hits.length === 0 && docHits.length === 0 && <p className="card text-center text-lg text-slate-600">{t("No se ha encontrado nada con ese texto")}</p>}
+        <ul className={`divide-y divide-slate-200 overflow-hidden rounded-2xl bg-white ${hits.length ? "border border-slate-200" : ""}`}>
+          {hits.map((l) => (
+            <li key={l.id}>
+              <Link to={`/albaranes/${l.docId}`} className="flex items-center gap-3 px-4 py-3">
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate font-semibold">{l.description}</span>
+                  <span className="block text-base text-slate-600">
+                    {l.ean || l.ref} · {l.qty} × {formatEur(l.price)}
+                  </span>
+                </span>
+                <Icon name="chevron" className="h-4 w-4 text-slate-300" />
+              </Link>
+            </li>
+          ))}
+        </ul>
+        </>
+      ) : docs?.length === 0 ? (
+        <div className="card flex flex-col items-center gap-3 py-10 text-center">
+          <span className="grid h-14 w-14 place-items-center rounded-2xl bg-slate-100 text-slate-400">
+            <Icon name="file" className="h-7 w-7" />
+          </span>
+          <p className="text-slate-600">{t("Sin albaranes todavía.")}</p>
+          <Link to="/subir" className="btn-primary">
+            <Icon name="upload" /> {t("Subir albarán")}
+          </Link>
+        </div>
+      ) : (
+        <>
+          {section(t("Por comprobar"), docs?.filter((d) => !isFinished(progress?.get(d.id))))}
+          {section(t("Terminados"), docs?.filter((d) => isFinished(progress?.get(d.id))))}
+        </>
       )}
       {!hits && !selecting && (docs ?? []).filter((d) => !isFinished(progress?.get(d.id))).length > 1 && (
         <button type="button" className="min-h-12 w-full text-base font-semibold text-blue-700" onClick={() => setSelecting(true)}>

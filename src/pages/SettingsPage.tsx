@@ -5,6 +5,8 @@ import { getLang, setLang, t } from "../lib/i18n";
 import { exportAllToExcel } from "../lib/export";
 import Row, { Group } from "../components/Row";
 import PageTitle from "../components/PageTitle";
+import { ask } from "../components/ConfirmDialog";
+import { setReviewDraft } from "../lib/reviewDraft";
 import MoreOptions from "../components/MoreOptions";
 import { Link } from "react-router-dom";
 import { setWorkerName, useWorkerName } from "../lib/worker";
@@ -60,8 +62,12 @@ export default function SettingsPage() {
       <Group>
         <Row icon="truck" title={t("Mis proveedores")} to="/mis-proveedores" />
         <Row icon="globe" title={t("Idioma")} value={lang === "es" ? "Español" : "中文"} onClick={() => setLang(lang === "es" ? "zh" : "es")} />
-        {admin && <Row icon="shield" title={t("Administración")} to="/admin" />}
       </Group>
+      {admin && (
+        <Group>
+          <Row icon="store" title={t("Tiendas")} subtitle={t("Quién puede usar la aplicación. Solo lo ves tú.")} to="/admin" />
+        </Group>
+      )}
 
       <MoreOptions>
         <form
@@ -128,13 +134,15 @@ export default function SettingsPage() {
       {session && (
         <button
           type="button"
-          className="btn w-full bg-white text-[17px] font-bold text-[#b91c1c] ring-1 ring-slate-200"
-          onClick={() => {
-            if ((pending ?? 0) > 0 && !window.confirm(t("Hay cambios que todavía no se han subido. Si sales ahora, se subirán cuando vuelvas a entrar. ¿Salir?"))) return;
+          className="btn w-full bg-white font-bold text-red-700 ring-1 ring-slate-200"
+          onClick={async () => {
+            const waiting = (pending ?? 0) > 0 ? `\n${t("Hay cambios que todavía no se han subido. Se subirán cuando vuelvas a entrar.")}` : "";
+            if (!(await ask({ text: t("¿Cerrar la sesión?"), detail: t("Para volver a entrar harán falta el email y la contraseña.") + waiting, yes: t("Sí, cerrar la sesión"), danger: true }))) return;
+            setReviewDraft(null);
             void signOut();
           }}
         >
-          {t("Salir")}
+          {t("Cerrar sesión")}
         </button>
       )}
     </div>

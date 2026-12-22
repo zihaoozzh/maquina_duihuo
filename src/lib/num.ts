@@ -1,4 +1,4 @@
-import { getLang } from "./i18n";
+import { getLang, t } from "./i18n";
 
 /**
  * Convierte un texto con número en formato español ("1.234,56"), inglés
@@ -105,4 +105,12 @@ export const ivaLabel = (ratePct?: number | null) => `${(ratePct ?? IVA * 100).t
 export function formatDate(iso: string): string {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
   return m && getLang() === "es" ? `${m[3]}/${m[2]}/${m[1]}` : iso;
+}
+
+/** «Hoy», «Ayer» o la fecha */
+export function friendlyDate(iso: string, now = new Date()): string {
+  const day = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  if (iso === day(now)) return t("Hoy");
+  if (iso === day(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1))) return t("Ayer");
+  return formatDate(iso);
 }

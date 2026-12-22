@@ -1,3 +1,4 @@
+import { ask } from "../components/ConfirmDialog";
 /**
  * Un proveedor: ver y cambiar lo que la app recuerda de él (columnas de su Excel, IVA y filas
  * que no son productos), cambiarle el nombre u olvidarlo.
@@ -53,7 +54,7 @@ export default function SupplierPage() {
     });
   }, [supplier, draft]);
 
-  if (supplier === undefined) return <div className="card text-slate-500">…</div>;
+  if (supplier === undefined) return <div className="card text-slate-600">…</div>;
   if (!supplier || !draft) {
     return (
       <div className="card space-y-3 text-center">
@@ -105,7 +106,7 @@ export default function SupplierPage() {
   }
 
   async function forget() {
-    if (!window.confirm(t("¿Olvidar este proveedor? Sus albaranes no se borran."))) return;
+    if (!(await ask({ text: t("¿Olvidar este proveedor?"), detail: t("Sus albaranes no se borran: se quedan como están."), yes: t("Sí, olvidar"), danger: true }))) return;
     await forgetSupplier(s);
     navigate("/proveedores", { replace: true });
   }
@@ -120,7 +121,7 @@ export default function SupplierPage() {
           {t("Nombre del proveedor")}
         </label>
         <input id="nombre" className="input py-3 text-lg font-bold" value={d.name} onChange={(e) => set({ name: e.target.value })} />
-        <div className="flex flex-wrap gap-1.5 text-sm text-slate-500">
+        <div className="flex flex-wrap gap-1.5 text-sm text-slate-600">
           {s.excel && <span className="chip bg-emerald-50 text-emerald-800">Excel</span>}
           {s.doc && <span className="chip bg-violet-50 text-violet-800">{t("PDF / foto")}</span>}
           <span>
@@ -164,7 +165,7 @@ export default function SupplierPage() {
         <section className="card space-y-3">
           <div>
             <h2 className="font-bold">{t("Columnas de su Excel")}</h2>
-            <p className="text-sm text-slate-500">
+            <p className="text-sm text-slate-600">
               {isManual(s.excel.mapping) || Object.keys(d.columns).length === 0
                 ? t("Si las dejas vacías, la app las detecta sola con su primer Excel y las recuerda.")
                 : t("Qué columna del Excel es cada dato (A = primera columna).")}
@@ -194,10 +195,10 @@ export default function SupplierPage() {
       <section className="card space-y-2">
         <h2 className="font-bold">{t("Filas que no son productos")}</h2>
         {excluded.length === 0 ? (
-          <p className="text-sm text-slate-500">{t("Ninguna. Si al importar quitas una fila, se quitará sola la próxima vez.")}</p>
+          <p className="text-sm text-slate-600">{t("Ninguna. Si al importar quitas una fila, se quitará sola la próxima vez.")}</p>
         ) : (
           <>
-            <p className="text-sm text-slate-500">{t("Se quitan solas al importar. Toca la X para que vuelvan a salir.")}</p>
+            <p className="text-sm text-slate-600">{t("Se quitan solas al importar. Toca la X para que vuelvan a salir.")}</p>
             <ul className="divide-y divide-slate-100">
               {excluded.map(({ k, from }) => (
                 <li key={`${from}:${k}`} className="flex items-center gap-2 py-2">

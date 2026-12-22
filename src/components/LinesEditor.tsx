@@ -91,27 +91,29 @@ export default function LinesEditor({ lines, onChange, pricing, summary }: Props
 
   const toReview = lines.filter((l) => l.warnings.length > 0).length;
   // Con muchas líneas, solo se despliegan las que tienen avisos; el resto, en una fila que se toca para corregir
-  const fold = !!summary || lines.length > 6;
   // Si más de la mitad tienen aviso, no se despliegan todas (obligaría a un scroll enorme)
-  const many = fold && toReview > lines.length / 2;
+  const many = toReview > lines.length / 2;
   const hideRest = !!summary && !showAll && lines.length > 6;
   // Si casi todas tienen aviso, se enseñan las primeras; el resto, con el botón de abajo
   const hidden = (l: EditableLine, i: number) => hideRest && !l.open && (many ? i >= 5 : l.warnings.length === 0);
   const hiddenCount = lines.filter(hidden).length;
   return (
     <div className="space-y-2">
-      {toReview > 0 && (
+      {toReview > 0 ? (
         <p className="flex gap-2 rounded-2xl bg-amber-50 px-3 py-2 text-base font-semibold text-amber-900">
-          <Icon name="alert" className="mt-0.5" /> {toReview} {t("líneas por revisar")}
+          <Icon name="alert" className="mt-0.5" />
+          <span>
+            {t("Por revisar")}: {toReview}. {t("Compáralas con el papel y toca la que esté mal.")}
+          </span>
         </p>
+      ) : (
+        !hiddenCount && <p className="px-1 text-base text-slate-600">{t("Toca una línea para corregirla")}</p>
       )}
-      {many && <p className="px-1 text-base font-semibold text-amber-900">{t("Muchas líneas con aviso: revisa los precios y códigos")}</p>}
-      {fold && !hiddenCount && (toReview === 0 || many) && <p className="px-1 text-sm text-slate-600">{t("Toca una línea para corregirla")}</p>}
       {lines.map((l, i) => {
         if (hidden(l, i)) return null;
         const eanBad = l.ean !== "" && !looksLikeBarcode(l.ean);
         const doubtful = l.warnings.includes(DOUBTFUL);
-        const expanded = l.open ?? (!fold || (l.warnings.length > 0 && !many));
+        const expanded = l.open ?? (l.warnings.length > 0 && !many);
         if (!expanded) {
           const f = fromEditable(l);
           return (
@@ -142,7 +144,7 @@ export default function LinesEditor({ lines, onChange, pricing, summary }: Props
                 placeholder={t("Descripción")}
                 onChange={(e) => update(i, { description: e.target.value })}
               />
-              <button type="button" className="mt-0.5 grid h-12 w-12 shrink-0 place-items-center rounded-2xl text-slate-500 hover:bg-red-50 hover:text-red-600" onClick={() => remove(i)} aria-label={t("Quitar")}>
+              <button type="button" className="mt-0.5 grid h-12 w-12 shrink-0 place-items-center rounded-2xl text-slate-600 hover:bg-red-50 hover:text-red-600" onClick={() => remove(i)} aria-label={t("Quitar")}>
                 <Icon name="trash" />
               </button>
             </div>

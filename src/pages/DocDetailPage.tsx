@@ -4,6 +4,8 @@ import { useLiveQuery } from "dexie-react-hooks";
 import Scanner from "../components/Scanner";
 import CheckSheet from "../components/CheckSheet";
 import BohaoEstado from "../components/BohaoEstado";
+import { ask } from "../components/ConfirmDialog";
+import { beep } from "../lib/sound";
 import LineRow from "../components/LineRow";
 import SupplierPicker from "../components/SupplierPicker";
 import LinesEditor, { fromEditable, toEditable, type EditableLine } from "../components/LinesEditor";
@@ -12,6 +14,7 @@ import PricingControls from "../components/PricingControls";
 import { checkLine, db, deleteDocument, updateDocument, updatePricing, type DocLine } from "../lib/db";
 import { altaSiProcede, enviarCambiosDePrecio, enviarPvpDeLinea } from "../lib/bohaoAlta";
 import { sincronizarConBohao } from "../lib/bohaoAuto";
+import { normalizeText } from "../lib/parse";
 import { barcodeKey } from "../lib/ean";
 import { formatDate, formatEur, formatQty } from "../lib/num";
 import { docTotalWithTax, pricingOf } from "../lib/pricing";
@@ -24,7 +27,7 @@ import { useWorkerName } from "../lib/worker";
 export default function DocDetailPage() {
   const { id = "" } = useParams();
   const navigate = useNavigate();
-  const doc = useLiveQuery(() => db.docs.get(id), [id]);
+  const doc = useLiveQuery(async () => (await db.docs.get(id)) ?? null, [id]);
   const lines = useLiveQuery(() => db.lines.where("docId").equals(id).sortBy("pos"), [id]);
   const hasLocalFile = useLiveQuery(async () => !!(await db.files.get(id)), [id]);
   const worker = useWorkerName();
@@ -54,8 +57,16 @@ export default function DocDetailPage() {
     }
   }
 
-  if (doc === undefined || lines === undefined) return <div className="card text-slate-600">…</div>;
-  if (!doc) return <div className="card">—</div>;
+  if (doc === undefined || lines === undefined) return <div className="card text-slate-600">{t("Cargando…")}</div>;
+  if (!doc)
+    return (
+      <div className="card space-y-4 text-center">
+        <p className="text-lg font-semibold">{t("Este albarán ya no existe")}</p>
+        <Link to="/albaranes" className="btn-primary w-full">
+          {t("Ver mis albaranes")}
+        </Link>
+      </div>
+    );
 
   const matchesCode = (l: DocLine, code: string) => {
     const key = barcodeKey(code);
@@ -63,18 +74,20 @@ export default function DocDetailPage() {
     return (key !== "" && l.key === key) || (ref !== "" && l.ref.trim().toLowerCase() === ref);
   };
 
-  /** Escrito a mano: también valen los últimos números del código (etiqueta rota o borrosa) */
+  /** Escrito a mano: también valen los últimos números del código (etiqueta rota o borrosa) o parte del nombre */
   const typedCode = typed.trim().toLowerCase();
-  const matchesTyped = (l: DocLine) => typedCode.length < 3 || matchesCode(l, typedCode) || l.ean.endsWith(typedCode) || l.ref.toLowerCase().endsWith(typedCode);
+  const matchesTyped = (l: DocLine) => typedCode.length < 3 || matchesCode(l, typedCode) || l.ean.endsWith(typedCode) || l.ref.toLowerCase().endsWith(typedCode) || normalizeText(l.description).includes(normalizeText(typedCode));
 
   function openCode(code: string, matches: (l: DocLine) => boolean) {
     // La primera línea con ese código (o referencia) que aún no esté comprobada
     const line = lines!.find((l) => matches(l) && !l.checkedAt) ?? lines!.find(matches);
     if (!line) {
       navigator.vibrate?.([80, 60, 80]);
+      beep(false);
       setFlash({ kind: "bad", text: `${code} · ${t("No está en este albarán")}` });
       return;
     }
+    beep(true);
     setFlash(null);
     setOpen(line);
   }
@@ -94,7 +107,7 @@ export default function DocDetailPage() {
   }
 
   async function removeDoc() {
-    if (!window.confirm(`${t("¿Borrar este albarán?")}\n${doc?.supplier ?? ""}`)) return;
+    if (!(await ask({ text: t("¿Borrar este albarán?"), detail: `${doc?.supplier ?? ""}\n${t("No se puede recuperar.")}`, yes: t("Sí, borrar"), danger: true }))) return;
     await attempt(async () => {
       await deleteDocument(id);
       navigate("/albaranes", { replace: true });
@@ -209,7 +222,7 @@ export default function DocDetailPage() {
           <h1 className="min-w-0 truncate text-xl font-bold text-slate-900">{doc.supplier || doc.fileName}</h1>
           {!finished && lines.length > 0 && (
             <span className="shrink-0 text-lg font-bold text-blue-700">
-              {t("Quedan")} {todo.length} / {lines.length}
+              {t("Quedan")} {todo.length}
             </span>
           )}
         </div>
@@ -278,7 +291,7 @@ export default function DocDetailPage() {
               ))}
             </ul>
           ) : (
-            <p className="px-1 text-base text-slate-600">{t("Ningún producto pendiente con ese código")}</p>
+            <p className="px-1 text-base text-slate-600">{t("Ningún producto pendiente con ese código o nombre")}</p>
           )}
         </section>
       )}

@@ -7,6 +7,7 @@ import { esAlbaranNuevo } from "../lib/bohaoAlta";
 import { createSupplier, listSuppliers, setBohaoLink } from "../lib/suppliers";
 import { supplierKey } from "../lib/excelMapping";
 import { useCloud } from "../lib/cloud";
+import SupplierPicker from "./SupplierPicker";
 import { t } from "../lib/i18n";
 
 /**
@@ -18,6 +19,7 @@ export default function BohaoEstado({ doc, lines, full }: { doc: DeliveryDoc; li
   const [job, setJob] = useState<BohaoJob | null>(null);
   const [list, setList] = useState<BohaoSupplier[]>([]);
   const [busy, setBusy] = useState(false);
+  const [choosing, setChoosing] = useState(false);
   const mine = useLiveQuery(listSuppliers, []);
 
   useEffect(() => {
@@ -77,16 +79,24 @@ export default function BohaoEstado({ doc, lines, full }: { doc: DeliveryDoc; li
           {(job?.result?.error || job?.result?.text) && <span className="block font-normal">{job.result.error || job.result.text}</span>}
         </div>
       )}
+      {choosing && (
+        <SupplierPicker
+          onPick={() => setChoosing(false)}
+          onClose={() => setChoosing(false)}
+          onlyBohao={(p) => {
+            setChoosing(false);
+            void elegir(p.id);
+          }}
+        />
+      )}
       {ask && (
-        <label className="block">
-          <span className="font-semibold">{current == null ? t("¿Qué proveedor es en Bohao?") : t("Proveedor en Bohao")}</span>
-          <select className="input mt-1 text-slate-900" disabled={busy} value={current ?? ""} onChange={(e) => e.target.value && void elegir(Number(e.target.value))}>
-            <option value="">{t("Elige el proveedor de Bohao")}</option>
-            {list.map((p) => (
-              <option key={p.id} value={p.id}>{p.id} · {p.name || p.nameCn}</option>
-            ))}
-          </select>
-        </label>
+        <button type="button" disabled={busy} className="flex min-h-14 w-full items-center justify-between gap-3 rounded-2xl border border-slate-300 bg-white px-4 py-2 text-left text-slate-900" onClick={() => setChoosing(true)}>
+          <span className="min-w-0">
+            <span className="block text-base text-slate-600">{t("Proveedor en Bohao")}</span>
+            <span className="block text-lg font-bold">{list.find((p) => p.id === current)?.name || t("Falta elegirlo")}</span>
+          </span>
+          <span className="shrink-0 text-lg font-semibold text-blue-700">{current == null ? t("Elegir") : t("Cambiar")}</span>
+        </button>
       )}
       {!error && (job || listo) && <div className="font-semibold">{hecho ? `✓ ${t("Actualizado en Bohao")}` : t("Actualizando Bohao…")}</div>}
       {error && current != null && (

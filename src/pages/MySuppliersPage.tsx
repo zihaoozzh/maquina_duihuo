@@ -10,11 +10,13 @@ import { supplierKey } from "../lib/excelMapping";
 import { t } from "../lib/i18n";
 import Icon from "../components/Icon";
 import SupplierPicker from "../components/SupplierPicker";
+import { ask } from "../components/ConfirmDialog";
 import PageTitle from "../components/PageTitle";
 
 export default function MySuppliersPage() {
   const suppliers = useLiveQuery(listSuppliers, []);
   const [picking, setPicking] = useState(false);
+  const [linking, setLinking] = useState<Supplier | null>(null);
   const [editing, setEditing] = useState<{ id: string; value: string } | null>(null);
   const [error, setError] = useState("");
   const [bohao, setBohao] = useState<BohaoSupplier[]>([]);
@@ -27,7 +29,6 @@ export default function MySuppliersPage() {
   async function rename(s: Supplier, value: string) {
     setError("");
     if (exists(value, s.id)) return setError(t("Ese proveedor ya está en la lista."));
-    if (!window.confirm(`${t("¿Cambiar el nombre de este proveedor?")}\n${s.name} → ${value.trim()}`)) return;
     try {
       await updateSupplier(s, { name: value });
       setEditing(null);
@@ -39,10 +40,8 @@ export default function MySuppliersPage() {
 
   async function remove(s: Supplier) {
     setError("");
-    const msg = s.docCount > 0
-      ? `${t("¿Quitar este proveedor de la lista?")}\n${s.name}\n${t("Sus albaranes no se borran: se quedan como están.")}`
-      : `${t("¿Quitar este proveedor de la lista?")}\n${s.name}`;
-    if (!window.confirm(msg)) return;
+    const detail = [s.name, s.docCount > 0 && t("Sus albaranes no se borran: se quedan como están.")].filter(Boolean).join("\n");
+    if (!(await ask({ text: t("¿Quitar este proveedor de la lista?"), detail, yes: t("Sí, quitar"), danger: true }))) return;
     try {
       await forgetSupplier(s);
       setEditing(null);
@@ -58,6 +57,16 @@ export default function MySuppliersPage() {
       <p className="px-1 text-base text-slate-600">{t("Toca un proveedor para cambiarlo.")}</p>
       {error && <p className="card bg-red-50 text-base font-semibold text-red-700 ring-red-200">{error}</p>}
 
+      {linking && (
+        <SupplierPicker
+          onClose={() => setLinking(null)}
+          onPick={() => setLinking(null)}
+          onlyBohao={(p) => {
+            void setBohaoLink(linking, { id: p.id, name: p.name || p.nameCn });
+            setLinking(null);
+          }}
+        />
+      )}
       {picking && <SupplierPicker onClose={() => setPicking(false)} onPick={() => setPicking(false)} />}
       <button type="button" className="btn-primary w-full" onClick={() => setPicking(true)}>
         {t("Añadir proveedor")}
@@ -85,24 +94,13 @@ export default function MySuppliersPage() {
                     <input className="input" value={editing.value} onChange={(e) => setEditing({ id: s.id, value: e.target.value })} />
                   </label>
                   {bohao.length > 0 && (
-                    <label className="block">
-                      <span className="label">{t("Proveedor en Bohao")}</span>
-                      <select
-                        className="input"
-                        value={s.bohaoId ?? ""}
-                        onChange={(e) => {
-                          const p = bohao.find((x) => String(x.id) === e.target.value);
-                          void setBohaoLink(s, p ? { id: p.id, name: p.name || p.nameCn } : null);
-                        }}
-                      >
-                        <option value="">{t("Sin enlazar")}</option>
-                        {(s.bohaoId != null && !bohao.some((x) => x.id === s.bohaoId) ? [{ id: s.bohaoId, name: s.bohaoName ?? "", nameCn: "", cif: "" }] : []).concat(bohao).map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {(p.name || p.nameCn) + " · nº " + p.id}
-                          </option>
-                        ))}
-                      </select>
-                    </label>
+                    <button type="button" className="input flex items-center justify-between gap-2 text-left" onClick={() => setLinking(s)}>
+                      <span className="min-w-0">
+                        <span className="block text-base text-slate-600">{t("Proveedor en Bohao")}</span>
+                        <span className="block font-semibold">{s.bohaoId == null ? t("Falta elegirlo") : bohao.find((x) => x.id === s.bohaoId)?.name || s.bohaoName || `nº ${s.bohaoId}`}</span>
+                      </span>
+                      <span className="shrink-0 text-base font-semibold text-blue-700">{s.bohaoId == null ? t("Elegir") : t("Cambiar")}</span>
+                    </button>
                   )}
                   <button type="submit" className="btn-primary w-full" disabled={!editing.value.trim()}>
                     {t("Guardar")}
@@ -122,7 +120,7 @@ export default function MySuppliersPage() {
                     <span className="block text-lg font-bold text-slate-900">{s.name || t("Sin nombre")}</span>
                     {bohao.length > 0 && s.bohaoId == null && <span className="block text-base font-semibold text-amber-800">{t("Falta enlazarlo con Bohao")}</span>}
                   </span>
-                  <Icon name="chevron" className="h-5 w-5 text-slate-500" />
+                  <Icon name="chevron" className="h-5 w-5 text-slate-600" />
                 </button>
               )}
             </li>
