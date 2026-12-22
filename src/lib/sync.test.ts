@@ -1,5 +1,5 @@
 import "fake-indexeddb/auto";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // --- Supabase simulado en memoria (solo lo que usa sync.ts) ---------------
 type Row = Record<string, unknown>;
@@ -51,7 +51,19 @@ class Query {
   }
 }
 const storage = new Map<string, Blob>();
+// Lista común de proveedores (misma para todas las tiendas). null = migración sin aplicar
+let common: Map<string, { clave: string; nombre: string; retirado: boolean; at: string }> | null = null;
+const rpc = async (fn: string, args: { p_desde?: string | null; p_lista?: { clave: string; nombre: string }[] }) => {
+  if (!common) return { data: null, error: { message: `function ${fn} does not exist` } };
+  if (fn === "proveedores_comunes_publicar") {
+    for (const r of args.p_lista!) if (!common.has(r.clave)) common.set(r.clave, { ...r, retirado: false, at: new Date((clock += 1000)).toISOString() });
+    return { data: null, error: null };
+  }
+  const rows = [...common.values()].filter((r) => !args.p_desde || r.at > args.p_desde);
+  return { data: { hasta: rows.map((r) => r.at).sort().at(-1) ?? null, lista: rows.map(({ at: _at, ...r }) => r) }, error: null };
+};
 const fakeClient = {
+  rpc,
   from: (t: string) => new Query(t),
   storage: {
     from: (bucket: string) => ({
@@ -323,6 +335,88 @@ describe("proveedores de Bohao", () => {
     await otherPhone();
     await syncNow();
     expect(await names()).toEqual([]);
+  });
+});
+
+describe("lista común de proveedores entre tiendas", () => {
+  const shops: Record<string, Map<string, Row>> = {};
+  /** Entra con la cuenta de una tienda en un móvil limpio (cada tienda solo ve su `meta`) y sincroniza */
+  const enter = async (shop: string) => {
+    currentUser = shop;
+    await otherPhone();
+    tables.meta = shops[shop] ??= new Map();
+    await syncNow();
+    await syncNow();
+  };
+  const names = async () => (await listSuppliers()).map((s) => s.name).sort();
+  const bohao = (id: number, name: string) =>
+    tables.meta.set("bohao_proveedores", { key: "bohao_proveedores", value: { list: [{ id, name, nameCn: "" }] }, updated_at: new Date((clock += 1000)).toISOString() });
+
+  beforeEach(() => {
+    for (const k of Object.keys(tables)) delete tables[k];
+    for (const k of Object.keys(shops)) delete shops[k];
+    common = new Map();
+  });
+  afterEach(() => {
+    common = null;
+    currentUser = "user-a";
+  });
+
+  it("otra tienda puede elegir los de la primera (también los de su Bohao), sin duplicados", async () => {
+    await enter("user-a");
+    bohao(9, "ALJUAN, S.L.");
+    await createSupplier("Yiwu Norte", { sheet: "A", headerRow: 0, columns: { ean: 0 }, pricesWithIva: true, ivaRate: 10 });
+    await createSupplier("Código de barras"); // un título leído como nombre: no se comparte
+    await syncNow();
+    expect([...common!.values()].map((r) => r.nombre).sort()).toEqual(["ALJUAN, S.L.", "Yiwu Norte"]);
+    expect(JSON.stringify([...common!.values()])).not.toMatch(/bohao|columns/);
+
+    await enter("user-b");
+    expect(await names()).toEqual(["ALJUAN, S.L.", "Yiwu Norte"]);
+    expect((await listSuppliers()).every((s) => s.bohaoId == null && !Object.keys(s.excel!.mapping.columns).length)).toBe(true);
+
+    // Lo nuevo de la segunda llega a la primera; el que ya existe con otra escritura no se repite
+    await createSupplier("Bazar Sur");
+    await createSupplier("yiwu norte S.L.");
+    await syncNow();
+    await enter("user-a");
+    expect(await names()).toEqual(["ALJUAN, S.L.", "Bazar Sur", "Código de barras", "Yiwu Norte"]);
+    expect((await listSuppliers()).find((s) => s.name === "ALJUAN, S.L.")?.bohaoId).toBe(9);
+  });
+
+  it("quitar uno en una tienda no se lo quita a las demás ni vuelve a salir en esa", async () => {
+    await enter("user-a");
+    await createSupplier("Yiwu Norte");
+    await syncNow();
+    await enter("user-b");
+    await forgetSupplier((await listSuppliers())[0]);
+    await syncNow();
+    await enter("user-b");
+    expect(await names()).toEqual([]);
+    await enter("user-a");
+    expect(await names()).toEqual(["Yiwu Norte"]);
+    await enter("user-c");
+    expect(await names()).toEqual(["Yiwu Norte"]);
+  });
+
+  it("uno retirado de la lista común no se ofrece ni se vuelve a publicar", async () => {
+    await enter("user-a");
+    await createSupplier("Nombre malo");
+    await syncNow();
+    Object.assign(common!.get("p:nombre malo")!, { retirado: true, at: new Date((clock += 1000)).toISOString() });
+    await enter("user-a");
+    expect(common!.get("p:nombre malo")!.retirado).toBe(true);
+    await enter("user-b");
+    expect(await names()).toEqual([]);
+  });
+
+  it("sin la migración aplicada todo sigue igual", async () => {
+    common = null;
+    await enter("user-a");
+    await createSupplier("Yiwu Norte");
+    await syncNow();
+    expect(await names()).toEqual(["Yiwu Norte"]);
+    expect(T("meta").has("mapping:p:yiwu norte")).toBe(true);
   });
 });
 
