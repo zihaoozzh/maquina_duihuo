@@ -62,6 +62,8 @@ cantidades y precios**, y luego se escanea el producto con el móvil para ver su
 > - `20261211000600_ia_fotos.sql` (extra de pago «IA para fotos»: permiso por cuenta y lecturas al mes). Va con la
 >   función `leer-albaran` nueva. Las cuentas que ya existen quedan activadas con 100 lecturas al mes; las nuevas,
 >   desactivadas. Leer las columnas de un Excel con IA sigue siendo gratis.
+> - `20261222000000_proveedores_comunes.sql` (lista común de proveedores entre tiendas: solo nombres, se usa con
+>   funciones del servidor). Sin ella la app funciona igual, pero cada tienda solo ve sus proveedores.
 > El IVA y el descuento de cada albarán no necesitan migración: van en la tabla `meta` (clave `docopts:<id>`).
 
 **Administración** (cuentas de los dueños de la app): para marcar una cuenta como admin, en el SQL Editor:

@@ -99,6 +99,9 @@ export default function BohaoEstado({ doc, lines, full }: { doc: DeliveryDoc; li
         </button>
       )}
       {!error && (job || listo) && <div className="font-semibold">{hecho ? `✓ ${t("Actualizado en Bohao")}` : t("Actualizando Bohao…")}</div>}
+      {full && !job && !esAlbaranNuevo(doc) && (
+        <p>{t("Este albarán es anterior al envío automático: a Bohao solo van los productos que confirmes con precio de venta. El stock no se suma.")}</p>
+      )}
       {error && current != null && (
         <button type="button" className="btn-secondary w-full" disabled={busy} onClick={() => { setBusy(true); void reintentarEnvio(doc, lines).finally(() => setBusy(false)); }}>
           {t("Reintentar")}

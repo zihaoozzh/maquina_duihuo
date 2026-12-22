@@ -11,13 +11,16 @@ import { t } from "../lib/i18n";
 import Icon from "../components/Icon";
 import SupplierPicker from "../components/SupplierPicker";
 import { ask } from "../components/ConfirmDialog";
+import { normalizeText } from "../lib/parse";
 import PageTitle from "../components/PageTitle";
 
 export default function MySuppliersPage() {
   const suppliers = useLiveQuery(listSuppliers, []);
+  const [q, setQ] = useState("");
   const [picking, setPicking] = useState(false);
   const [linking, setLinking] = useState<Supplier | null>(null);
   const [editing, setEditing] = useState<{ id: string; value: string } | null>(null);
+  const shown = (suppliers ?? []).filter((s) => s.id === editing?.id || normalizeText(s.name).includes(normalizeText(q)));
   const [error, setError] = useState("");
   const [bohao, setBohao] = useState<BohaoSupplier[]>([]);
   useEffect(() => {
@@ -72,13 +75,14 @@ export default function MySuppliersPage() {
         {t("Añadir proveedor")}
       </button>
 
+      {(suppliers?.length ?? 0) > 8 && <input className="input" placeholder={t("Buscar proveedor")} aria-label={t("Buscar proveedor")} value={q} onChange={(e) => setQ(e.target.value)} />}
       {suppliers === undefined ? (
         <div className="card text-slate-600">…</div>
       ) : suppliers.length === 0 ? (
         <p className="card text-center text-base text-slate-600">{t("Todavía no hay proveedores. Pulsa «Añadir proveedor».")}</p>
       ) : (
         <ul className="divide-y divide-slate-200 overflow-hidden rounded-2xl border border-slate-200 bg-white">
-          {suppliers.map((s) => (
+          {shown.map((s) => (
             <li key={s.id}>
               {editing?.id === s.id ? (
                 <form
