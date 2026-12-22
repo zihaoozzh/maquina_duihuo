@@ -14,6 +14,8 @@ import type { CatalogProduct } from "./catalog";
 
 const BATCH = 500;
 const PAGE = 1000;
+/** Los borrados llevan los identificadores en la dirección web, que no puede ser muy larga: van de pocos en pocos */
+const DELETE_BATCH = 100;
 /** Margen al pedir cambios: transacciones que terminaron tarde con una hora anterior */
 const OVERLAP_MS = 2 * 60 * 1000;
 
@@ -222,8 +224,8 @@ async function push(sb: SupabaseClient) {
   const tombs = await db.tombstones.toArray();
   for (const table of ["docs", "lines"] as const) {
     const ids = tombs.filter((t) => t.table === table).map((t) => t.id);
-    for (let i = 0; i < ids.length; i += BATCH) {
-      const chunk = ids.slice(i, i + BATCH);
+    for (let i = 0; i < ids.length; i += DELETE_BATCH) {
+      const chunk = ids.slice(i, i + DELETE_BATCH);
       check(await sb.from(table).update({ deleted: true }).in("id", chunk));
       await db.tombstones.bulkDelete(chunk);
     }
@@ -250,7 +252,6 @@ async function push(sb: SupabaseClient) {
     await clearDirty(db.lines, chunk);
   }
 
-  await pushFiles(sb);
   await pushMappings(sb);
 
   // Productos de la caja (importación de Bohao hecha en este móvil)
@@ -276,6 +277,9 @@ async function push(sb: SupabaseClient) {
 
 export const FILES_BUCKET = "albaranes";
 
+/** Tamaño máximo que admite la nube. Un archivo mayor se queda en este dispositivo (el albarán sí se sube). */
+const MAX_FILE_BYTES = 20 * 1024 * 1024;
+
 /** Ruta en el bucket: <id de la tienda>/<id del albarán>/<nombre del archivo> */
 export function filePathFor(shopId: string, docId: string, name: string): string {
   const clean = name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^\w.-]+/g, "_").replace(/^_+|_+$/g, "") || "albaran";
@@ -285,18 +289,26 @@ export function filePathFor(shopId: string, docId: string, name: string): string
 async function pushFiles(sb: SupabaseClient) {
   const shop = getUserId();
   if (!shop) return;
-  for (const f of await db.files.toArray()) {
+  let failed = "";
+  // De uno en uno, sin cargar todos los archivos en memoria a la vez
+  for (const docId of await db.files.toCollection().primaryKeys()) {
+    const f = await db.files.get(docId);
+    if (!f || f.blob.size > MAX_FILE_BYTES) continue;
     const doc = await db.docs.get(f.docId);
     if (!doc || doc.dirty) continue; // primero tiene que estar subido el albarán
     const path = filePathFor(shop, f.docId, f.name);
     const up = await sb.storage.from(FILES_BUCKET).upload(path, f.blob, { contentType: f.type, upsert: true });
-    if (up.error) throw new Error(up.error.message);
+    if (up.error) {
+      failed = up.error.message; // se sigue con los demás
+      continue;
+    }
     check(await sb.from("docs").update({ file_path: path }).eq("id", f.docId));
     await db.transaction("rw", db.docs, db.files, async () => {
       await db.docs.update(f.docId, { filePath: path });
       await db.files.delete(f.docId); // ya está en la nube: se libera espacio en el móvil
     });
   }
+  if (failed) throw new Error(failed);
 }
 
 /** Abre el archivo original: el del móvil si aún no se ha subido, o el de la nube. */
@@ -539,6 +551,8 @@ export function syncNow(): Promise<void> {
         await ensureAccount();
         await push(sb);
         await pull(sb);
+        // Lo último: si un archivo no se puede subir, los albaranes ya han subido y bajado igual
+        await pushFiles(sb);
         setState({ status: "idle", lastSync: Date.now() });
       } catch (e) {
         console.error(e);

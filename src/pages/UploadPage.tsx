@@ -9,7 +9,7 @@ import PricingControls from "../components/PricingControls";
 import { saveDocument, type DocSource } from "../lib/db";
 import type { Pricing } from "../lib/pricing";
 import { t } from "../lib/i18n";
-import { useCloud } from "../lib/cloud";
+import { getUserId, useCloud } from "../lib/cloud";
 import Icon from "../components/Icon";
 import PageTitle from "../components/PageTitle";
 import MoreOptions from "../components/MoreOptions";
@@ -25,6 +25,26 @@ import { takeSharedFile } from "../lib/shared";
 import { listSuppliers, type Supplier } from "../lib/suppliers";
 import type { SharedFormat } from "../lib/sharedFormats";
 import { useLiveQuery } from "dexie-react-hooks";
+import { loadBohaoSuppliers } from "../lib/bohao";
+import { useHoldReload } from "../lib/appReload";
+import { dropDraft, keepDraft, readDraft } from "../lib/draft";
+import { localDate } from "../lib/localDate";
+import { findDuplicate } from "../lib/lookups";
+
+/** Lo que se conserva si se sale de la pantalla sin guardar */
+interface Draft {
+  step: Step;
+  files: File[];
+  notice: string;
+  footer: { totals: number[]; adjustments: number };
+  lines: EditableLine[];
+  meta: MapperMeta;
+  excelRead: ExcelRead | null;
+  excelChoice: ExcelChoice | null;
+  pricingEdit: Pricing | null;
+}
+
+type ExcelChoice = { mapping: ExcelMapping; matrix: string[][]; original: ParsedLine[]; fromDocument?: boolean; shared?: SharedFormat };
 
 type Step =
   | { kind: "pick" }
@@ -105,18 +125,30 @@ export default function UploadPage() {
   const fileRef = useRef<HTMLInputElement>(null);
   const [params, setParams] = useSearchParams();
   const [dragging, setDragging] = useState(false);
+  // «Enviar a Bohao» solo se nombra en las tiendas que usan Bohao (las que tienen su lista de proveedores)
   const { session } = useCloud();
-  const [step, setStep] = useState<Step>({ kind: "pick" });
-  const [files, setFiles] = useState<File[]>([]);
-  const [notice, setNotice] = useState("");
-  const [footer, setFooter] = useState<{ totals: number[]; adjustments: number }>({ totals: [], adjustments: 0 });
-  const [lines, setLines] = useState<EditableLine[]>([]);
-  const [meta, setMeta] = useState({ supplier: "", number: "", date: "" });
+  const [usesBohao, setUsesBohao] = useState(false);
+  useEffect(() => {
+    let alive = true;
+    if (session) void loadBohaoSuppliers().then((l) => alive && setUsesBohao(l.length > 0)).catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [session]);
+  // Si se salió sin querer con un albarán a medias, se sigue donde estaba (salvo que se venga con otro archivo)
+  const [draft] = useState(() => (["compartido", "fotos", "proveedor"].some((p) => params.has(p)) ? null : readDraft<Draft>(getUserId())));
+  const [resumed, setResumed] = useState(!!draft);
+  const [step, setStep] = useState<Step>(draft?.step ?? { kind: "pick" });
+  const [files, setFiles] = useState<File[]>(draft?.files ?? []);
+  const [notice, setNotice] = useState(draft?.notice ?? "");
+  const [footer, setFooter] = useState<{ totals: number[]; adjustments: number }>(draft?.footer ?? { totals: [], adjustments: 0 });
+  const [lines, setLines] = useState<EditableLine[]>(draft?.lines ?? []);
+  const [meta, setMeta] = useState(draft?.meta ?? { supplier: "", number: "", date: "" });
   const [saving, setSaving] = useState(false);
   /** Excel importado con columnas elegidas: su IVA y el mapeo para recordarlo al guardar */
   /** Lectura del Excel de la pantalla de revisión: para volver a «Cambiar columnas» */
-  const [excelRead, setExcelRead] = useState<ExcelRead | null>(null);
-  const [excelChoice, setExcelChoice] = useState<{ mapping: ExcelMapping; matrix: string[][]; original: ParsedLine[]; fromDocument?: boolean; shared?: SharedFormat } | null>(null);
+  const [excelRead, setExcelRead] = useState<ExcelRead | null>(draft?.excelRead ?? null);
+  const [excelChoice, setExcelChoice] = useState<ExcelChoice | null>(draft?.excelChoice ?? null);
   /** Proveedor elegido antes de abrir el archivo (si ya está guardado, se usan sus columnas sin IA) */
   const suppliers = useLiveQuery(listSuppliers, []);
   const [supplierId] = useState(() => params.get("proveedor") ?? "");
@@ -165,7 +197,12 @@ export default function UploadPage() {
   // Ajustes de precios del albarán. Punto de partida: en un Excel, lo que dijo la persona al elegir las
   // columnas; si no, si la suma cuadra tal cual con el total del documento, se propone que los precios
   // ya llevan IVA. Se puede cambiar aquí o después en el albarán.
-  const [pricingEdit, setPricingEdit] = useState<Pricing | null>(null);
+  const [pricingEdit, setPricingEdit] = useState<Pricing | null>(draft?.pricingEdit ?? null);
+  useEffect(() => {
+    if (step.kind === "pick") dropDraft();
+    else if (step.kind !== "reading") keepDraft(getUserId(), { step, files, notice, footer, lines, meta, excelRead, excelChoice, pricingEdit } satisfies Draft);
+  }, [step, files, notice, footer, lines, meta, excelRead, excelChoice, pricingEdit]);
+  useHoldReload("leyendo", step.kind === "reading");
   // Si la suma no cuadra (falta alguna fila o hay algo mal leído), no se suma el IVA por adivinar.
   const suggestedWithIva = excelChoice ? !!excelChoice.mapping.pricesWithIva : check?.kind === "mismatch" || (check?.kind === "final" && !check.withIva);
   const pricing: Pricing = pricingEdit ?? { pricesWithIva: suggestedWithIva, ivaRate: excelChoice?.mapping.ivaRate ?? 21, discountOff: false };
@@ -175,7 +212,7 @@ export default function UploadPage() {
     if (notice) setNotice(notice);
     setFooter({ totals: doc.footerTotals, adjustments: doc.adjustments });
     setLines(doc.lines.length ? doc.lines.map(toEditable) : [emptyLine()]);
-    setMeta({ supplier: supplierRef.current?.name || doc.supplier, number: doc.number, date: doc.date || new Date().toISOString().slice(0, 10) });
+    setMeta({ supplier: supplierRef.current?.name || doc.supplier, number: doc.number, date: doc.date || localDate() });
     setPricingEdit(null);
     setStep({ kind: "review" });
   }
@@ -186,6 +223,7 @@ export default function UploadPage() {
     supplierRef.current = supplier ?? chosen;
     const chosenNow = supplierRef.current;
     setFiles(picked);
+    setResumed(false);
     setExcelChoice(null);
     setStep({ kind: "reading", progress: 0 });
     try {
@@ -276,8 +314,22 @@ export default function UploadPage() {
 
   const fileMeta = () => ({ fileName: files.map((f) => f.name).join(", "), source: kindOf(files[0]) === "photo" ? ("manual" as const) : kindOf(files[0]) });
 
+  /** El mismo albarán subido dos veces contaría la mercancía dos veces: se pregunta antes */
+  async function confirmDuplicate(supplier: string, number: string): Promise<boolean> {
+    const dup = await findDuplicate(supplier, number).catch(() => undefined);
+    if (!dup) return true;
+    return window.confirm(`${t("Este albarán ya está guardado")}:\n${[dup.supplier, dup.number, dup.date].filter(Boolean).join(" · ")}\n\n${t("¿Guardarlo otra vez?")}`);
+  }
+
+  const resumedNotice = resumed && (
+    <p className="card mb-4 flex gap-2 bg-blue-50 text-base font-semibold text-blue-900 ring-blue-200">
+      <Icon name="file" className="mt-0.5" /> {t("Este albarán se quedó sin guardar. Sigue por donde lo dejaste.")}
+    </p>
+  );
+
   /** Excel con las columnas elegidas: se guarda directamente (y se recuerdan las columnas) */
   async function importExcel(mapping: ExcelMapping, parsed: ParsedLine[], m: MapperMeta, matrix: string[][], fromDocument?: boolean, shared?: SharedFormat) {
+    if (!(await confirmDuplicate(m.supplier, m.number))) return;
     setSaving(true);
     try {
       await saveMapping(matrix, mapping, m.supplier, fromDocument, shared);
@@ -286,6 +338,7 @@ export default function UploadPage() {
         parsed.map(({ warnings: _w, ...l }) => (void _w, l)),
         files[0],
       );
+      dropDraft();
       navigate(`/albaranes/${id}?comprobar=1`, { replace: true });
     } catch (e) {
       console.error(e);
@@ -299,6 +352,7 @@ export default function UploadPage() {
     const clean = lines.map(fromEditable).filter((l) => l.description || l.ean || l.ref);
     if (clean.length === 0 || files.length === 0) return;
     if (check?.kind === "mismatch" && !window.confirm(t("Las cifras no cuadran con el total del albarán. ¿Seguro que las líneas están bien?"))) return;
+    if (!(await confirmDuplicate(meta.supplier, meta.number))) return;
     setSaving(true);
     try {
       if (excelChoice) {
@@ -311,6 +365,7 @@ export default function UploadPage() {
         await saveMapping(excelChoice.matrix, { ...excelChoice.mapping, excluded, ...iva }, meta.supplier, excelChoice.fromDocument, excelChoice.shared);
       }
       const id = await saveDocument({ ...meta, ...fileMeta(), pricesWithIva: !!pricing.pricesWithIva, ivaRate: pricing.ivaRate ?? 21, discountOff: false }, clean, files[0]);
+      dropDraft();
       navigate(`/albaranes/${id}?comprobar=1`, { replace: true });
     } catch (e) {
       console.error(e);
@@ -343,6 +398,7 @@ export default function UploadPage() {
     const matrixOf = (mp: ExcelMapping) => (excel.sheets.find((s) => s.name === mp.sheet) ?? excel.sheets[0]).matrix;
     return (
       <>
+        {resumedNotice}
         {notice && (
           <p className="card mb-4 flex gap-2 bg-red-50 font-semibold text-red-700 ring-red-200">
             <Icon name="alert" className="mt-0.5" /> {notice}
@@ -428,6 +484,7 @@ export default function UploadPage() {
   return (
     <div className="space-y-4">
       <PageTitle>{t("Revisar albarán")}</PageTitle>
+      {resumedNotice}
       <div className="card space-y-3">
         <div className="flex items-center justify-between gap-2">
           <h2 className="font-bold">{t("Datos del documento")}</h2>
@@ -472,7 +529,7 @@ export default function UploadPage() {
         </p>
       )}
       {check && <TotalsNotice check={check} />}
-      {session && (
+      {session && usesBohao && (
         <p className="card text-base text-slate-700">
           {t("Mira que las líneas, cantidades y precios estén bien. No se envía nada a Bohao hasta que confirmes.")}
         </p>
@@ -499,7 +556,7 @@ export default function UploadPage() {
           {t("Cancelar")}
         </button>
         <button type="button" className="btn-primary flex-[2] !min-h-[52px] !py-2 text-xl" disabled={saving} onClick={save}>
-          {session ? t("Confirmar y enviar a Bohao") : t("Guardar albarán")}
+          {session && usesBohao ? t("Confirmar y enviar a Bohao") : t("Guardar albarán")}
         </button>
       </div>
     </div>

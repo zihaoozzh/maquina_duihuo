@@ -1,11 +1,12 @@
 /** 对货: ventana que sale al escanear un producto del albarán. Pregunta cuántas han llegado. */
 import { useEffect, useRef, useState } from "react";
-import { db, type DocLine } from "../lib/db";
-import { parseSalePrice, pickLastSalePrice } from "../lib/salePrice";
+import type { DocLine } from "../lib/db";
+import { parseSalePrice } from "../lib/salePrice";
 import { formatEur, formatQty, parseNumber } from "../lib/num";
 import { unitPrice, type Pricing } from "../lib/pricing";
 import { t } from "../lib/i18n";
 import Icon from "./Icon";
+import { lastSalePrice } from "../lib/lookups";
 
 interface Props {
   line: DocLine;
@@ -26,12 +27,7 @@ export default function CheckSheet({ line, pricing, onConfirm, onUncheck, onClos
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const ref = line.ref.trim().toLowerCase();
-      const same = (await db.lines.toArray()).filter((l) => l.id !== line.id && l.salePrice != null && ((line.key !== "" && l.key === line.key) || (ref !== "" && l.ref.trim().toLowerCase() === ref)));
-      if (!same.length) return;
-      const docs = await db.docs.bulkGet([...new Set(same.map((l) => l.docId))]);
-      const created = new Map(docs.filter((d) => d).map((d) => [d!.id, d!.createdAt]));
-      const v = pickLastSalePrice(same.map((l) => ({ salePrice: l.salePrice, when: l.checkedAt ?? created.get(l.docId) ?? 0 })));
+      const v = await lastSalePrice(line);
       if (cancelled || v == null) return;
       setLast(v);
       if (line.salePrice == null && !touchedPvp.current) setPvp(String(v).replace(".", ","));

@@ -178,6 +178,32 @@ describe("sincronización", () => {
     expect(await db.docs.get(id)).toMatchObject({ filePath: path });
   });
 
+  it("si un archivo no se puede subir, los albaranes suben y bajan igual", async () => {
+    T("docs").set("de-otro", { id: "de-otro", supplier: "Otro móvil", number: "", date: "", file_name: "", source: "pdf", created_at: 1, line_count: 0, total: 0, deleted: false, updated_at: new Date((clock += 1000)).toISOString() });
+    const file = Object.assign(new Blob(["x"]), { name: "a.pdf" });
+    const id = await saveDocument({ supplier: "P", number: "", date: "", fileName: "a.pdf", source: "pdf" }, [line("96385074", 1, 1)], file);
+    const bucket = vi.spyOn(fakeClient.storage, "from").mockReturnValue({ upload: async () => ({ data: null, error: { message: "Bucket not found" } }) } as never);
+    await syncNow();
+    bucket.mockRestore();
+    expect(T("docs").get(id)).toMatchObject({ supplier: "P" });
+    expect(await db.docs.get("de-otro")).toMatchObject({ supplier: "Otro móvil" });
+    expect(await db.files.get(id)).toBeTruthy(); // el archivo no se pierde
+    await syncNow();
+    expect(await db.files.get(id)).toBeUndefined(); // y se sube cuando se puede
+  });
+
+  it("borrar un albarán muy largo va en peticiones pequeñas", async () => {
+    await saveDocument({ supplier: "P", number: "", date: "", fileName: "", source: "manual" }, Array.from({ length: 350 }, () => line("96385074", 1, 1)));
+    await syncNow();
+    const ids = vi.spyOn(Query.prototype, "in");
+    await deleteDocument((await db.docs.toArray())[0].id);
+    await syncNow();
+    expect(Math.max(...ids.mock.calls.map((c) => c[1].length))).toBeLessThanOrEqual(100);
+    ids.mockRestore();
+    expect([...T("lines").values()].every((l) => l.deleted)).toBe(true);
+    expect(await db.tombstones.count()).toBe(0);
+  });
+
   it("quién comprobó la línea llega al otro móvil", async () => {
     await saveDocument({ supplier: "P", number: "", date: "", fileName: "", source: "manual" }, [line("96385074", 5, 1)]);
     await syncNow();

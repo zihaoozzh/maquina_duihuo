@@ -32,6 +32,7 @@ function ScrollToTop() {
 export default function App() {
   useLang(); // volver a pintar al cambiar de idioma
   const { session, device, loaded } = useCloud();
+  const { pathname } = useLocation();
   // Arranque: se mira si hay una sesión guardada (sin parpadear el inicio de sesión)
   if (!loaded) return <div className="grid min-h-dvh place-items-center text-xl font-semibold text-slate-600">{t("Cargando…")}</div>;
   // Lo primero es iniciar sesión: sin sesión no se puede usar ninguna otra pantalla
@@ -45,7 +46,7 @@ export default function App() {
   return (
     <Layout>
       <ScrollToTop />
-      <ErrorBoundary>
+      <ErrorBoundary screen={pathname}>
       <Suspense fallback={<div className="p-8 text-center text-slate-500">…</div>}>
         <Routes>
           <Route path="/" element={<HomePage />} />
