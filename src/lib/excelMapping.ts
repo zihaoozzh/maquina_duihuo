@@ -6,7 +6,7 @@
  * cambia si hace falta, y lo elegido se recuerda para la próxima vez del mismo proveedor.
  */
 import { cleanBarcode, looksLikeBarcode } from "./ean";
-import { parseDiscount, parseNumber, round } from "./num";
+import { RECARGO, parseDiscount, parseNumber, round } from "./num";
 import { parsePct, findHeader, LINE_HEADER_MATCHERS, normalizeText, parseDocument, stripCjk, type Cell, type LineField, type ParsedLine, type Row } from "./parse";
 
 export type MapField = "ean" | "ref" | "description" | "qty" | "price" | "discount" | "total";
@@ -70,12 +70,14 @@ export const toRows = (matrix: string[][]): Row[] => matrix.map((r) => r.map((te
  */
 const CN_HEADERS: [RegExp, string][] = [
   [/条形码|条码/g, " ean "],
-  [/商品编号|货号|编号/g, " referencia "],
+  [/商品编号|货号|短码|编号/g, " referencia "],
   [/西文名|西语名|西班牙文名|外文名/g, " descripcion "],
   [/中文品名|中文名/g, " chino "],
   [/品名/g, " descripcion "],
   [/数目|数量|件数/g, " cantidad "],
-  [/单价|批发价|进价|价格/g, " precio "],
+  // «折后价» = precio ya con el descuento; «原价» = precio de lista (el que va a Bohao, con el descuento aparte)
+  [/折后价/g, " precio final "],
+  [/原价|单价|批发价|进价|价格/g, " precio "],
   [/折扣/g, " dto "],
   [/合价|小计|总价|金额/g, " importe "],
 ];
@@ -121,16 +123,19 @@ export function guessMapping(sheet: Sheet, defaults: { pricesWithIva?: boolean; 
     if (columns.price == null && header.columns.net) columns.price = header.columns.net.x0;
     // Sin «Descripción» propia, la segunda («Local Descripción»)
     if (columns.description == null && header.columns.description2) columns.description = header.columns.description2.x0;
-    // Hay «Precio» y precio ya con descuento/IVA («CIVA»…): el que cuadre con el importe de más filas
+    // Hay «Precio» y precio ya con descuento/IVA («CIVA»…): el que cuadre con el importe de más filas.
+    // Si hay columna de descuento, el precio de lista también cuenta con su descuento: así «原价» + «折扣»
+    // (que es el precio exacto) no pierde contra «折后价», que viene redondeado a céntimos.
     if (columns.price != null && header.columns.net && columns.qty != null && columns.total != null) {
       const net = header.columns.net.x0;
       const body = sheet.matrix.slice(header.rowIndex + 1);
-      const fits = (col: number) =>
+      const fits = (col: number, withDiscount: boolean) =>
         body.filter((r) => {
           const q = parseNumber(r[columns.qty!] ?? ""), p = parseNumber(r[col] ?? ""), t = parseNumber(r[columns.total!] ?? "");
-          return q != null && p != null && t != null && Math.abs(q * p - t) <= Math.max(0.05, Math.abs(t) * 0.01);
+          const d = withDiscount && columns.discount != null ? (parseDiscount(r[columns.discount] ?? "") ?? 0) : 0;
+          return q != null && p != null && t != null && Math.abs(q * p * (1 - d / 100) - t) <= Math.max(0.05, Math.abs(t) * 0.01);
         }).length;
-      if (fits(net) > fits(columns.price)) columns.price = net;
+      if (fits(net, false) > fits(columns.price, true)) columns.price = net;
     }
     // Si no hay columna de código de barras con título, la que tenga más códigos válidos
     if (columns.ean == null) {
@@ -430,7 +435,11 @@ export function applyMapping(matrix: string[][], m: ExcelMapping, include: numbe
 // ---------------------------------------------------------------------------
 // ¿Los precios llevan IVA? (mismas reglas que el conversor de proveedores)
 
-export type IvaReason = "iva_sin" | "iva_con" | "iva_total" | "iva_def" | "no_cuadra" | "dto_iva" | "header_con";
+export type IvaReason = "iva_sin" | "iva_con" | "iva_total" | "iva_def" | "no_cuadra" | "dto_iva" | "header_con" | "doc_con_req";
+
+/** El propio archivo dice que los precios ya llevan IVA y recargo de equivalencia («价格包含IVA和REQ»). */
+const CON_IVA_REQ_RE = /价格含?包?含?\s*IVA\s*(和|及|与)\s*REQ|precios?\s+(incluyen?|con)\s+iva\s+(y|\+)\s+(req|recargo)|iva\s+y\s+(req|recargo)\s+incluid/i;
+export const includesIvaAndReq = (matrix: string[][]): boolean => matrix.slice(0, 40).some((r) => r.some((c) => CON_IVA_REQ_RE.test(c)));
 
 const numbersIn = (v: string): number[] => {
   const n = parseNumber(v);
@@ -451,6 +460,7 @@ const numbersIn = (v: string): number[] => {
  */
 export function decideIva(matrix: string[][], m: ExcelMapping, lines: ParsedLine[]): { pricesWithIva: boolean; reason: IvaReason } {
   const rate = 1 + m.ivaRate / 100;
+  if (includesIvaAndReq(matrix)) return { pricesWithIva: true, reason: "doc_con_req" };
   const priceTitle = m.headerRow >= 0 && m.columns.price != null ? (matrix[m.headerRow]?.[m.columns.price] ?? "") : "";
   if (CON_IVA_RE.test(normalizeText(priceTitle)) || /含税/.test(priceTitle)) return { pricesWithIva: true, reason: "header_con" };
   if (lines.length && lines.filter((l) => l.discount != null && l.discount >= 17.1 && l.discount <= 17.5).length >= 0.95 * lines.length)
@@ -467,7 +477,9 @@ export function decideIva(matrix: string[][], m: ExcelMapping, lines: ParsedLine
       for (const n of numbersIn(v)) if (n > 50) nums.push(n);
     }
   const near = (a: number, b: number) => Math.abs(a - b) <= 0.01 * b;
-  for (const S of sums) if (nums.some((n) => near(n, S * rate))) return { pricesWithIva: false, reason: "iva_sin" };
+  // Sin IVA: el total es la suma + IVA (o + IVA + recargo de equivalencia)
+  const rateRec = rate + RECARGO;
+  for (const S of sums) if (nums.some((n) => near(n, S * rate) || near(n, S * rateRec))) return { pricesWithIva: false, reason: "iva_sin" };
   for (const S of sums) if (nums.some((n) => near(n, S)) && nums.some((n) => near(n, S / rate))) return { pricesWithIva: true, reason: "iva_con" };
   const talksIva = texts.some((t) => /\biva\b|neto|impuesto|base imponible|税/i.test(t));
   const totals: number[] = [];
@@ -504,6 +516,35 @@ export function effectiveIva(
   if ((decided.reason === "iva_def" || decided.reason === "no_cuadra") && m.aiPricesWithIva != null)
     return { pricesWithIva: m.aiPricesWithIva, reason: m.aiPricesWithIva ? "ia_con" : "ia_sin" };
   return decided;
+}
+
+/**
+ * Consejo sobre el IVA de este albarán, mirando solo los totales:
+ * - `learn`: los totales lo dejan claro y la persona no ha fijado nada → se recuerda para el proveedor.
+ * - `conflict`: el proveedor tenía fijado un IVA y los totales de ESTE albarán dicen lo contrario → avisar.
+ * - `ask`: no hay nada con lo que comparar (ni totales ni IA ni lo recordado) → preguntar una sola vez.
+ */
+export interface IvaAdvice {
+  learn?: "si" | "no";
+  conflict?: "si" | "no";
+  ask?: boolean;
+}
+
+export function ivaAdvice(matrix: string[][], m: ExcelMapping, lines: ParsedLine[], unreadRows = 0): IvaAdvice {
+  if (unreadRows > 0 || lines.length === 0) return {};
+  const d = decideIva(matrix, m, lines);
+  // «si» = sumar el IVA (los precios no lo llevan); «no» = los precios ya lo llevan
+  const sure = d.reason === "iva_sin" || d.reason === "iva_con" || d.reason === "header_con" || d.reason === "dto_iva" || d.reason === "doc_con_req" ? (d.pricesWithIva ? "no" : "si") : undefined;
+  const mode = m.ivaMode ?? "auto";
+  if (mode === "auto") {
+    if (sure) return { learn: sure };
+    if (d.reason === "iva_def" && m.aiPricesWithIva == null) return { ask: true };
+    return {};
+  }
+  // Solo los totales (no los títulos) contradicen de verdad a lo recordado
+  const byTotals = d.reason === "iva_sin" || d.reason === "iva_con";
+  if (byTotals && sure && sure !== mode) return { conflict: sure };
+  return {};
 }
 
 /**

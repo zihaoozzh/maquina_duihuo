@@ -12,7 +12,6 @@ import { t } from "../lib/i18n";
 import { useCloud } from "../lib/cloud";
 import Icon from "../components/Icon";
 import PageTitle from "../components/PageTitle";
-import WeixinHelp from "../components/WeixinHelp";
 import MoreOptions from "../components/MoreOptions";
 import ColumnMapper, { type MapperMeta } from "../components/ColumnMapper";
 import { lineKey, supplierKey, type ExcelMapping } from "../lib/excelMapping";
@@ -144,7 +143,8 @@ export default function UploadPage() {
     const key = fileKey(picked, kind);
     // Si ya se leyó con IA este mismo archivo, se reutiliza: ni espera ni otra lectura de pago
     if (!aiDocCache.current.get(key)) setStep({ kind: "reading", progress: 0, ai: true });
-    const r = await aiDocCache.current.getOrLoad(key, () => askAiDocumentPages(picked, kind));
+    // Sin texto en el PDF (`rows` sin definir): la IA recibe imágenes de las páginas y se usa el modelo configurado para estos casos
+    const r = await aiDocCache.current.getOrLoad(key, () => askAiDocumentPages(picked, kind, { noText: kind === "pdf" && !rows }));
     if (!r) return false;
     if ("blocked" in r) {
       blockedRef.current = r.blocked;
@@ -357,6 +357,7 @@ export default function UploadPage() {
           source={excel.source}
           fromDocument={excel.fromDocument}
           absurd={excel.absurd ?? 0}
+          requireSupplier
           meta={excel.meta}
           footerTotals={excel.footerTotals}
           saving={saving}
@@ -420,9 +421,6 @@ export default function UploadPage() {
             <Icon name="alert" className="mt-0.5" /> {notice}
           </p>
         )}
-        <MoreOptions title="¿Lo tienes en WeChat?">
-          <WeixinHelp onPick={() => fileRef.current?.click()} />
-        </MoreOptions>
       </div>
     );
   }

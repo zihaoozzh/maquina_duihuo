@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyMapping, cleanName, columnLetter, decideIva, effectiveIva, guessMapping, headerFingerprint, lineKey, supplierKey, type ExcelMapping } from "./excelMapping";
+import { applyMapping, cleanName, columnLetter, decideIva, effectiveIva, ivaAdvice, guessMapping, headerFingerprint, lineKey, supplierKey, type ExcelMapping } from "./excelMapping";
 
 // Proveedor 1: títulos claros, precios sin IVA, fila de totales al final
 const conTitulos = [
@@ -130,6 +130,22 @@ describe("mapeo de columnas", () => {
       const m = guessMapping({ name: "S", matrix: filas });
       expect(effectiveIva(filas, { ...m, ivaMode: "no" }, []).pricesWithIva).toBe(true);
       expect(effectiveIva(filas, { ...m, ivaMode: "si" }, []).pricesWithIva).toBe(false);
+    });
+
+    describe("consejo de IVA (recordar / avisar / preguntar)", () => {
+      const adv = (matrix: string[][], extra: Partial<ReturnType<typeof guessMapping>> = {}) => {
+        const m = { ...guessMapping({ name: "S", matrix }), ...extra };
+        return ivaAdvice(matrix, m, applyMapping(matrix, m).lines);
+      };
+      it("totales claros sin IVA → se recuerda «sumar IVA»", () => expect(adv([...filas, ["", "", "", "Total", "121"]])).toEqual({ learn: "si" }));
+      it("total con IVA + recargo también es «sin IVA»", () => expect(adv([...filas, ["", "", "", "Total", "126,2"]])).toEqual({ learn: "si" }));
+      it("totales claros con IVA → se recuerda «ya lleva IVA»", () =>
+        expect(adv([...filas, ["", "", "", "Base imponible", "82,64"], ["", "", "", "Total", "100"]])).toEqual({ learn: "no" }));
+      it("lo recordado contradice los totales → aviso", () =>
+        expect(adv([...filas, ["", "", "", "Total", "121"]], { ivaMode: "no" })).toEqual({ conflict: "si" }));
+      it("lo recordado coincide → nada", () => expect(adv([...filas, ["", "", "", "Total", "121"]], { ivaMode: "si" })).toEqual({}));
+      it("sin totales y sin nada recordado → pregunta una vez", () => expect(adv(filas)).toEqual({ ask: true }));
+      it("sin totales pero ya recordado → no pregunta", () => expect(adv(filas, { ivaMode: "no" })).toEqual({}));
     });
   });
 });

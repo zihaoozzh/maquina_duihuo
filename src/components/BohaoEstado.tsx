@@ -79,6 +79,8 @@ export default function BohaoEstado({ doc, lines }: { doc: DeliveryDoc; lines: D
         <div className={error ? "text-lg font-bold" : "font-semibold"}>{hecho ? `✓ ${t("Actualizado en Bohao")}` : error ? `⚠ ${t("No se pudo actualizar Bohao")}` : t("Actualizando Bohao…")}</div>
       ) : listo ? (
         <div className="font-semibold">{t("Actualizando Bohao…")}</div>
+      ) : !esAlbaranNuevo(doc) ? (
+        <div>{t("Este albarán es anterior al envío automático: a Bohao solo van los productos que confirmes con precio de venta. El stock no se suma.")}</div>
       ) : null}
       {error && (job?.result?.error || job?.result?.text) && <div className="font-semibold">{job.result.error || job.result.text}</div>}
       {error && current != null && (

@@ -74,9 +74,8 @@ def juntar_repetidas(lineas):
             if base.get("received") is not None:
                 base["received"] = round(sum(float(x.get("received") or 0) for x in g), 3)
             for x in g[1:]:
-                for campo in ("pvp", "precio_venta"):
-                    if base.get(campo) in (None, "") and x.get(campo) not in (None, ""):
-                        base[campo] = x[campo]
+                if base.get("pvp") in (None, "") and x.get("pvp") not in (None, ""):
+                    base["pvp"] = x["pvp"]
             base["description"] = base.get("description") or g[1].get("description")
             base["repetidas"] = len(g)
         salida.append(base)
@@ -106,11 +105,12 @@ def albaran_desde_web(sb, job):
     for l in lineas:  # precio unitario segun los ajustes del albaran (descuento aplicado o no)
         if l["id"] in unit:
             l["price"] = unit[l["id"]]
+        l["pvp"] = pvp.get(l["id"], l.get("precio_venta"))
     lineas = juntar_repetidas(lineas)
     return {
         "supplier": docs[0]["supplier"], "number": docs[0]["number"], "date": docs[0]["date"],
         "options": {"supplier_id": o.get("supplier_id"), "update_prices": bool(o.get("update_prices")), "margin_pct": o.get("margin_pct"), "prices_with_iva": bool(o.get("prices_with_iva")), "iva_rate": o.get("iva_rate", 21)},
-        "lines": [dict(l, pvp=pvp.get(l["id"], l.get("precio_venta"))) for l in lineas],
+        "lines": lineas,
     }
 
 

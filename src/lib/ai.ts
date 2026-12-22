@@ -229,17 +229,38 @@ function blockOf(e: unknown): AiBlock | null {
  * Pide a la IA las líneas de un PDF o de una o varias fotos del MISMO albarán (páginas).
  * null si algo falla (se usa el OCR de siempre); `blocked` si la cuenta no tiene el extra o lecturas.
  */
-export async function askAiDocumentPages(files: File[], kind: "pdf" | "photo"): Promise<AiDocResult> {
+export async function askAiDocumentPages(files: File[], kind: "pdf" | "photo", opts: { noText?: boolean } = {}): Promise<AiDocResult> {
   try {
     const pages: { media_type: string; data: string }[] = [];
     let size = 0;
-    for (const file of files.slice(0, kind === "pdf" ? 1 : MAX_PHOTO_PAGES)) {
-      const blob = kind === "photo" ? await shrinkImage(file) : file;
-      size += blob.size;
-      pages.push({ media_type: kind === "pdf" ? "application/pdf" : blob.type || "image/jpeg", data: await toBase64(blob) });
+    // PDF sin texto: se manda cada página como imagen nítida (si no, la IA recibe el PDF sin texto a baja calidad)
+    let asImages = false;
+    if (kind === "pdf" && opts.noText && files[0]) {
+      try {
+        const { renderPdfJpegs } = await import("./pdf");
+        const r = await renderPdfJpegs((await files[0].arrayBuffer()).slice(0), MAX_PHOTO_PAGES);
+        if (r.complete && r.pages.length > 0) {
+          asImages = true;
+          for (const blob of r.pages) {
+            size += blob.size;
+            pages.push({ media_type: "image/jpeg", data: await toBase64(blob) });
+          }
+        }
+      } catch (e) {
+        console.warn("PDF a imágenes:", e); // se manda el PDF tal cual
+      }
+    }
+    if (!asImages) {
+      for (const file of files.slice(0, kind === "pdf" ? 1 : MAX_PHOTO_PAGES)) {
+        const blob = kind === "photo" ? await shrinkImage(file) : file;
+        size += blob.size;
+        pages.push({ media_type: kind === "pdf" ? "application/pdf" : blob.type || "image/jpeg", data: await toBase64(blob) });
+      }
     }
     if (size > MAX_AI_BYTES) return null;
-    const body = pages.length === 1 ? { kind: "documento", ...pages[0] } : { kind: "documento", pages };
+    // `sin_texto`: PDF sin capa de texto → la función usa el modelo/razonamiento configurado para estos casos
+    const extra = kind === "pdf" && opts.noText ? { sin_texto: true } : {};
+    const body = pages.length === 1 ? { kind: "documento", ...pages[0], ...extra } : { kind: "documento", pages, ...extra };
     const doc = (await caller(body)) as AiDocument;
     return doc && Array.isArray(doc.lines) && doc.lines.length > 0 ? { doc } : null;
   } catch (e) {
