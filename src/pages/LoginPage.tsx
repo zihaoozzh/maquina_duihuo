@@ -48,6 +48,12 @@ export default function LoginPage() {
 
   const lang = getLang();
   const box = (bad: boolean) => `input min-h-[60px] ${bad ? "border-red-600" : "border-slate-400"}`;
+  // Junto a su casilla: abajo lo taparía el teclado del móvil
+  const fieldError = (
+    <p role="alert" className="mt-1 text-lg font-semibold text-red-700">
+      {t(error)}
+    </p>
+  );
 
   return (
     <div className="mx-auto flex min-h-dvh max-w-md flex-col justify-center gap-6 px-5 py-6">
@@ -67,7 +73,7 @@ export default function LoginPage() {
       </div>
       <div className="space-y-4 text-center">
         <AppLogo />
-        <h1 className="text-[26px] font-extrabold leading-tight text-slate-900">{t("Entra con la cuenta de tu tienda")}</h1>
+        <h1 className="text-[26px] font-extrabold leading-tight text-slate-900">{t("Entra en tu tienda")}</h1>
       </div>
       <form className="space-y-5" onSubmit={login} noValidate>
         <div>
@@ -87,6 +93,7 @@ export default function LoginPage() {
             value={email}
             onChange={(e) => setEmail(e.target.value)}
           />
+          {badField === "email" && fieldError}
         </div>
         <div>
           <label className="mb-1 block text-lg font-semibold text-slate-900" htmlFor="login-password">
@@ -111,11 +118,12 @@ export default function LoginPage() {
               {show ? t("Ocultar") : t("Ver")}
             </button>
           </div>
+          {badField === "password" && fieldError}
         </div>
-        {error && (
+        {error && !badField && (
           <div role="alert" className="rounded-2xl bg-red-50 p-4 text-lg text-red-800">
             <p className="font-semibold">{t(error)}</p>
-            {error === WRONG_LOGIN && <p className="mt-1">{t("Toca «Ver» para revisar la contraseña. Si no la recuerdas, pídesela a quien te dio la aplicación.")}</p>}
+            {error === WRONG_LOGIN && <p className="mt-1">{t("Revísala con «Ver» o pídela a quien te dio la aplicación.")}</p>}
           </div>
         )}
         <button className="btn-primary min-h-[60px] w-full text-xl" type="submit" disabled={busy}>
