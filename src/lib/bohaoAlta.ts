@@ -4,7 +4,7 @@
  * escritura está activada en el PC de la caja; si no, lo descarta sin tocar nada.
  */
 import { db, type DeliveryDoc, type DocLine } from "./db";
-import { bestBohaoSupplier, enqueuePriceChange, enqueueProduct, loadBohaoSuppliers, loadMargin } from "./bohao";
+import { bestBohaoSupplier, enqueuePriceChange, enqueueProduct, lineasConPrecioEnviado, loadBohaoSuppliers, loadMargin } from "./bohao";
 import { barcodeKey, unitBarcode } from "./ean";
 import { parseNumber } from "./num";
 import { pricingOf, rateOf, unitPrice } from "./pricing";
@@ -75,6 +75,36 @@ export async function enviarCambiosDePrecio(doc: DeliveryDoc, antes: DocLine[], 
     }
   } catch (e) {
     console.warn("Cambio de precio no enviado a Bohao", e);
+  }
+}
+
+/** El precio de compra solo se manda recién subido el albarán: abrir uno viejo no debe pisar en Bohao un precio más nuevo. */
+const PRECIO_RECIENTE_MS = 24 * 60 * 60 * 1000;
+/** Albaranes ya mirados en esta sesión (la pantalla llama muchas veces mientras se comprueba) */
+const preciosMirados = new Set<string>();
+
+/**
+ * Al subir un albarán: el precio de compra (单价) de cada línea cuyo producto YA existe en Bohao se manda ya, sin esperar a la
+ * comprobación. Los productos nuevos se crean con su coste por `altaSiProcede`. Lo ya enviado se mira en la cola compartida, así
+ * que otro móvil no lo repite. Nunca lanza.
+ */
+export async function enviarPreciosAlSubir(doc: DeliveryDoc, lines: DocLine[]): Promise<void> {
+  if (!esAlbaranNuevo(doc) || Date.now() - doc.createdAt > PRECIO_RECIENTE_MS || preciosMirados.has(doc.id)) return;
+  preciosMirados.add(doc.id);
+  try {
+    const pricing = pricingOf(doc);
+    const enviadas = await lineasConPrecioEnviado(doc.id);
+    for (const l of lines) {
+      if (enviadas.has(l.id)) continue;
+      const unit = unitPrice(l, pricing);
+      if (unit == null || unit <= 0) continue;
+      const ean = await codigoEnBohao(l);
+      if (!ean) continue; // nuevo: lo crea altaSiProcede
+      await enqueuePriceChange(doc.id, { kind: "precio", line_id: l.id, ean, ref: l.ref, unit, prices_with_iva: !!pricing.pricesWithIva, iva_rate: rateOf(pricing) });
+    }
+  } catch (e) {
+    preciosMirados.delete(doc.id); // sin conexión: se vuelve a intentar
+    console.warn("Precios no enviados a Bohao", e);
   }
 }
 

@@ -75,8 +75,8 @@ export default function BohaoEstado({ doc, lines, full }: { doc: DeliveryDoc; li
     <div className={`space-y-2 rounded-2xl p-4 text-base ${error ? "bg-red-50 text-red-800" : current == null ? "bg-amber-50 text-amber-900" : hecho ? "bg-emerald-50 text-emerald-900" : "bg-white text-slate-700 ring-1 ring-slate-200"}`}>
       {error && (
         <div className="font-semibold">
-          {t("No se pudo actualizar Bohao")}
-          {(job?.result?.error || job?.result?.text) && <span className="block font-normal">{job.result.error || job.result.text}</span>}
+          <span className="block text-lg font-bold">{t("No se pudo actualizar Bohao")}</span>
+          {(job?.result?.error || job?.result?.text) && <span className="block">{job.result.error || job.result.text}</span>}
         </div>
       )}
       {choosing && (
