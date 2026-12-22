@@ -39,6 +39,7 @@ const ZH: Record<string, string> = {
   "Actualizado en Bohao": "已更新到博浩",
   "No se pudo actualizar Bohao": "无法更新博浩",
   "Actualizando Bohao…": "正在更新博浩…",
+  "Este albarán es anterior al envío automático: a Bohao solo van los productos que confirmes con precio de venta. El stock no se suma.": "这张送货单早于自动发送：只有填了售价并确认的商品才会进博浩，不会加库存。",
   "Reintentar": "重试",
   "Hecho en Bohao": "已在博浩完成",
   "Aprobado: esperando al agente": "已批准：等待程序执行",
