@@ -65,6 +65,7 @@ vi.mock("./cloud", () => ({ getClient: () => fakeClient, isReady: () => true, ge
 
 const { db, saveDocument, deleteDocument, checkLine, updateDocument, replaceCatalog, updatePricing } = await import("./db");
 const { syncNow, ensureAccount } = await import("./sync");
+const { createSupplier, forgetSupplier, listSuppliers } = await import("./suppliers");
 
 /** Simula "otro móvil": borra la base de datos local */
 async function otherPhone() {
@@ -258,6 +259,70 @@ describe("catálogo mantenido por el agente de Bohao", () => {
     agent([], 2, ["B"]);
     await syncNow();
     expect((await db.catalog.toArray()).map((p) => p.key).sort()).toEqual(["A", "C"]);
+  });
+});
+
+describe("proveedores de Bohao", () => {
+  beforeEach(async () => {
+    for (const k of Object.keys(tables)) delete tables[k];
+    await otherPhone();
+    currentUser = "user-a";
+  });
+
+  /** Lo que hace el agente: sube la lista entera cada 10 minutos */
+  const agent = (...list: Row[]) => {
+    const updated_at = new Date((clock += 1000)).toISOString();
+    T("meta").set("bohao_proveedores", { key: "bohao_proveedores", value: { list, updatedAt: updated_at }, updated_at });
+  };
+  const prov = (id: number, name: string, extra: Row = {}) => ({ id, name, nameCn: "", cif: "", blocked: false, ...extra });
+  const names = async () => (await listSuppliers()).map((s) => s.name).sort();
+
+  it("salen solos, enlazados, y los nuevos de Bohao aparecen después", async () => {
+    agent(prov(9, "ALJUAN, S.L."), prov(3, "", { nameCn: "丽丽" }), prov(4, "BLOQUEADO", { blocked: true }));
+    await syncNow();
+    expect(await names()).toEqual(["ALJUAN, S.L.", "丽丽"]);
+    expect((await listSuppliers()).find((s) => s.name === "丽丽")?.bohaoId).toBe(3);
+
+    agent(prov(9, "ALJUAN, S.L."), prov(148, "NUEVO \r\nS.L"));
+    await syncNow();
+    expect(await names()).toEqual(["ALJUAN, S.L.", "NUEVO S.L", "丽丽"]);
+    await syncNow(); // se suben para los demás móviles
+    expect(T("meta").get("mapping:p:nuevo")).toMatchObject({ value: { mapping: { bohaoId: 148 } } });
+  });
+
+  it("no repite ni toca los que ya están, aunque tengan otro nombre", async () => {
+    const m = { sheet: "A", headerRow: 0, columns: { ean: 0 }, pricesWithIva: true, ivaRate: 10 };
+    await createSupplier("Aljuan", m);
+    await createSupplier("Las velas", { ...m, bohaoId: 1 });
+    agent(prov(9, "ALJUAN, S.L."), prov(1, "VELAS MARTINEZ MORALES S.L."));
+    await syncNow();
+    expect(await names()).toEqual(["Aljuan", "Las velas"]);
+    expect((await db.mappings.get("p:aljuan"))?.mapping).toEqual(m);
+  });
+
+  it("en un móvil nuevo respeta lo que ya guardó la tienda", async () => {
+    const m = { sheet: "A", headerRow: 0, columns: { ean: 0 }, pricesWithIva: true, ivaRate: 10 };
+    await createSupplier("Aljuan", m);
+    await syncNow();
+    agent(prov(9, "ALJUAN, S.L."));
+    await otherPhone();
+    await syncNow();
+    await syncNow();
+    expect(T("meta").get("mapping:p:aljuan")).toMatchObject({ value: { supplier: "Aljuan", mapping: m } });
+    expect(await names()).toEqual(["Aljuan"]);
+  });
+
+  it("uno quitado a mano no vuelve", async () => {
+    agent(prov(9, "ALJUAN, S.L."));
+    await syncNow();
+    await forgetSupplier((await listSuppliers())[0]);
+    await syncNow();
+    agent(prov(9, "ALJUAN, S.L."));
+    await syncNow();
+    expect(await names()).toEqual([]);
+    await otherPhone();
+    await syncNow();
+    expect(await names()).toEqual([]);
   });
 });
 
