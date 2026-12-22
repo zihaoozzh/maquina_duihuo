@@ -185,6 +185,14 @@ export async function enqueuePriceChange(docId: string, job: BohaoPriceJob): Pro
   if (error) throw error;
 }
 
+/** Líneas de un albarán cuyo precio de compra ya se dejó en la cola (al crear el producto o como cambio de precio). */
+export async function lineasConPrecioEnviado(docId: string): Promise<Set<string>> {
+  const { data, error } = await client().from("bohao_queue").select("options").eq("doc_id", docId).in("options->>kind", ["precio", "producto"]);
+  if (error) throw error;
+  const jobs = (data as { options: { line_id?: string; unit?: number | null } }[] | null) ?? [];
+  return new Set(jobs.flatMap((j) => (j.options.unit != null && j.options.line_id ? [j.options.line_id] : [])));
+}
+
 /** Pide al agente cambiar el proveedor de un albarán que ya está escrito en Bohao. */
 export async function enqueueSupplierChange(docId: string, supplierId: number): Promise<void> {
   const { error } = await client().from("bohao_queue").insert({ doc_id: docId, status: "pendiente", options: { kind: "cambiar_proveedor", supplier_id: supplierId } });
