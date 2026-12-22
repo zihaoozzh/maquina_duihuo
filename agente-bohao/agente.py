@@ -109,8 +109,14 @@ def buscar_proveedor(cur, nombre):
 IVA = D("0.21")
 
 
-def coste_neto(l, con_iva=False, iva=None):
-    """Coste unitario sin IVA. El precio de la linea ya viene con el ajuste de descuento del albaran."""
+def coste_compra(l):
+    """Precio de compra que se guarda en Bohao: el precio unitario del albaran TAL CUAL, el mismo que la app ensena al
+    escanear. Nunca se le resta el descuento ni se le suma o quita IVA, lleve o no IVA el albaran."""
+    return redondea(dec(l.get("price"), D(0)))
+
+
+def coste_sin_iva(l, con_iva=False, iva=None):
+    """Precio unitario sin IVA. Solo es la base del PVP con margen; a Bohao nunca se manda como precio de compra."""
     precio = dec(l.get("price"), D(0))
     tasa = IVA if iva is None else dec(iva, D(21)) / D(100)
     return redondea(precio / (D(1) + tasa) if con_iva else precio)
@@ -124,7 +130,7 @@ def pvp_propuesto(l, opciones, existente=False):
         return redondea(explicito, 2), "indicado en la web"
     m = dec(opciones.get("margin_pct"))
     if m and m > 0 and (not existente or opciones.get("margin_existing")):
-        coste = coste_neto(l, bool(opciones.get("prices_with_iva")), opciones.get("iva_rate"))
+        coste = coste_sin_iva(l, bool(opciones.get("prices_with_iva")), opciones.get("iva_rate"))
         return redondea(coste * (D(1) + m / D(100)) * (D(1) + (IVA if opciones.get("iva_rate") is None else dec(opciones.get("iva_rate")) / D(100))), 2), "coste + %s%% + IVA" % m
     return None, "sin PVP"
 
@@ -190,7 +196,7 @@ def simular(con, albaran):
             art, como = buscar_articulo(cur, l.get("ean") or "", l.get("ref") or "")
             if not art and l.get("ref"):
                 art, como = buscar_articulo(cur, l.get("ref"))
-            coste = coste_neto(l, bool(opciones.get("prices_with_iva")), opciones.get("iva_rate"))
+            coste = coste_compra(l)
             pvp, origen_pvp = pvp_propuesto(l, opciones, existente=bool(art))
             if art:
                 existentes += 1

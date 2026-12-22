@@ -14,8 +14,9 @@ export interface BohaoOptions {
   update_prices: boolean;
   /** Margen en % sobre el coste sin IVA (100 = el doble), solo para productos nuevos sin PVP propio. El PVP lleva IVA. */
   margin_pct: number | null;
-  /** Los precios del albarán ya llevan IVA */
-  prices_with_iva: boolean;
+  /** Siempre false: con true, el agente de la caja quita el IVA al precio de compra, y a Bohao tiene que llegar el que
+   *  la app enseña al escanear (unitPrice), lleve o no IVA el albarán */
+  prices_with_iva: false;
   /** Tipo de IVA del albarán en % (0 = sin IVA) */
   iva_rate: number;
   /** Precio unitario de cada línea según los ajustes del albarán (descuento aplicado o no); id de línea → precio */
@@ -38,22 +39,6 @@ export interface BohaoJob {
   created_at: string;
   updated_at: string;
 }
-
-const MARGIN_KEY = "bohao-margin";
-export const loadMargin = (): string => {
-  try {
-    return localStorage.getItem(MARGIN_KEY) ?? "";
-  } catch {
-    return "";
-  }
-};
-export const saveMargin = (v: string) => {
-  try {
-    localStorage.setItem(MARGIN_KEY, v);
-  } catch {
-    /* ignorar */
-  }
-};
 
 /** Coste unitario sin IVA a partir del precio unitario del albarán (ya con el ajuste de descuento). */
 export function costNoIva(price: number | null, pricesWithIva: boolean, ivaRate = 21): number | null {
@@ -152,7 +137,8 @@ export interface BohaoProductJob {
   description: string;
   /** Precio unitario del albarán según sus ajustes (descuento aplicado o no) */
   unit: number | null;
-  prices_with_iva: boolean;
+  /** Siempre false (ver BohaoOptions) */
+  prices_with_iva: false;
   iva_rate: number;
   margin_pct: number | null;
   supplier_id: number | null;
@@ -174,7 +160,8 @@ export interface BohaoPriceJob {
   ref: string;
   /** 单价: precio de lista, sin descuento (solo si ha cambiado el precio de compra) */
   unit?: number;
-  prices_with_iva: boolean;
+  /** Siempre false (ver BohaoOptions) */
+  prices_with_iva: false;
   iva_rate: number;
   /** PVP con IVA (solo si ha cambiado el precio de venta) */
   pvp?: number;

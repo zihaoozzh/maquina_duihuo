@@ -25,6 +25,7 @@ from catalogo import ESTADO_POR_DEFECTO, Supabase, leer_clave_valor, subir, subi
 SUPABASE_POR_DEFECTO = r"D:\duihuo_agente\supabase.txt"
 LOG_POR_DEFECTO = r"D:\duihuo_agente\servicio_log.txt"
 MAX_LOG = 1024 * 1024
+VERSION = "2026-12-22 precio exacto"  # sale en el log al arrancar: sirve para saber si la caja tiene los archivos nuevos
 
 
 def log_a(ruta):
@@ -221,7 +222,7 @@ def main():
     ap.add_argument("--catalogo-cada", type=int, default=60, help="segundos entre subidas del catalogo (0 = nunca); solo se suben los cambios")
     a = ap.parse_args()
     log = log_a(a.log)
-    log("Agente iniciado (%s)" % ("ESCRITURA ACTIVADA" if escritura_activada(a.flag) else "solo lectura en Bohao"))
+    log("Agente iniciado, version %s (%s)" % (VERSION, "ESCRITURA ACTIVADA" if escritura_activada(a.flag) else "solo lectura en Bohao"))
     sb = Supabase(leer_clave_valor(a.supabase))
     ultimo_login = ultimo_catalogo = ultimo_prov = 0.0
     while True:

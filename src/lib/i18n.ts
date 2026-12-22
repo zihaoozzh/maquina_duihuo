@@ -145,6 +145,7 @@ const ZH: Record<string, string> = {
   "Sumando los productos": "商品相加",
   "Mira si falta algún producto o hay algún precio mal.": "看看是不是少了商品，或者价格不对。",
   "Nuevo albarán": "新送货单",
+  "Versión de la app": "应用版本",
   "¿Los precios de este albarán ya llevan IVA?": "这张送货单的价格已经含税了吗？",
   "El albarán no trae totales para comprobarlo. Solo te lo pregunto esta vez: se recuerda para este proveedor.": "送货单没有合计，无法核对。只问这一次：会为这个供应商记住。",
   "No, sin IVA": "不，不含税",

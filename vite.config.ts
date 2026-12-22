@@ -8,6 +8,12 @@ const base = process.env.BASE_PATH ?? "/maquina_duihuo/";
 
 export default defineConfig({
   base,
+  // Fecha de esta versión (hora de España): se ve en Ajustes para saber si el móvil está al día
+  define: {
+    __VERSION_APP__: JSON.stringify(
+      new Date().toLocaleString("es-ES", { timeZone: "Europe/Madrid", day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }),
+    ),
+  },
   plugins: [
     react(),
     tailwindcss(),
