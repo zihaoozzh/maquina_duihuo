@@ -26,13 +26,23 @@ export function readStoredSession(raw: string | null): StoredSession | null {
   return null;
 }
 
+export const WRONG_LOGIN = "Email o contraseña incorrectos";
+
+/** Lo que falta por escribir antes de intentar entrar (null = todo escrito) */
+export function loginFieldError(email: string, password: string): { field: "email" | "password"; message: string } | null {
+  if (!email.trim()) return { field: "email", message: "Escribe tu email" };
+  if (!email.includes("@")) return { field: "email", message: "Al email le falta la @" };
+  if (!password) return { field: "password", message: "Escribe la contraseña" };
+  return null;
+}
+
 /** Texto (en español sencillo) para un error al iniciar sesión */
 export function loginErrorMessage(err: unknown, online: boolean): string {
   const message = err instanceof Error ? err.message : String(err ?? "");
   const name = err instanceof Error ? err.name : "";
   if (!online || /failed to fetch|networkerror|load failed|network request failed/i.test(message) || name === "AuthRetryableFetchError")
     return "Sin conexión: para entrar la primera vez hace falta internet";
-  if (/invalid login credentials|invalid_credentials|email not confirmed/i.test(message)) return "Email o contraseña incorrectos";
+  if (/invalid login credentials|invalid_credentials|email not confirmed/i.test(message)) return WRONG_LOGIN;
   if (/rate limit|too many/i.test(message)) return "Demasiados intentos. Espera un minuto y vuelve a probar";
   return "No se ha podido entrar. Inténtalo de nuevo";
 }

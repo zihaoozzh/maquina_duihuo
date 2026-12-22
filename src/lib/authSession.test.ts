@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { loginErrorMessage, readStoredSession } from "./authSession";
+import { loginErrorMessage, loginFieldError, readStoredSession } from "./authSession";
 
 describe("sesión guardada", () => {
   const ok = { access_token: "a", refresh_token: "r", user: { id: "u1", email: "t@x.es" } };
@@ -12,6 +12,17 @@ describe("sesión guardada", () => {
     expect(readStoredSession("")).toBeNull();
     expect(readStoredSession("{no es json")).toBeNull();
     expect(readStoredSession(JSON.stringify({ access_token: "a", refresh_token: "r" }))).toBeNull();
+  });
+});
+
+describe("antes de entrar", () => {
+  it("dice qué casilla falta, de arriba abajo", () => {
+    expect(loginFieldError("  ", "")).toEqual({ field: "email", message: "Escribe tu email" });
+    expect(loginFieldError("tienda.es", "x")).toEqual({ field: "email", message: "Al email le falta la @" });
+    expect(loginFieldError("t@x.es", "")).toEqual({ field: "password", message: "Escribe la contraseña" });
+  });
+  it("con todo escrito no avisa de nada", () => {
+    expect(loginFieldError(" t@x.es ", "x")).toBeNull();
   });
 });
 
