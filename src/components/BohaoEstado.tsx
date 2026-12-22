@@ -9,8 +9,11 @@ import { supplierKey } from "../lib/excelMapping";
 import { useCloud } from "../lib/cloud";
 import { t } from "../lib/i18n";
 
-/** Proveedor de Bohao del albarán (se puede cambiar) y una línea con el estado del envío automático. */
-export default function BohaoEstado({ doc, lines }: { doc: DeliveryDoc; lines: DocLine[] }) {
+/**
+ * Envío automático a Bohao. En la pantalla del albarán solo sale una línea con cómo va; pide algo únicamente si
+ * no se sabe qué proveedor es en la caja o si ha fallado. `full`: para «Más opciones», con el proveedor siempre a la vista.
+ */
+export default function BohaoEstado({ doc, lines, full }: { doc: DeliveryDoc; lines: DocLine[]; full?: boolean }) {
   const { session } = useCloud();
   const [job, setJob] = useState<BohaoJob | null>(null);
   const [list, setList] = useState<BohaoSupplier[]>([]);
@@ -32,9 +35,9 @@ export default function BohaoEstado({ doc, lines }: { doc: DeliveryDoc; lines: D
     void loadBohaoSuppliers().then(setList).catch(() => {});
   }, []);
 
-  if (!session || list.length === 0) return null;
+  if (!session || list.length === 0 || mine === undefined) return null;
 
-  const link = (mine ?? []).find((s) => supplierKey(s.name) === supplierKey(doc.supplier))?.bohaoId ?? null;
+  const link = mine.find((s) => supplierKey(s.name) === supplierKey(doc.supplier))?.bohaoId ?? null;
   const current = doc.bohaoId ?? link ?? bestBohaoSupplier(doc.supplier, list)?.id ?? null;
   const hecho = job?.status === "hecho";
   const error = job?.status === "error";
@@ -64,25 +67,30 @@ export default function BohaoEstado({ doc, lines }: { doc: DeliveryDoc; lines: D
   }
 
   const listo = esAlbaranNuevo(doc) && lines.length > 0 && lines.every((l) => l.checkedAt);
+  const ask = full || current == null || error;
+  if (!ask && !job && !listo) return null;
   return (
-    <div className={`space-y-2 rounded-2xl p-3 text-sm ${error ? "bg-red-50 text-red-700" : hecho ? "bg-green-50 text-green-800" : "bg-slate-50 text-slate-600"}`}>
-      <label className="block">
-        <span className="font-semibold">{t("Proveedor en Bohao")}</span>
-        <select className="input mt-1" disabled={busy} value={current ?? ""} onChange={(e) => e.target.value && void elegir(Number(e.target.value))}>
-          <option value="">{t("Elige el proveedor de Bohao")}</option>
-          {list.map((p) => (
-            <option key={p.id} value={p.id}>{p.id} · {p.name || p.nameCn}</option>
-          ))}
-        </select>
-      </label>
-      {job ? (
-        <div className="font-semibold">{hecho ? `✓ ${t("Actualizado en Bohao")}` : error ? `⚠ ${t("No se pudo actualizar Bohao")}` : t("Actualizando Bohao…")}</div>
-      ) : listo ? (
-        <div className="font-semibold">{t("Actualizando Bohao…")}</div>
-      ) : null}
-      {error && (job?.result?.error || job?.result?.text) && <div>{job.result.error || job.result.text}</div>}
+    <div className={`space-y-2 rounded-2xl p-4 text-base ${error ? "bg-red-50 text-red-800" : current == null ? "bg-amber-50 text-amber-900" : hecho ? "bg-emerald-50 text-emerald-900" : "bg-white text-slate-700 ring-1 ring-slate-200"}`}>
+      {error && (
+        <div className="font-semibold">
+          {t("No se pudo actualizar Bohao")}
+          {(job?.result?.error || job?.result?.text) && <span className="block font-normal">{job.result.error || job.result.text}</span>}
+        </div>
+      )}
+      {ask && (
+        <label className="block">
+          <span className="font-semibold">{current == null ? t("¿Qué proveedor es en Bohao?") : t("Proveedor en Bohao")}</span>
+          <select className="input mt-1 text-slate-900" disabled={busy} value={current ?? ""} onChange={(e) => e.target.value && void elegir(Number(e.target.value))}>
+            <option value="">{t("Elige el proveedor de Bohao")}</option>
+            {list.map((p) => (
+              <option key={p.id} value={p.id}>{p.id} · {p.name || p.nameCn}</option>
+            ))}
+          </select>
+        </label>
+      )}
+      {!error && (job || listo) && <div className="font-semibold">{hecho ? `✓ ${t("Actualizado en Bohao")}` : t("Actualizando Bohao…")}</div>}
       {error && current != null && (
-        <button type="button" className="btn-secondary" disabled={busy} onClick={() => { setBusy(true); void reintentarEnvio(doc, lines).finally(() => setBusy(false)); }}>
+        <button type="button" className="btn-secondary w-full" disabled={busy} onClick={() => { setBusy(true); void reintentarEnvio(doc, lines).finally(() => setBusy(false)); }}>
           {t("Reintentar")}
         </button>
       )}

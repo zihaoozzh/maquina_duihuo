@@ -69,7 +69,7 @@ export default function AdminDevices() {
                 </div>
                 <p className="text-base font-bold">{t("Lo que incluye la suscripción de esta tienda")}</p>
                 <div className="flex flex-wrap items-center gap-2 text-sm">
-                  <span className="text-slate-600">{t("Dispositivos permitidos")}</span>
+                  <span className="w-full text-slate-600">{t("Dispositivos permitidos")}</span>
                   <button type="button" className="btn-secondary px-4" aria-label="−" disabled={limit <= 0} onClick={() => setDraft({ ...draft, [a.userId]: limit - 1 })}>
                     −
                   </button>
@@ -110,7 +110,7 @@ export default function AdminDevices() {
                     </div>
                     {a.photoAi.enabled && (
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-violet-800">{t("Lecturas al mes")}</span>
+                        <span className="w-full text-violet-800">{t("Lecturas al mes")}</span>
                         <button type="button" className="btn-secondary px-4" aria-label="−50" disabled={aiLimit <= 0} onClick={() => setDraftAi({ ...draftAi, [a.userId]: Math.max(0, aiLimit - 50) })}>
                           −
                         </button>
@@ -156,15 +156,15 @@ export default function AdminDevices() {
                         </span>
                         {confirm === d.id ? (
                           <span className="flex shrink-0 gap-1">
-                            <button type="button" className="min-h-11 px-3 font-semibold text-red-700" onClick={() => void run(() => removeDevice(d.id)).then(() => setConfirm(null))}>
+                            <button type="button" className="min-h-12 px-3 font-semibold text-red-700" onClick={() => void run(() => removeDevice(d.id)).then(() => setConfirm(null))}>
                               {t("Sí, quitar")}
                             </button>
-                            <button type="button" className="min-h-11 px-3 text-slate-600" onClick={() => setConfirm(null)}>
+                            <button type="button" className="min-h-12 px-3 text-slate-600" onClick={() => setConfirm(null)}>
                               {t("Cancelar")}
                             </button>
                           </span>
                         ) : (
-                          <button type="button" className="min-h-11 shrink-0 px-3 font-semibold text-[var(--brand)]" onClick={() => setConfirm(d.id)}>
+                          <button type="button" className="min-h-12 shrink-0 px-3 font-semibold text-[var(--brand)]" onClick={() => setConfirm(d.id)}>
                             {t("Quitar")}
                           </button>
                         )}

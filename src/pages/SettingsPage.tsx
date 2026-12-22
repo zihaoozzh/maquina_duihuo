@@ -5,6 +5,9 @@ import { getLang, setLang, t } from "../lib/i18n";
 import { exportAllToExcel } from "../lib/export";
 import Row, { Group } from "../components/Row";
 import PageTitle from "../components/PageTitle";
+import MoreOptions from "../components/MoreOptions";
+import { Link } from "react-router-dom";
+import { setWorkerName, useWorkerName } from "../lib/worker";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "../lib/db";
 import { isAdmin } from "../lib/sharedFormats";
@@ -20,6 +23,11 @@ export default function SettingsPage() {
     async () => (await db.docs.where("dirty").equals(1).count()) + (await db.lines.where("dirty").equals(1).count()) + (await db.tombstones.count()),
     [],
   );
+  // El catálogo llega solo desde Bohao; importarlo a mano solo hace falta si aún no hay ninguno (o en administración)
+  const hasCatalog = (useLiveQuery(() => db.catalog.count(), []) ?? 1) > 0;
+  const worker = useWorkerName();
+  const [name, setName] = useState(worker);
+  const [nameSaved, setNameSaved] = useState(false);
   const [admin, setAdmin] = useState(false);
   useEffect(() => {
     let alive = true;
@@ -41,9 +49,9 @@ export default function SettingsPage() {
             对货
           </div>
           <div className="min-w-0">
-            <p className="text-[15px] text-slate-600">{t("Conectado como")}</p>
+            <p className="text-base text-slate-600">{t("Conectado como")}</p>
             <p className="break-all text-lg font-bold text-slate-900">{session.user.email}</p>
-            <p className={`text-[15px] font-semibold ${sync.status === "error" ? "text-red-700" : "text-slate-600"}`}>{status}</p>
+            <p className={`text-base font-semibold ${sync.status === "error" ? "text-red-700" : "text-slate-600"}`}>{status}</p>
           </div>
         </div>
       )}
@@ -51,11 +59,32 @@ export default function SettingsPage() {
 
       <Group>
         <Row icon="truck" title={t("Mis proveedores")} to="/mis-proveedores" />
-        <Row icon="box" title={t("Productos de la tienda")} to="/productos" />
-        <Row
-          icon="download"
-          title={t("Copia de seguridad")}
-          subtitle={t("Descargar copia (Excel)")}
+        <Row icon="globe" title={t("Idioma")} value={lang === "es" ? "Español" : "中文"} onClick={() => setLang(lang === "es" ? "zh" : "es")} />
+        {admin && <Row icon="shield" title={t("Administración")} to="/admin" />}
+      </Group>
+
+      <MoreOptions>
+        <form
+          className="space-y-1"
+          onSubmit={(e) => {
+            e.preventDefault();
+            setWorkerName(name);
+            setNameSaved(true);
+          }}
+        >
+          <label className="label" htmlFor="tu-nombre">
+            {t("Tu nombre (para saber quién comprueba)")}
+          </label>
+          <div className="flex gap-2">
+            <input id="tu-nombre" className="input" value={name} onChange={(e) => { setName(e.target.value); setNameSaved(false); }} />
+            <button type="submit" className="btn-secondary shrink-0">
+              {nameSaved ? t("Guardado") : t("Guardar")}
+            </button>
+          </div>
+        </form>
+        <button
+          type="button"
+          className="btn-secondary w-full"
           disabled={busy}
           onClick={async () => {
             setBusy(true);
@@ -69,44 +98,32 @@ export default function SettingsPage() {
               setBusy(false);
             }
           }}
-        />
-        {admin && <Row icon="shield" title={t("Administración")} subtitle={t("Catálogo común de proveedores, cuentas y dispositivos")} to="/admin" />}
-      </Group>
-
-      <Group>
-        <Row icon="globe" title={t("Idioma")} value={lang === "es" ? "Español" : "中文"} onClick={() => setLang(lang === "es" ? "zh" : "es")} />
-      </Group>
-
-      {session && (
-        <details className="rounded-2xl border border-slate-200 bg-white">
-          <summary className="min-h-11 cursor-pointer list-none px-4 py-3 text-base font-semibold text-slate-700 [&::-webkit-details-marker]:hidden">{t("Detalles de la conexión")} ▾</summary>
-          <div className="space-y-3 px-4 pb-4">
-            <p className="text-[15px] text-slate-600">
-              {t("Este dispositivo")}: <b>{deviceName()}</b>
-              {device.limit != null && (
-                <>
-                  {" "}
-                  · {t("Dispositivos incluidos en esta cuenta")}: <b>{device.limit}</b>
-                </>
-              )}
-            </p>
-            <p className="text-[15px]">
-              {t("Sincronización")}:{" "}
-              <b className={sync.status === "error" ? "text-red-700" : ""}>
-                {sync.status === "syncing" ? t("sincronizando…") : sync.status === "error" ? `${t("error")}: ${t(sync.error)}` : sync.lastSync ? new Date(sync.lastSync).toLocaleTimeString() : "—"}
-              </b>
-            </p>
-            {(pending ?? 0) > 0 && (
-              <p className="rounded-2xl bg-amber-50 px-3 py-2 text-[15px] font-semibold text-amber-900">
-                {t("Cambios sin subir")}: {pending}
-              </p>
-            )}
-            <button type="button" className="btn-secondary w-full" onClick={() => syncNow()}>
-              {t("Sincronizar ahora")}
-            </button>
-          </div>
-        </details>
-      )}
+        >
+          {t("Descargar copia (Excel)")}
+        </button>
+        {!hasCatalog && !admin && (
+          <Link to="/productos" className="btn-secondary w-full">
+            {t("Productos de la tienda")}
+          </Link>
+        )}
+        <button type="button" className="btn-secondary w-full" onClick={() => syncNow()}>
+          {t("Sincronizar ahora")}
+        </button>
+        <p className="text-base text-slate-600">
+          {t("Este dispositivo")}: <b>{deviceName()}</b>
+          <span className="block">
+            {t("Sincronización")}:{" "}
+            <b className={sync.status === "error" ? "text-red-700" : ""}>
+              {sync.status === "syncing" ? t("sincronizando…") : sync.status === "error" ? `${t("error")}: ${t(sync.error)}` : sync.lastSync ? new Date(sync.lastSync).toLocaleTimeString() : "—"}
+            </b>
+          </span>
+          {(pending ?? 0) > 0 && (
+            <span className="block font-semibold text-amber-900">
+              {t("Cambios sin subir")}: {pending}
+            </span>
+          )}
+        </p>
+      </MoreOptions>
 
       {session && (
         <button

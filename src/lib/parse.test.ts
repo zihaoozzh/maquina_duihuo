@@ -254,6 +254,11 @@ describe("proveedor", () => {
   it("quita la etiqueta «Proveedor:» del nombre", () => {
     expect(findSupplier([[{ text: "Proveedor: Distribuciones Ejemplo S.L.", x0: 0, x1: 1 }]])).toBe("Distribuciones Ejemplo S.L.");
   });
+
+  it("la cabecera de la tabla no es un proveedor", () => {
+    const row = (...texts: string[]) => texts.map((text, i) => ({ text, x0: i * 10, x1: i * 10 + 8 }));
+    expect(findSupplier([row("Código de barras", "Descripción", "Cantidad", "Precio"), row("8426013102999", "BIKINI", "1", "1,00")])).toBe("");
+  });
 });
 
 describe("PDF con varios albaranes seguidos (ONE PLUS: Referencia / Código+descripción / Pre.Uni.)", () => {

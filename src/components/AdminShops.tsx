@@ -120,35 +120,35 @@ export default function AdminShops() {
                   >
                     {t("Guardar")}
                   </button>
-                  <button type="button" className="min-h-11 shrink-0 px-2 text-slate-600" onClick={() => setEditing(null)}>
+                  <button type="button" className="min-h-12 shrink-0 px-2 text-slate-600" onClick={() => setEditing(null)}>
                     {t("Cancelar")}
                   </button>
                 </div>
               ) : (
                 <div className="flex flex-wrap gap-x-2 gap-y-1 text-base font-semibold text-[var(--brand)]">
-                  <button type="button" className="min-h-11 px-2" onClick={() => setEditing({ id: s.userId, kind: "name", value: s.name })}>
+                  <button type="button" className="min-h-12 px-2" onClick={() => setEditing({ id: s.userId, kind: "name", value: s.name })}>
                     {t("Cambiar nombre")}
                   </button>
-                  <button type="button" className="min-h-11 px-2" onClick={() => setEditing({ id: s.userId, kind: "password", value: "" })}>
+                  <button type="button" className="min-h-12 px-2" onClick={() => setEditing({ id: s.userId, kind: "password", value: "" })}>
                     {t("Cambiar contraseña")}
                   </button>
                   {s.active ? (
                     confirmOff === s.userId ? (
                       <span className="flex gap-2">
-                        <button type="button" className="min-h-11 px-2 text-red-700" onClick={() => void run(() => setShopActive(s.userId, false)).then(() => setConfirmOff(null))}>
+                        <button type="button" className="min-h-12 px-2 text-red-700" onClick={() => void run(() => setShopActive(s.userId, false)).then(() => setConfirmOff(null))}>
                           {t("Sí, desactivar")}
                         </button>
-                        <button type="button" className="min-h-11 px-2 text-slate-600" onClick={() => setConfirmOff(null)}>
+                        <button type="button" className="min-h-12 px-2 text-slate-600" onClick={() => setConfirmOff(null)}>
                           {t("Cancelar")}
                         </button>
                       </span>
                     ) : (
-                      <button type="button" className="min-h-11 px-2 text-red-700" onClick={() => setConfirmOff(s.userId)}>
+                      <button type="button" className="min-h-12 px-2 text-red-700" onClick={() => setConfirmOff(s.userId)}>
                         {t("Desactivar")}
                       </button>
                     )
                   ) : (
-                    <button type="button" className="min-h-11 px-2" onClick={() => void run(() => setShopActive(s.userId, true))}>
+                    <button type="button" className="min-h-12 px-2" onClick={() => void run(() => setShopActive(s.userId, true))}>
                       {t("Reactivar")}
                     </button>
                   )}

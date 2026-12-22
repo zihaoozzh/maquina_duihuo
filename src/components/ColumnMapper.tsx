@@ -68,6 +68,9 @@ const IVA_REASON: Record<string, string> = {
   ia_sin: "La IA ha leído en el documento que los precios no llevan IVA.",
 };
 
+/** Pregunta de IVA pendiente: no hay totales para saberlo («ask») o contradicen lo recordado («si» = sumarlo, «no» = ya lo llevan) */
+export type IvaQuestion = "ask" | "si" | "no";
+
 export interface MapperMeta {
   supplier: string;
   number: string;
@@ -105,6 +108,7 @@ interface Props {
     mapping: ExcelMapping,
     lines: ParsedLine[],
     meta: MapperMeta,
+    question?: IvaQuestion,
   ) => void;
   /** Si todo cuadra («Listo»), pasa solo a la pantalla de revisión común (la misma que PDF y fotos) sin mostrar esta tarjeta */
   autoReview?: boolean;
@@ -220,14 +224,15 @@ export default function ColumnMapper({
     (mapping.columns.price != null || mapping.columns.total != null);
   const matches = check?.kind === "final" || check?.kind === "base";
 
+  const question: IvaQuestion | undefined = askIva ? "ask" : ivaConflict;
   // Excel que se lee bien: mismo resultado que un PDF o una foto (pantalla de revisión común)
   const needsSupplier = !!requireSupplier && !meta.supplier.trim();
-  const skip = !!autoReview && !!onReview && ok && !needsHelp && !needsIvaHelp && !needsSupplier && lines.length > 0;
+  const skip = !!autoReview && !!onReview && ok && !needsHelp && lines.length > 0;
   const reviewed = useRef(false);
   useEffect(() => {
     if (!skip || reviewed.current) return;
     reviewed.current = true;
-    onReview?.(final, lines, meta);
+    onReview?.(final, lines, meta, question);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [skip]);
   if (skip) return null;
@@ -368,19 +373,19 @@ export default function ColumnMapper({
 
         <div className="grid grid-cols-3 gap-2 text-center">
           <div className="rounded-2xl bg-slate-50 p-2">
-            <div className="text-[11px] font-medium text-slate-500">
+            <div className="text-sm font-medium text-slate-500">
               {t("productos")}
             </div>
             <div className="text-lg font-bold">{lines.length}</div>
           </div>
           <div className="rounded-2xl bg-slate-50 p-2">
-            <div className="text-[11px] font-medium text-slate-500">
+            <div className="text-sm font-medium text-slate-500">
               {t("Total")}
             </div>
             <div className="text-lg font-bold">{formatEur(total)}</div>
           </div>
           <div className="rounded-2xl bg-blue-50 p-2">
-            <div className="text-[11px] font-medium text-blue-700/70">
+            <div className="text-sm font-medium text-blue-700/70">
               {t("Con IVA")}
             </div>
             <div className="text-lg font-bold text-[var(--brand)]">
@@ -571,7 +576,7 @@ export default function ColumnMapper({
                 <button
                   key={r}
                   type="button"
-                  className={`h-11 flex-1 rounded-2xl text-base font-bold ring-1 transition ${mapping.ivaRate === r ? "bg-[var(--brand)] text-white ring-[var(--brand)]" : "bg-white text-slate-700 ring-slate-200"}`}
+                  className={`h-12 flex-1 rounded-2xl text-base font-bold ring-1 transition ${mapping.ivaRate === r ? "bg-[var(--brand)] text-white ring-[var(--brand)]" : "bg-white text-slate-700 ring-slate-200"}`}
                   onClick={() => set({ ivaRate: r })}
                 >
                   {r}%
@@ -838,7 +843,7 @@ export default function ColumnMapper({
             type="button"
             className="px-2 py-2 text-[var(--brand)]"
             disabled={!lines.length}
-            onClick={() => onReview(final, lines, meta)}
+            onClick={() => onReview(final, lines, meta, question)}
           >
             <Icon name="edit" className="mr-1 inline h-4 w-4" />
             {t("Revisar línea a línea")}

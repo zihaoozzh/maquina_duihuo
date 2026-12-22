@@ -5,8 +5,7 @@ import Icon, { type IconName } from "./Icon";
 
 const NAV: { to: string; label: string; icon: IconName }[] = [
   { to: "/", label: "Inicio", icon: "home" },
-  { to: "/escanear", label: "Escanear", icon: "scan" },
-  { to: "/subir", label: "Subir", icon: "upload" },
+  { to: "/escanear", label: "Ver precio", icon: "scan" },
   { to: "/albaranes", label: "Albaranes", icon: "file" },
   { to: "/ajustes", label: "Ajustes", icon: "settings" },
 ];
@@ -18,8 +17,8 @@ function titleFor(pathname: string): string {
   if (pathname === "/") return "对货";
   if (pathname.startsWith("/albaranes/")) return t("Albarán");
   const map: [string, string][] = [
-    ["/escanear", "Escanear"],
-    ["/subir", "Subir albarán"],
+    ["/escanear", "Ver precio"],
+    ["/subir", "Nuevo albarán"],
     ["/fotos", "Foto de albarán"],
     ["/albaranes", "Albaranes"],
     ["/ajustes", "Ajustes"],
@@ -43,7 +42,7 @@ export default function Layout({ children }: { children: ReactNode }) {
         {showBack ? (
           <button
             type="button"
-            className="grid h-11 w-11 place-items-center text-blue-900"
+            className="grid h-12 w-12 place-items-center text-blue-900"
             onClick={() => (window.history.state?.idx > 0 ? navigate(-1) : navigate("/"))}
             aria-label={t("Volver")}
           >
@@ -57,9 +56,9 @@ export default function Layout({ children }: { children: ReactNode }) {
       </header>
       <main className="flex-1 px-4 pt-4 pb-[calc(var(--nav-h)+1.5rem)]">{children}</main>
       <nav className="fixed inset-x-0 bottom-0 z-20 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)]">
-        <div className="mx-auto grid max-w-3xl grid-cols-5">
+        <div className="mx-auto grid max-w-3xl grid-cols-4">
           {NAV.map((n) => {
-            const active = n.to === "/" ? pathname === "/" : pathname.startsWith(n.to);
+            const active = n.to === "/" ? ["/", "/subir", "/fotos"].includes(pathname) : pathname.startsWith(n.to);
             return (
               <Link
                 key={n.to}
@@ -68,7 +67,7 @@ export default function Layout({ children }: { children: ReactNode }) {
                 className={`flex h-16 flex-col items-center justify-center gap-0.5 ${active ? "font-bold text-blue-700" : "font-medium text-slate-600"}`}
               >
                 <Icon name={n.icon} className="h-[26px] w-[26px]" />
-                <span className="whitespace-nowrap text-[13px] leading-none">{t(n.label)}</span>
+                <span className="whitespace-nowrap text-[15px] leading-none">{t(n.label)}</span>
               </Link>
             );
           })}

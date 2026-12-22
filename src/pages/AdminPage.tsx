@@ -3,7 +3,8 @@
  * formatos con «Retirar», y cuentas con sus dispositivos.
  */
 import { useEffect, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
+import Row, { Group } from "../components/Row";
 import ColumnMapper from "../components/ColumnMapper";
 import Icon from "../components/Icon";
 import PageTitle from "../components/PageTitle";
@@ -36,6 +37,8 @@ function columnsSummary(columns: Record<string, number | undefined> | undefined)
 export default function AdminPage() {
   const { session } = useCloud();
   const [admin, setAdmin] = useState<boolean | null>(null);
+  const [params] = useSearchParams();
+  const section = params.get("ver");
 
   useEffect(() => {
     let alive = true;
@@ -52,21 +55,37 @@ export default function AdminPage() {
       <div className="card space-y-2 text-center text-slate-600">
         <Icon name="shield" className="mx-auto h-10 w-10 text-slate-300" />
         <p className="font-semibold">{t("Solo para las cuentas de administración.")}</p>
-        <Link to="/ajustes" className="inline-flex min-h-11 items-center text-base underline">
+        <Link to="/ajustes" className="inline-flex min-h-12 items-center text-base underline">
           {t("Volver")}
         </Link>
       </div>
     );
+  if (section)
+    return (
+      <div className="space-y-6">
+        <PageTitle>{t("Administración")}</PageTitle>
+        {section === "tiendas" && <AdminShops />}
+        {section === "dispositivos" && <AdminDevices />}
+        {section === "catalogo" && (
+          <>
+            <BulkUpload />
+            <FormatList />
+          </>
+        )}
+      </div>
+    );
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <PageTitle>{t("Administración")}</PageTitle>
-      <Link to="/proveedores" className="btn-secondary w-full py-4 text-lg">
-        {t("Proveedores y columnas")}
-      </Link>
-      <BulkUpload />
-      <FormatList />
-      <AdminShops />
-      <AdminDevices />
+      <Group>
+        <Row icon="store" title={t("Tiendas")} subtitle={t("Crear cuentas y cambiar contraseñas")} to="/admin?ver=tiendas" />
+        <Row icon="user" title={t("Cuentas y dispositivos")} subtitle={t("Límites e IA de cada suscripción")} to="/admin?ver=dispositivos" />
+      </Group>
+      <Group>
+        <Row icon="truck" title={t("Proveedores y columnas")} to="/proveedores" />
+        <Row icon="globe" title={t("Catálogo común")} subtitle={t("Formatos que usan todas las tiendas")} to="/admin?ver=catalogo" />
+        <Row icon="box" title={t("Productos de la tienda")} subtitle={t("Importar a mano desde Bohao")} to="/productos" />
+      </Group>
     </div>
   );
 }
@@ -197,13 +216,13 @@ function BulkUpload() {
               {item.error && <p className="text-sm text-red-700">{t(item.error)}</p>}
               <div className="flex gap-3 text-sm font-semibold">
                 {item.read && item.status !== "publicado" && (
-                  <button type="button" className="min-h-11 px-2 text-[var(--brand)]" onClick={() => setEditing(item.id)}>
+                  <button type="button" className="min-h-12 px-2 text-[var(--brand)]" onClick={() => setEditing(item.id)}>
                     <Icon name="edit" className="mr-1 inline h-4 w-4" />
                     {t("Revisar columnas")}
                   </button>
                 )}
                 {item.status !== "publicado" && (
-                  <button type="button" className="min-h-11 px-2 text-slate-600" onClick={() => setItems((prev) => prev.filter((x) => x.id !== item.id))}>
+                  <button type="button" className="min-h-12 px-2 text-slate-600" onClick={() => setItems((prev) => prev.filter((x) => x.id !== item.id))}>
                     {t("Quitar")}
                   </button>
                 )}
@@ -282,7 +301,7 @@ function FormatList() {
                   {f.kind === "doc" ? t("PDF / foto") : columnsSummary(f.mapping.columns as Record<string, number | undefined>)} · ✓ {f.confirmations} · ✗ {f.rejections}
                 </span>
               </span>
-              <button type="button" className="min-h-11 shrink-0 px-2 text-base font-semibold text-[var(--brand)]" onClick={() => void toggle(f)}>
+              <button type="button" className="min-h-12 shrink-0 px-2 text-base font-semibold text-[var(--brand)]" onClick={() => void toggle(f)}>
                 {f.retired ? t("Volver a poner") : t("Retirar")}
               </button>
             </li>

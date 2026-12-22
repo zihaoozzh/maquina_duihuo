@@ -1,3 +1,5 @@
+import { getLang } from "./i18n";
+
 /**
  * Convierte un texto con número en formato español ("1.234,56"), inglés
  * ("1,234.56") o simple ("12", "3,5", "0.75") a number. Devuelve null si no es un número.
@@ -98,3 +100,9 @@ export const withIva = (n: number | null | undefined, alreadyIncluded = false, r
 
 /** Texto del IVA para las etiquetas: "21%", "10%"… */
 export const ivaLabel = (ratePct?: number | null) => `${(ratePct ?? IVA * 100).toLocaleString("es-ES")}%`;
+
+/** «2026-12-04» → «04/12/2026» (en chino se deja como está, que es como se escribe allí). */
+export function formatDate(iso: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  return m && getLang() === "es" ? `${m[3]}/${m[2]}/${m[1]}` : iso;
+}

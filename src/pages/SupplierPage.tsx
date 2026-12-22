@@ -204,7 +204,7 @@ export default function SupplierPage() {
                   <span className="min-w-0 flex-1 truncate text-sm">{rowLabel(k)}</span>
                   <button
                     type="button"
-                    className="grid h-10 w-10 place-items-center rounded-2xl bg-slate-100 text-slate-600"
+                    className="grid h-12 w-12 place-items-center rounded-2xl bg-slate-100 text-slate-600"
                     aria-label={t("Quitar")}
                     onClick={() =>
                       from === "excel" ? set({ excelExcluded: d.excelExcluded.filter((x) => x !== k) }) : set({ docExcluded: d.docExcluded.filter((x) => x !== k) })

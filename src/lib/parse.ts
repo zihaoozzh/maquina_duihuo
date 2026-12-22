@@ -660,7 +660,11 @@ export function findSupplier(rows: Row[]): string {
     const m = COMPANY_RE.exec(company);
     return company.slice(0, m ? m.index + m[0].length : 60).trim().replace(/[,;]$/, "");
   }
-  return (cells.find((t) => !DOC_TITLE_RE.test(t)) ?? "").slice(0, 60);
+  // Sin empresa a la vista: vale el primer texto que haya ANTES de la tabla. Los títulos de las columnas
+  // («Código de barras», «Descripción»…) no son un proveedor: si no hay nada más, no consta y se pregunta.
+  const header = findHeader<LineField>(rows, LINE_HEADER_MATCHERS, { minFields: 3, required: ["qty", "price", "total"] });
+  const above = header ? new Set(rows.slice(0, header.rowIndex).flat().map((c) => c.text.trim())) : null;
+  return (cells.find((t) => !DOC_TITLE_RE.test(t) && (!above || above.has(t))) ?? "").slice(0, 60);
 }
 
 /** Número del documento: el que está bajo la cabecera "Factura / Fecha / Cliente" o "Nº de documento". */

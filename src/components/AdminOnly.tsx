@@ -22,7 +22,7 @@ export default function AdminOnly({ children }: { children: ReactNode }) {
       <div className="card space-y-2 text-center text-slate-600">
         <Icon name="shield" className="mx-auto h-10 w-10 text-slate-300" />
         <p className="font-semibold">{t("Solo para las cuentas de administración.")}</p>
-        <Link to="/ajustes" className="inline-flex min-h-11 items-center text-base underline">
+        <Link to="/ajustes" className="inline-flex min-h-12 items-center text-base underline">
           {t("Volver")}
         </Link>
       </div>

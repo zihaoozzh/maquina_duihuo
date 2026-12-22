@@ -67,7 +67,7 @@ export default function LoginPage() {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
             />
-            <button type="button" className="min-h-11 shrink-0 px-2 text-base font-semibold text-blue-700" aria-pressed={show} onClick={() => setShow(!show)}>
+            <button type="button" className="min-h-12 shrink-0 px-2 text-base font-semibold text-blue-700" aria-pressed={show} onClick={() => setShow(!show)}>
               {show ? t("Ocultar") : t("Ver")}
             </button>
           </div>

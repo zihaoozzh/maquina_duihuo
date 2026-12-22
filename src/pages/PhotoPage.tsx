@@ -45,10 +45,10 @@ export default function PhotoPage() {
     <div className="space-y-4">
       <PageTitle>{t("Foto de albarán")}</PageTitle>
       <p className="px-1 text-base text-slate-600">
-        {t("Para los proveedores que solo dan el albarán en papel. Haz una foto de cada página, bien recta y con luz.")}
+        {t("Haz una foto de cada página, bien recta y con luz.")}
       </p>
 
-      {status && status.enabled && !noReadsLeft && (
+      {status && status.enabled && !noReadsLeft && photoReadsLeft(status) <= 10 && (
         <p className="flex items-center gap-2 rounded-2xl bg-violet-50 px-3 py-2 text-sm font-semibold text-violet-800">
           <Icon name="sparkle" className="h-4 w-4" />
           {t("Lectura con IA")} · {t("te quedan")} {photoReadsLeft(status)} / {status.limit} {t("este mes")}
@@ -78,7 +78,7 @@ export default function PhotoPage() {
               <button
                 type="button"
                 aria-label={t("Quitar")}
-                className="absolute right-1 top-1 grid h-11 w-11 place-items-center rounded-full bg-white/90 text-slate-700 shadow"
+                className="absolute right-1 top-1 grid h-12 w-12 place-items-center rounded-full bg-white/90 text-slate-700 shadow"
                 onClick={() => setPhotos((prev) => prev.filter((_, j) => j !== i))}
               >
                 <Icon name="x" className="h-5 w-5" />
@@ -88,7 +88,7 @@ export default function PhotoPage() {
         </ul>
       )}
 
-      <button type="button" className="btn-primary min-h-24 w-full gap-3 rounded-2xl text-xl" disabled={full} onClick={() => cameraRef.current?.click()}>
+      <button type="button" className={`${photos.length === 0 ? "btn-primary min-h-24 text-xl" : "btn-secondary min-h-16 text-lg"} w-full gap-3 rounded-2xl`} disabled={full} onClick={() => cameraRef.current?.click()}>
         <Icon name="camera" className="h-8 w-8" />
         {photos.length === 0 ? t("Hacer foto") : t("Foto de otra página")}
       </button>

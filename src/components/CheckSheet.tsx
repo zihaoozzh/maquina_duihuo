@@ -1,5 +1,6 @@
 /** 对货: ventana que sale al escanear un producto del albarán. Pregunta cuántas han llegado. */
 import { useEffect, useRef, useState } from "react";
+import { useLiveQuery } from "dexie-react-hooks";
 import { db, type DocLine } from "../lib/db";
 import { parseSalePrice, pickLastSalePrice } from "../lib/salePrice";
 import { formatEur, formatQty, parseNumber } from "../lib/num";
@@ -40,10 +41,8 @@ export default function CheckSheet({ line, pricing, onConfirm, onUncheck, onClos
       cancelled = true;
     };
   }, [line.id, line.key, line.ref, line.salePrice]);
-  const inputRef = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    inputRef.current?.select();
-  }, []);
+  // Lo que cuesta ahora en la caja: solo se enseña, no se escribe solo
+  const product = useLiveQuery(() => (line.key ? db.catalog.get(line.key) : undefined), [line.key]);
 
   const n = parseNumber(value);
   const valid = n != null && n >= 0;
@@ -65,13 +64,18 @@ export default function CheckSheet({ line, pricing, onConfirm, onUncheck, onClos
           if (valid && pvpParsed.ok) onConfirm(n, pvpParsed.value);
         }}
       >
-        <div className="mx-auto -mt-2 h-1.5 w-10 rounded-full bg-slate-200" />
-        <div>
-          <div className="text-xl font-bold">{line.description || "—"}</div>
-          <div className="font-mono text-sm text-slate-600">
-            {line.ean || t("Sin código")} {line.ref && `· ${line.ref}`}
+        <div className="flex items-start gap-3">
+          <div className="min-w-0 flex-1">
+            <div className="text-xl font-bold leading-snug">{line.description || "—"}</div>
+            <div className="text-base text-slate-600">
+              {line.ean || t("Sin código")} {line.ref && `· ${line.ref}`}
+            </div>
           </div>
+          <button type="button" className="-mr-2 -mt-2 min-h-12 shrink-0 px-2 text-lg font-semibold text-blue-700" onClick={onClose}>
+            {t("Cerrar")}
+          </button>
         </div>
+        {line.checkedAt ? <p className="rounded-2xl bg-emerald-50 px-3 py-2 text-base font-semibold text-emerald-900">{t("Este ya está comprobado. Puedes corregirlo.")}</p> : null}
         <div className="grid grid-cols-2 gap-2 text-center">
           <div className="rounded-2xl bg-slate-50 p-2">
             <div className="text-sm font-semibold text-slate-600">{t("Precio")}</div>
@@ -91,18 +95,18 @@ export default function CheckSheet({ line, pricing, onConfirm, onUncheck, onClos
         <label className="block">
           <span className="label">{t("¿Cuántas han llegado?")}</span>
           <div className="flex items-center gap-2">
-            <button type="button" aria-label={t("Una menos")} className="btn-secondary w-14 text-2xl" onClick={() => step(-1)}>
+            <button type="button" aria-label={t("Una menos")} className="btn-secondary h-16 w-16 shrink-0 text-3xl" onClick={() => step(-1)}>
               −
             </button>
             <input
-              ref={inputRef}
               aria-label={t("¿Cuántas han llegado?")}
-              className="input text-center text-3xl font-bold"
+              className="input h-16 text-center text-3xl font-bold"
               inputMode="decimal"
+              onFocus={(e) => e.target.select()}
               value={value}
               onChange={(e) => setValue(e.target.value)}
             />
-            <button type="button" aria-label={t("Una más")} className="btn-secondary w-14 text-2xl" onClick={() => step(1)}>
+            <button type="button" aria-label={t("Una más")} className="btn-secondary h-16 w-16 shrink-0 text-3xl" onClick={() => step(1)}>
               +
             </button>
           </div>
@@ -127,19 +131,24 @@ export default function CheckSheet({ line, pricing, onConfirm, onUncheck, onClos
             }}
           />
           {!pvpOk && <span role="alert" className="mt-1 block text-base font-semibold text-red-700">{t("Escribe un precio válido, por ejemplo 3,50, o déjalo vacío.")}</span>}
+          {pvpOk && product?.pvp != null && (
+            <span className="mt-1 block text-base text-slate-700">
+              {t("Ahora en la tienda")}: <b>{formatEur(product.pvp)}</b>
+            </span>
+          )}
           {pvpOk && last != null && <span className="mt-1 block text-sm text-slate-600">{t("Último precio de venta")}: {formatEur(last)}</span>}
         </label>
 
-        <div className="flex gap-2">
-          <button type="button" className="btn-secondary flex-1" onClick={onClose}>
-            {t("Cancelar")}
+        <button type="submit" className="btn-primary min-h-16 w-full text-xl" disabled={!valid || !pvpOk}>
+          <Icon name="check" className="h-6 w-6" /> {valid ? `${t("Han llegado")} ${formatQty(n)}` : t("Aceptar")}
+        </button>
+        {!line.checkedAt && (
+          <button type="button" className="btn-secondary w-full" disabled={!pvpOk} onClick={() => pvpParsed.ok && onConfirm(0, pvpParsed.value)}>
+            {t("No ha llegado")}
           </button>
-          <button type="submit" className="btn-primary flex-[2] py-4 text-lg" disabled={!valid || !pvpOk}>
-            <Icon name="check" /> {t("Aceptar")}
-          </button>
-        </div>
+        )}
         {line.checkedAt ? (
-          <button type="button" className="min-h-11 w-full text-base font-semibold text-slate-700 underline" onClick={onUncheck}>
+          <button type="button" className="min-h-12 w-full text-base font-semibold text-slate-700 underline" onClick={onUncheck}>
             {t("Quitar la marca de comprobado")}
           </button>
         ) : null}
