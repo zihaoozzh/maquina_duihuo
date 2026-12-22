@@ -5,7 +5,8 @@ import { unitPrice, type Pricing } from "../lib/pricing";
 import { t } from "../lib/i18n";
 import Icon from "./Icon";
 
-export default function LineRow({ line: l, pricing, onClick }: { line: DocLine; pricing: Pricing; onClick: () => void }) {
+/** `bohaoPvp`: precio de venta que tiene ahora ese producto en Bohao, si existe */
+export default function LineRow({ line: l, pricing, bohaoPvp, onClick }: { line: DocLine; pricing: Pricing; bohaoPvp?: number | null; onClick: () => void }) {
   const diff = l.qty == null ? 0 : l.received - l.qty;
   return (
     <li>
@@ -24,6 +25,11 @@ export default function LineRow({ line: l, pricing, onClick }: { line: DocLine; 
           {l.salePrice != null && (
             <span className="block text-base font-semibold text-blue-700">
               {t("Precio de venta")}: {formatEur(l.salePrice)}
+            </span>
+          )}
+          {bohaoPvp != null && (
+            <span className="block text-base text-slate-600">
+              {t("Ahora en Bohao")}: {formatEur(bohaoPvp)}
             </span>
           )}
         </span>

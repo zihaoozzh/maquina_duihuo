@@ -15,6 +15,7 @@ import { checkLine, db, deleteDocument, updateDocument, updatePricing, type DocL
 import { altaSiProcede, enviarCambiosDePrecio, enviarPvpDeLinea } from "../lib/bohaoAlta";
 import { sincronizarConBohao } from "../lib/bohaoAuto";
 import { normalizeText } from "../lib/parse";
+import type { CatalogProduct } from "../lib/catalog";
 import { barcodeKey } from "../lib/ean";
 import { formatDate, formatEur, formatQty } from "../lib/num";
 import { docTotalWithTax, pricingOf } from "../lib/pricing";
@@ -29,6 +30,12 @@ export default function DocDetailPage() {
   const navigate = useNavigate();
   const doc = useLiveQuery(async () => (await db.docs.get(id)) ?? null, [id]);
   const lines = useLiveQuery(() => db.lines.where("docId").equals(id).sortBy("pos"), [id]);
+  // Lo que hay ahora en Bohao (catálogo sincronizado) para cada línea
+  const bohaoPorClave = useLiveQuery(async () => {
+    const claves = [...new Set((lines ?? []).map((l) => l.key).filter((k) => k))];
+    const prods = await db.catalog.bulkGet(claves);
+    return new Map(claves.flatMap((k, i) => (prods[i] ? [[k, prods[i]!] as const] : [])));
+  }, [lines]) ?? new Map<string, CatalogProduct>();
   const hasLocalFile = useLiveQuery(async () => !!(await db.files.get(id)), [id]);
   const worker = useWorkerName();
   const [open, setOpen] = useState<DocLine | null>(null);
@@ -287,7 +294,7 @@ export default function DocDetailPage() {
           {todoShown.length > 0 ? (
             <ul className={list}>
               {todoShown.map((l) => (
-                <LineRow key={l.id} line={l} pricing={pricing} onClick={() => setOpen(l)} />
+                <LineRow key={l.id} line={l} pricing={pricing} bohaoPvp={bohaoPorClave.get(l.key)?.pvp} onClick={() => setOpen(l)} />
               ))}
             </ul>
           ) : (
@@ -303,7 +310,7 @@ export default function DocDetailPage() {
           </h2>
           <ul className={list}>
             {doneShown.map((l) => (
-              <LineRow key={l.id} line={l} pricing={pricing} onClick={() => setOpen(l)} />
+              <LineRow key={l.id} line={l} pricing={pricing} bohaoPvp={bohaoPorClave.get(l.key)?.pvp} onClick={() => setOpen(l)} />
             ))}
           </ul>
         </section>
@@ -340,6 +347,7 @@ export default function DocDetailPage() {
           key={open.id}
           line={open}
           pricing={pricing}
+          bohao={bohaoPorClave.get(open.key) ?? null}
           onClose={() => setOpen(null)}
           onConfirm={(n, pvp) => confirmLine(open, n, pvp)}
           onUncheck={() =>

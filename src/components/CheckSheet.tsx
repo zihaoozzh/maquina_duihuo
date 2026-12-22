@@ -1,7 +1,7 @@
 /** 对货: ventana que sale al escanear un producto del albarán. Pregunta cuántas han llegado. */
 import { useEffect, useRef, useState } from "react";
-import { useLiveQuery } from "dexie-react-hooks";
 import { db, type DocLine } from "../lib/db";
+import type { CatalogProduct } from "../lib/catalog";
 import { parseSalePrice, pickLastSalePrice } from "../lib/salePrice";
 import { formatEur, formatQty, parseNumber } from "../lib/num";
 import { unitPrice, type Pricing } from "../lib/pricing";
@@ -13,12 +13,14 @@ interface Props {
   line: DocLine;
   /** Ajustes de precios del albarán (IVA y descuento) */
   pricing: Pricing;
+  /** Lo que hay ahora en Bohao para este producto (catálogo sincronizado), si existe */
+  bohao?: CatalogProduct | null;
   onConfirm: (received: number, salePrice: number | null) => void;
   onUncheck: () => void;
   onClose: () => void;
 }
 
-export default function CheckSheet({ line, pricing, onConfirm, onUncheck, onClose }: Props) {
+export default function CheckSheet({ line, pricing, bohao, onConfirm, onUncheck, onClose }: Props) {
   useBackToClose(onClose);
   const initial = line.checkedAt ? line.received : (line.qty ?? 1);
   const [value, setValue] = useState(String(initial).replace(".", ","));
@@ -43,8 +45,6 @@ export default function CheckSheet({ line, pricing, onConfirm, onUncheck, onClos
       cancelled = true;
     };
   }, [line.id, line.key, line.ref, line.salePrice]);
-  // Lo que cuesta ahora en la caja: solo se enseña, no se escribe solo
-  const product = useLiveQuery(() => (line.key ? db.catalog.get(line.key) : undefined), [line.key]);
 
   const n = parseNumber(value);
   const valid = n != null && n >= 0;
@@ -133,9 +133,11 @@ export default function CheckSheet({ line, pricing, onConfirm, onUncheck, onClos
             }}
           />
           {!pvpOk && <span role="alert" className="mt-1 block text-base font-semibold text-red-700">{t("Escribe un precio válido, por ejemplo 3,50, o déjalo vacío.")}</span>}
-          {pvpOk && product?.pvp != null && (
-            <span className="mt-1 block text-base text-slate-700">
-              {t("Ahora en la tienda")}: <b>{formatEur(product.pvp)}</b>
+          {bohao && (bohao.pvp != null || bohao.cost != null) && (
+            <span className="mt-1 block text-base font-semibold text-slate-700">
+              {t("Ahora en Bohao")}: {bohao.pvp != null && <>{t("PVP")} {formatEur(bohao.pvp)}</>}
+              {bohao.pvp != null && bohao.cost != null && " · "}
+              {bohao.cost != null && <>{t("Coste")} {formatEur(bohao.cost)}</>}
             </span>
           )}
           {pvpOk && last != null && <span className="mt-1 block text-sm text-slate-600">{t("Último precio de venta")}: {formatEur(last)}</span>}
