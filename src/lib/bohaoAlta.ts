@@ -4,9 +4,8 @@
  * escritura está activada en el PC de la caja; si no, lo descarta sin tocar nada.
  */
 import { db, type DeliveryDoc, type DocLine } from "./db";
-import { bestBohaoSupplier, enqueuePriceChange, enqueueProduct, lineasConPrecioEnviado, loadBohaoSuppliers, loadMargin } from "./bohao";
+import { bestBohaoSupplier, enqueuePriceChange, enqueueProduct, lineasConPrecioEnviado, loadBohaoSuppliers } from "./bohao";
 import { barcodeKey, unitBarcode } from "./ean";
-import { parseNumber } from "./num";
 import { pricingOf, rateOf, unitPrice } from "./pricing";
 import { createSupplier, listSuppliers, setBohaoLink } from "./suppliers";
 import { supplierKey } from "./excelMapping";
@@ -71,7 +70,7 @@ export async function enviarCambiosDePrecio(doc: DeliveryDoc, antes: DocLine[], 
       const compra = unit != null && unit > 0 ? unit : undefined;
       const venta = sellChanged ? (l.salePrice as number) : undefined;
       if (compra == null && venta == null) continue;
-      await enqueuePriceChange(doc.id, { kind: "precio", line_id: old.id, ean: l.ean, ref: l.ref, prices_with_iva: !!pricing.pricesWithIva, iva_rate: rateOf(pricing), ...(compra != null ? { unit: compra } : {}), ...(venta != null ? { pvp: venta } : {}) });
+      await enqueuePriceChange(doc.id, { kind: "precio", line_id: old.id, ean: l.ean, ref: l.ref, prices_with_iva: false, iva_rate: rateOf(pricing), ...(compra != null ? { unit: compra } : {}), ...(venta != null ? { pvp: venta } : {}) });
     }
   } catch (e) {
     console.warn("Cambio de precio no enviado a Bohao", e);
@@ -100,7 +99,7 @@ export async function enviarPreciosAlSubir(doc: DeliveryDoc, lines: DocLine[]): 
       if (unit == null || unit <= 0) continue;
       const ean = await codigoEnBohao(l);
       if (!ean) continue; // nuevo: lo crea altaSiProcede
-      await enqueuePriceChange(doc.id, { kind: "precio", line_id: l.id, ean, ref: l.ref, unit, prices_with_iva: !!pricing.pricesWithIva, iva_rate: rateOf(pricing) });
+      await enqueuePriceChange(doc.id, { kind: "precio", line_id: l.id, ean, ref: l.ref, unit, prices_with_iva: false, iva_rate: rateOf(pricing) });
     }
   } catch (e) {
     preciosMirados.delete(doc.id); // sin conexión: se vuelve a intentar
@@ -115,7 +114,7 @@ export async function enviarPvpDeLinea(doc: DeliveryDoc, line: DocLine, salePric
     if (salePrice == null || salePrice <= 0 || salePrice === (line.salePrice ?? null)) return;
     if (!line.ean && !line.ref) return;
     const pricing = pricingOf(doc);
-    await enqueuePriceChange(doc.id, { kind: "precio", line_id: line.id, ean: (await codigoEnBohao(line)) ?? line.ean, ref: line.ref, prices_with_iva: !!pricing.pricesWithIva, iva_rate: rateOf(pricing), pvp: salePrice });
+    await enqueuePriceChange(doc.id, { kind: "precio", line_id: line.id, ean: (await codigoEnBohao(line)) ?? line.ean, ref: line.ref, prices_with_iva: false, iva_rate: rateOf(pricing), pvp: salePrice });
   } catch (e) {
     console.warn("PVP no enviado a Bohao", e);
   }
@@ -142,10 +141,9 @@ export async function altaSiProcede(doc: DeliveryDoc, line: DocLine, salePrice: 
       ref: line.ref,
       description: line.description,
       unit: unitPrice(line, pricing), // 单价: precio de lista, sin descuento y sin IVA añadido
-      // En los antiguos siempre hay PVP escrito, así que esto solo decide el coste: el del albarán, sin quitarle el IVA
-      prices_with_iva: !antiguo && !!pricing.pricesWithIva,
+      prices_with_iva: false, // aunque el albarán lleve IVA: el agente no debe quitárselo al precio de compra
       iva_rate: rateOf(pricing),
-      margin_pct: parseNumber(loadMargin()),
+      margin_pct: null,
       supplier_id: supplierId,
       pvp: salePrice != null && salePrice > 0 ? salePrice : null,
     });

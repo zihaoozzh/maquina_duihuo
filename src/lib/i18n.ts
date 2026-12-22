@@ -4,6 +4,7 @@ import { useSyncExternalStore } from "react";
 export type Lang = "es" | "zh";
 
 const ZH: Record<string, string> = {
+  "Versión de la app": "应用版本",
   "¿Los precios de este albarán ya llevan IVA?": "这张送货单的价格已经含税了吗？",
   "El albarán no trae totales para comprobarlo. Solo te lo pregunto esta vez: se recuerda para este proveedor.": "送货单没有合计，无法核对。只问这一次：会为这个供应商记住。",
   "No, sin IVA": "不，不含税",
