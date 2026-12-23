@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Scanner from "../components/Scanner";
+import KeyboardScan from "../components/KeyboardScan";
 import ProductInfo from "../components/ProductInfo";
 import { t } from "../lib/i18n";
 import Icon from "../components/Icon";
@@ -9,8 +10,10 @@ export default function ScanPage() {
   const [code, setCode] = useState("");
   const [typed, setTyped] = useState("");
   const [editing, setEditing] = useState(false);
+  const typedRef = useRef<HTMLInputElement>(null);
   return (
     <div className="space-y-4">
+      {!editing && <KeyboardScan onCode={setCode} />}
       <PageTitle>{t("Escanear producto")}</PageTitle>
       <Scanner onCode={(c) => setCode(c)} paused={editing} />
       <p className="text-center text-sm text-slate-600">{t("Apunta la cámara al código de barras")}</p>
@@ -19,9 +22,12 @@ export default function ScanPage() {
         onSubmit={(e) => {
           e.preventDefault();
           if (typed.trim()) setCode(typed.trim());
+          typedRef.current?.select(); // el siguiente código sustituye a este; si no, la pistola los juntaba
         }}
       >
         <input
+          ref={typedRef}
+          autoComplete="off"
           className="input"
           inputMode="numeric"
           placeholder={t("Escribir código")}
