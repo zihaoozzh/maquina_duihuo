@@ -34,7 +34,7 @@ export default function LineRow({ line: l, pricing, bohaoPvp, onClick }: { line:
           )}
         </span>
         <span className="shrink-0 text-right">
-          <span className="block text-xl font-bold text-slate-900">
+          <span className="block text-2xl font-bold leading-tight text-slate-900">
             {formatQty(l.checkedAt ? l.received : l.qty)} <span className="text-base font-semibold text-slate-600">{t("uds")}</span>
           </span>
           <span className="block text-base text-slate-600">{formatEur(unitPrice(l, pricing))}</span>

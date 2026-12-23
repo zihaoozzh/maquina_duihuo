@@ -14,8 +14,17 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "../lib/db";
 import { isAdmin } from "../lib/sharedFormats";
 import { deviceName } from "../lib/device";
+import { setTextSize, setVoice, useTextSize, useVoice, type TextSize } from "../lib/prefs";
+import { canSpeak, say } from "../lib/voice";
+import Icon from "../components/Icon";
 
 declare const __VERSION_APP__: string; // vite.config.ts
+
+const SIZES: { id: TextSize; label: string; sample: string }[] = [
+  { id: "normal", label: "Normal", sample: "text-[18px]" },
+  { id: "grande", label: "Grande", sample: "text-[23px]" },
+  { id: "enorme", label: "Muy grande", sample: "text-[28px]" },
+];
 
 export default function SettingsPage() {
   const { session, device } = useCloud();
@@ -43,6 +52,8 @@ export default function SettingsPage() {
   }, [session, device.status]);
 
   const lang = getLang();
+  const size = useTextSize();
+  const voice = useVoice();
   const status = sync.status === "syncing" ? t("Sincronizando…") : sync.status === "error" ? t("Sin conexión") : t("Todo guardado");
   return (
     <div className="space-y-4">
@@ -61,7 +72,40 @@ export default function SettingsPage() {
       )}
       {message && <p className="card text-base font-semibold text-red-700">{message}</p>}
 
+      <section className="card space-y-3">
+        <h2 className="flex items-center gap-3 text-lg font-semibold text-slate-900">
+          <Icon name="letters" className="h-7 w-7 text-blue-700" /> {t("Tamaño de la letra")}
+        </h2>
+        <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label={t("Tamaño de la letra")}>
+          {SIZES.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              role="radio"
+              aria-checked={size === s.id}
+              className={`flex min-h-20 flex-col items-center justify-end gap-1 rounded-2xl px-1 py-2 leading-tight ${size === s.id ? "bg-blue-100 font-bold text-blue-900 ring-3 ring-blue-700" : "bg-white font-semibold text-slate-700 ring-1 ring-slate-300"}`}
+              onClick={() => setTextSize(s.id)}
+            >
+              <span className={`${s.sample} font-bold leading-none`} aria-hidden="true">{lang === "zh" ? "字" : "A"}</span>
+              <span className="text-[15px]">{t(s.label)}</span>
+            </button>
+          ))}
+        </div>
+      </section>
+
       <Group>
+        {canSpeak() && (
+          <Row
+            icon="voice"
+            title={t("Voz")}
+            subtitle={t("Dice la cantidad y el precio al escanear")}
+            value={voice ? t("Sí") : t("No")}
+            onClick={() => {
+              setVoice(!voice);
+              if (!voice) say(t("Voz activada"));
+            }}
+          />
+        )}
         <Row icon="truck" title={t("Mis proveedores")} to="/mis-proveedores" />
         <Row icon="globe" title={t("Idioma")} value={lang === "es" ? "Español" : "中文"} onClick={() => setLang(lang === "es" ? "zh" : "es")} />
       </Group>
@@ -136,7 +180,7 @@ export default function SettingsPage() {
       {session && (
         <button
           type="button"
-          className="btn w-full bg-white font-bold text-red-700 ring-1 ring-slate-200"
+          className="btn-danger w-full"
           onClick={async () => {
             const waiting = (pending ?? 0) > 0 ? `\n${t("Hay cambios que todavía no se han subido. Se subirán cuando vuelvas a entrar.")}` : "";
             if (!(await ask({ text: t("¿Cerrar la sesión?"), detail: t("Para volver a entrar harán falta el email y la contraseña.") + waiting, yes: t("Sí, cerrar la sesión"), danger: true }))) return;

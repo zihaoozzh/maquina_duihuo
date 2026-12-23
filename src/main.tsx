@@ -3,7 +3,9 @@ import { createRoot } from "react-dom/client";
 import { HashRouter } from "react-router-dom";
 import { registerSW } from "virtual:pwa-register";
 import App from "./App";
+import { applyTextSize } from "./lib/prefs";
 import { prepareSound } from "./lib/sound";
+import { prepareVoice } from "./lib/voice";
 import { startSync } from "./lib/sync";
 import "./lib/install"; // escuchar pronto el aviso de «se puede instalar»
 import { getLang } from "./lib/i18n";
@@ -30,7 +32,9 @@ navigator.storage?.persist?.().catch(() => {});
 
 document.documentElement.lang = getLang() === "zh" ? "zh-CN" : "es";
 startSync();
+applyTextSize();
 prepareSound();
+prepareVoice();
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>

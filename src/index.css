@@ -10,9 +10,9 @@
 
 /* Altura real de la barra de pestañas (incluye la zona segura del móvil): las barras de acción van encima */
 :root {
-  --nav-h: calc(4rem + 1px + env(safe-area-inset-bottom, 0px));
+  --nav-h: calc(4.5rem + 1px + env(safe-area-inset-bottom, 0px));
   color-scheme: light;
-  --bg: #f5f7fb;
+  --bg: #eef2f8;
   --card: #ffffff;
   --text: #0f172a;
   --muted: #64748b;
@@ -27,34 +27,70 @@ body,
 }
 body {
   margin: 0;
+  overflow-x: clip;
   background: var(--bg);
   color: var(--text);
   font-family: system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
   -webkit-tap-highlight-color: transparent;
-  font-size: 17px;
+  font-size: 1.0625rem;
   line-height: 1.5;
 }
 
+/* Regla de toda la app: lo que se pulsa tiene relieve y se hunde al tocarlo; lo que solo se lee es plano.
+   El relieve va por dentro de la caja (sombra), así no mueve nada de sitio. */
 @utility card {
   @apply rounded-2xl bg-white p-4 ring-1 ring-slate-200;
 }
 @utility btn {
-  @apply inline-flex items-center justify-center gap-2 min-h-12 rounded-2xl px-4 py-3 text-base font-semibold transition active:scale-[0.98] disabled:opacity-50;
+  @apply inline-flex items-center justify-center gap-2 min-h-13 rounded-2xl px-4 py-3 text-center text-lg font-semibold leading-tight transition-[translate,box-shadow] duration-75;
+  &:active:not(:disabled) {
+    translate: 0 3px;
+    box-shadow: 0 1px 0 0 var(--edge, transparent);
+  }
+  &:disabled {
+    @apply cursor-default bg-slate-200 border-slate-200 text-slate-500 shadow-none;
+  }
+}
+@utility raised {
+  box-shadow: 0 4px 0 0 var(--edge);
 }
 @utility btn-primary {
-  @apply btn min-h-14 bg-blue-700 text-xl font-bold text-white;
+  --edge: #1e3a8a;
+  @apply btn raised min-h-15 bg-blue-700 text-xl font-bold text-white;
 }
 @utility btn-secondary {
-  @apply btn bg-white text-blue-900 ring-2 ring-blue-200;
+  --edge: #c3cede;
+  @apply btn raised border-2 border-slate-300 bg-white text-blue-900;
 }
 @utility btn-danger {
-  @apply btn bg-red-50 text-red-700 ring-1 ring-red-200;
+  --edge: #f3b4b4;
+  @apply btn raised border-2 border-red-200 bg-red-50 text-red-700;
 }
 @utility input {
-  @apply min-h-12 w-full rounded-2xl border border-slate-300 bg-white px-4 py-2.5 text-lg outline-none focus:border-blue-600 focus:ring-2 focus:ring-blue-200;
+  @apply min-h-13 w-full rounded-2xl border-2 border-slate-300 bg-white px-4 py-2.5 text-lg outline-none focus:border-blue-700 focus:ring-2 focus:ring-blue-200;
 }
 @utility label {
   @apply mb-1 block text-base font-semibold text-slate-700;
+}
+
+/* El sello que cierra un albarán: como el que se estampa en el papel cuando la mercancía está comprobada */
+@utility stamp {
+  @apply inline-block rounded-xl border-4 border-double border-emerald-700 px-4 py-2 text-[min(1.875rem,7.5vw)] font-extrabold uppercase leading-tight tracking-wide text-emerald-700;
+  rotate: -5deg;
+  animation: stamp 260ms cubic-bezier(0.2, 0.9, 0.3, 1.2) both;
+}
+@keyframes stamp {
+  from {
+    opacity: 0;
+    scale: 1.25;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before {
+    animation: none !important;
+    transition: none !important;
+  }
 }
 
 /* Utilidades usadas por las pantallas nuevas */

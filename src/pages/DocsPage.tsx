@@ -9,6 +9,7 @@ import { t } from "../lib/i18n";
 import Icon from "../components/Icon";
 import { ask } from "../components/ConfirmDialog";
 import PageTitle from "../components/PageTitle";
+import ProgressRing from "../components/ProgressRing";
 import { isFinished, useDocProgress } from "../lib/progress";
 
 export default function DocsPage() {
@@ -66,29 +67,19 @@ export default function DocsPage() {
                 <Link
                   to={`/albaranes/${d.id}`}
                   aria-disabled={selecting && !canMerge(d)}
-                  className={`${selecting && !canMerge(d) ? "opacity-40" : ""} flex min-h-[68px] items-center gap-3 px-4 py-3 active:bg-slate-50 ${chosen ? "bg-blue-50" : ""}`}
+                  className={`${selecting && !canMerge(d) ? "opacity-40" : ""} flex min-h-20 items-center gap-3 px-4 py-3 active:bg-slate-50 ${chosen ? "bg-blue-50" : ""}`}
                   onClick={(e) => { if (selecting) { e.preventDefault(); if (sel.has(d.id) || canMerge(d)) toggle(d.id); } }}
                 >
                   {selecting && <Icon name="check" className={`h-6 w-6 ${chosen ? "text-blue-700" : "text-slate-300"}`} />}
+                  {!selecting && <ProgressRing p={p ?? { done: 0, total: d.lineCount }} />}
                   <span className="min-w-0 flex-1">
-                    <span className="flex items-start justify-between gap-3">
-                      <span className="line-clamp-2 text-lg font-bold text-slate-900">{d.supplier || d.fileName}</span>
-                    </span>
+                    <span className="line-clamp-2 text-lg font-bold leading-snug text-slate-900">{d.supplier || d.fileName}</span>
                     <span className="block text-base text-slate-600">
-                      {[d.number, friendlyDate(d.date)].filter(Boolean).join(" · ")}
-                      {(d.number || d.date) && " · "}
-                      {d.lineCount} {t("líneas")}
+                      {isFinished(p) ? `${d.lineCount} ${t("productos")}` : `${t("Quedan")} ${p ? p.total - p.done : d.lineCount}`} · {friendlyDate(d.date)}
                     </span>
-                    {isFinished(p) ? (
-                      <span className="block text-base font-bold text-emerald-800">{t("Terminado ✓")}</span>
-                    ) : !p || p.done === 0 ? (
-                      <span className="block text-base font-semibold text-slate-600">{t("Sin empezar")}</span>
-                    ) : (
-                      <span className="block text-base font-bold text-amber-800">
-                        {p.done}/{p.total} {t("comprobadas")}
-                      </span>
-                    )}
+                    {d.number && <span className="block truncate text-base text-slate-600">{d.number}</span>}
                   </span>
+                  {!selecting && <Icon name="chevron" className="h-5 w-5 text-slate-500" />}
                 </Link>
               </li>
             );
@@ -105,7 +96,7 @@ export default function DocsPage() {
         <input className="input bg-white pl-11" placeholder={t("Buscar proveedor o producto")} aria-label={t("Buscar proveedor o producto")} value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
       {selecting && (
-        <div className="sticky top-14 z-10 -mx-4 space-y-2 bg-[var(--bg)] px-4 py-2">
+        <div className="sticky top-15 z-10 -mx-4 space-y-2 bg-[var(--bg)] px-4 py-2">
           <p className="text-base font-semibold text-slate-700">{t("Toca los albaranes que quieres unir. Tienen que ser del mismo proveedor y estar sin terminar.")}</p>
           <div className="flex gap-2">
             <button type="button" className="btn-secondary flex-1" onClick={() => { setSelecting(false); setSel(new Set()); }}>

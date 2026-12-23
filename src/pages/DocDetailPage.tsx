@@ -6,6 +6,9 @@ import CheckSheet from "../components/CheckSheet";
 import BohaoEstado from "../components/BohaoEstado";
 import { ask } from "../components/ConfirmDialog";
 import { beep } from "../lib/sound";
+import { say } from "../lib/voice";
+import { isDiff, sendShortage, shortageText } from "../lib/shortage";
+import Steps from "../components/Steps";
 import LineRow from "../components/LineRow";
 import SupplierPicker from "../components/SupplierPicker";
 import LinesEditor, { fromEditable, toEditable, type EditableLine } from "../components/LinesEditor";
@@ -45,6 +48,8 @@ export default function DocDetailPage() {
   const [typed, setTyped] = useState("");
   const [error, setError] = useState("");
   const [choosing, setChoosing] = useState(false);
+  /** El aviso para el proveedor se ha copiado (este aparato no tiene «Compartir») */
+  const [sent, setSent] = useState(false);
   /** Se ha entrado con productos por comprobar: al acabar se enseña «Todo comprobado» con el botón de volver */
   const wasPending = useRef(false);
 
@@ -93,10 +98,12 @@ export default function DocDetailPage() {
     if (!line) {
       navigator.vibrate?.([80, 60, 80]);
       beep(false);
+      say(t("No está en este albarán"));
       setFlash({ kind: "bad", text: `${code} · ${t("No está en este albarán")}` });
       return;
     }
     beep(true);
+    say(line.checkedAt ? t("Este ya está comprobado") : line.qty == null ? t("¿Cuántas han llegado?") : `${formatQty(line.qty)} ${line.qty === 1 ? t("unidad") : t("unidades")}`);
     setFlash(null);
     setOpen(line);
   }
@@ -107,6 +114,7 @@ export default function DocDetailPage() {
       if (doc) void altaSiProcede(doc, line, salePrice);
       if (doc) void enviarPvpDeLinea(doc, line, salePrice);
       setOpen(null);
+      if (lines!.every((l) => l.id === line.id || l.checkedAt)) say(t("Todo comprobado"));
       const d = line.qty == null ? 0 : received - line.qty;
       setFlash({
         kind: d === 0 ? "ok" : "diff",
@@ -189,7 +197,6 @@ export default function DocDetailPage() {
 
   const pricing = pricingOf(doc);
   const todo = lines.filter((l) => !l.checkedAt);
-  const isDiff = (l: DocLine) => l.qty != null && l.received !== l.qty;
   // Lo último comprobado arriba, para ver al momento lo que se acaba de hacer
   const done = lines.filter((l) => l.checkedAt).sort((a, b) => (b.checkedAt ?? 0) - (a.checkedAt ?? 0));
   const issues = done.filter(isDiff);
@@ -226,31 +233,42 @@ export default function DocDetailPage() {
         </p>
       )}
 
+      {!finished && lines.length > 0 && <Steps now={3} />}
+
       <div className="space-y-2 px-1">
         <div className="flex items-baseline justify-between gap-3">
-          <h1 className="min-w-0 truncate text-xl font-bold text-slate-900">{doc.supplier || doc.fileName}</h1>
+          <h1 className="min-w-0 truncate text-2xl font-extrabold text-slate-900">{doc.supplier || doc.fileName}</h1>
           {!finished && lines.length > 0 && (
-            <span className="shrink-0 text-lg font-bold text-blue-700">
+            <span className="shrink-0 text-xl font-bold text-blue-700">
               {t("Quedan")} {todo.length}
             </span>
           )}
         </div>
         {!finished && (
-          <div className="h-2.5 overflow-hidden rounded-full bg-slate-200" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={t("Comprobado")}>
+          <div className="h-3 overflow-hidden rounded-full bg-slate-200" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={t("Comprobado")}>
             <div className="h-full rounded-full bg-blue-700 transition-all" style={{ width: `${pct}%` }} />
           </div>
         )}
       </div>
 
       {finished && (
-        <div className="card space-y-3 text-center">
-          <span className="mx-auto grid h-16 w-16 place-items-center rounded-full bg-emerald-700 text-white">
-            <Icon name="check" className="h-9 w-9" />
-          </span>
-          <p className="text-2xl font-bold text-slate-900">{t("Todo comprobado")}</p>
-          <p className={`text-lg font-semibold ${issues.length ? "text-amber-800" : "text-slate-600"}`}>
+        <div className="card space-y-4 py-6 text-center">
+          <p>
+            <span className="stamp">{t("Comprobado")}</span>
+          </p>
+          <p className={`text-xl font-bold ${issues.length ? "text-amber-800" : "text-slate-900"}`}>
             {issues.length ? `${t("Productos que no coinciden")}: ${issues.length}` : t("Ha llegado todo bien")}
           </p>
+          {issues.length > 0 && (
+            <button type="button" className="btn-secondary w-full" onClick={() => void attempt(async () => setSent((await sendShortage(shortageText(doc, issues))) === "copiado"))}>
+              <Icon name="share" /> {t("Avisar al proveedor")}
+            </button>
+          )}
+          {sent && (
+            <p role="status" className="text-base font-semibold text-emerald-800">
+              {t("Mensaje copiado. Pégalo en el chat del proveedor.")}
+            </p>
+          )}
           {wasPending.current && (
             <Link to="/" className="btn-primary min-h-16 w-full">
               {t("Volver al inicio")}

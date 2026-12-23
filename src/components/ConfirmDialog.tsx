@@ -57,7 +57,7 @@ export default function ConfirmHost() {
     setQ(null);
   };
   const yes = (
-    <button key="si" type="button" className={`${q.preferNo ? "btn-secondary min-h-14 text-lg" : q.danger ? "btn min-h-14 bg-red-700 text-lg font-bold text-white" : "btn-primary"} w-full`} onClick={() => done(true)}>
+    <button key="si" type="button" className={`${q.preferNo ? "btn-secondary min-h-14 text-lg" : q.danger ? "btn raised min-h-14 bg-red-700 text-lg font-bold text-white [--edge:#7f1d1d]" : "btn-primary"} w-full`} onClick={() => done(true)}>
       {q.yes}
     </button>
   );

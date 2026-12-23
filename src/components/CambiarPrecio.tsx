@@ -62,7 +62,7 @@ export default function CambiarPrecio({ product, onEditing }: Props) {
           {formatEur(cambio.pvp)} · {t("La caja no ha podido cambiar el precio. Inténtalo otra vez.")}
         </p>
       )}
-      <button type="button" className="btn-primary w-full" onClick={() => setOpen(true)}>
+      <button type="button" className="btn-secondary min-h-15 w-full" onClick={() => setOpen(true)}>
         {product.pvp ? t("Cambiar el precio") : t("Poner precio")}
       </button>
       {open && <Ventana product={product} onClose={() => setOpen(false)} />}

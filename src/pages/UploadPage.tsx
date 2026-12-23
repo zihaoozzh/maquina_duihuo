@@ -14,6 +14,7 @@ import { ask } from "../components/ConfirmDialog";
 import { getReviewDraft, setReviewDraft } from "../lib/reviewDraft";
 import { normalizeText } from "../lib/parse";
 import PageTitle from "../components/PageTitle";
+import Steps from "../components/Steps";
 import MoreOptions from "../components/MoreOptions";
 import ColumnMapper, { type IvaQuestion, type MapperMeta } from "../components/ColumnMapper";
 import { lineKey, supplierKey, type ExcelMapping } from "../lib/excelMapping";
@@ -422,7 +423,9 @@ export default function UploadPage() {
 
   if (step.kind === "reading") {
     return (
-      <div className="card flex flex-col items-center gap-4 py-12 text-center">
+      <div className="space-y-4">
+        <Steps now={1} />
+        <div className="card flex flex-col items-center gap-4 py-12 text-center">
         <span className="h-10 w-10 animate-spin rounded-full border-4 border-blue-100 border-t-[var(--brand)]" />
         <p className="text-lg font-semibold text-slate-700">{t("Leyendo el albarán…")}</p>
         {step.ai && <p className="-mt-2 text-sm text-slate-600">{t("Suele tardar entre 10 y 40 segundos")}</p>}
@@ -434,6 +437,7 @@ export default function UploadPage() {
             <p className="mt-1 text-sm text-slate-600">{Math.round(step.progress * 100)}%</p>
           </div>
         )}
+        </div>
       </div>
     );
   }
@@ -487,11 +491,12 @@ export default function UploadPage() {
     return (
       <div className="space-y-4">
         <PageTitle>{t("Subir albarán")}</PageTitle>
-        <p className="px-1 text-lg text-slate-700">{t("¿Cómo tienes el albarán?")}</p>
+        <Steps now={1} />
+        <p className="px-1 pt-2 text-2xl font-extrabold text-slate-900">{t("¿Cómo tienes el albarán?")}</p>
         <div className="space-y-3">
           <button
             type="button"
-            className={`flex min-h-28 w-full items-center gap-4 rounded-2xl border-2 bg-white px-5 py-4 text-left active:bg-slate-50 ${dragging ? "border-blue-700" : "border-slate-200"}`}
+            className={`btn-secondary min-h-32 w-full !justify-start gap-4 !rounded-3xl px-5 !text-left ${dragging ? "ring-4 ring-blue-700" : ""}`}
             onClick={() => fileRef.current?.click()}
             onDragOver={(e) => {
               e.preventDefault();
@@ -504,17 +509,17 @@ export default function UploadPage() {
               void onFiles(e.dataTransfer.files);
             }}
           >
-            <Icon name="file" className="h-10 w-10 text-blue-700" />
+            <Icon name="file" className="h-12 w-12 text-blue-700" />
             <span>
-              <span className="block text-xl font-bold text-slate-900">{t("En un archivo")}</span>
-              <span className="block text-base text-slate-600">{t("PDF o Excel en el móvil")}</span>
+              <span className="block text-2xl font-bold text-slate-900">{t("En un archivo")}</span>
+              <span className="block text-lg font-normal text-slate-600">{t("PDF o Excel en el móvil")}</span>
             </span>
           </button>
-          <button type="button" className="flex min-h-28 w-full items-center gap-4 rounded-2xl border-2 border-slate-200 bg-white px-5 py-4 text-left active:bg-slate-50" onClick={() => navigate("/fotos")}>
-            <Icon name="camera" className="h-10 w-10 text-blue-700" />
+          <button type="button" className="btn-secondary min-h-32 w-full !justify-start gap-4 !rounded-3xl px-5 !text-left" onClick={() => navigate("/fotos")}>
+            <Icon name="camera" className="h-12 w-12 text-blue-700" />
             <span>
-              <span className="block text-xl font-bold text-slate-900">{t("En papel")}</span>
-              <span className="block text-base text-slate-600">{t("Hacer una foto")}</span>
+              <span className="block text-2xl font-bold text-slate-900">{t("En papel")}</span>
+              <span className="block text-lg font-normal text-slate-600">{t("Hacer una foto")}</span>
             </span>
           </button>
           {/* Solo documentos: así el iPhone abre directamente «Archivos» (sin el menú de fotos) */}
@@ -543,6 +548,7 @@ export default function UploadPage() {
   return (
     <div className="space-y-4">
       <PageTitle>{t("Revisar albarán")}</PageTitle>
+      <Steps now={2} />
       {choosing && <SupplierPicker onClose={() => setChoosing(false)} onPick={(name) => void changeSupplier(name)} />}
 
       <div ref={questionsRef} className="space-y-4">
@@ -660,7 +666,7 @@ export default function UploadPage() {
             {t("Cancelar")}
           </button>
           <button type="button" className="btn-primary flex-[2]" disabled={saving || cleanLines.length === 0} onClick={save}>
-            {t("Guardar")}
+            {t("Guardar y seguir")}
           </button>
         </div>
       </div>

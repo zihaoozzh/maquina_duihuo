@@ -11,6 +11,7 @@ import { t } from "../lib/i18n";
 import { setPendingPhotos } from "../lib/pendingPhotos";
 import Icon from "../components/Icon";
 import PageTitle from "../components/PageTitle";
+import Steps from "../components/Steps";
 
 export default function PhotoPage() {
   const navigate = useNavigate();
@@ -44,7 +45,8 @@ export default function PhotoPage() {
   return (
     <div className="space-y-4">
       <PageTitle>{t("Foto de albarán")}</PageTitle>
-      <p className="px-1 text-base text-slate-600">
+      <Steps now={1} />
+      <p className="px-1 text-lg text-slate-700">
         {t("Haz una foto de cada página, bien recta y con luz.")}
       </p>
 

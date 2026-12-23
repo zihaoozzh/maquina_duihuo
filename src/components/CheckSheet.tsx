@@ -24,6 +24,9 @@ export default function CheckSheet({ line, pricing, bohao, onConfirm, onUncheck,
   useBackToClose(onClose);
   const initial = line.checkedAt ? line.received : (line.qty ?? 1);
   const [value, setValue] = useState(String(initial).replace(".", ","));
+  // Lo normal es que llegue lo que pone el papel: se contesta con un toque. Contar solo sale si hace falta
+  const [counting, setCounting] = useState(!!line.checkedAt || line.qty == null);
+  const [editPvp, setEditPvp] = useState(false);
   // Lo que escribe la persona; null = no ha tocado el precio de venta
   const [typedPvp, setTypedPvp] = useState<string | null>(null);
   // Último precio de venta de este producto en otros albaranes (se precarga si ni esta línea ni Bohao tienen)
@@ -51,6 +54,7 @@ export default function CheckSheet({ line, pricing, bohao, onConfirm, onUncheck,
   const soloDeBohao = typedPvp == null && line.salePrice == null && !!bohao?.pvp && bohao.pvp > 0;
   const pvpParsed = parseSalePrice(pvp);
   const pvpOk = pvpParsed.ok;
+  const showPvpInput = editPvp || typedPvp != null || pvp === "";
   const confirmar = (cuantas: number) => pvpParsed.ok && onConfirm(cuantas, soloDeBohao ? null : pvpParsed.value);
   const diff = valid && line.qty != null ? n - line.qty : 0;
   const step = (d: number) => setValue(String(Math.max(0, (n ?? 0) + d)).replace(".", ","));
@@ -61,7 +65,7 @@ export default function CheckSheet({ line, pricing, bohao, onConfirm, onUncheck,
         role="dialog"
         aria-modal="true"
         aria-label={line.description || t("Comprobar mercancía")}
-        className="w-full max-h-[100dvh] max-w-3xl overflow-y-auto space-y-3 rounded-t-3xl bg-white p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl"
+        className="w-full max-h-[100dvh] max-w-3xl overflow-y-auto space-y-4 rounded-t-3xl bg-white p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
         onSubmit={(e) => {
           e.preventDefault();
@@ -70,7 +74,7 @@ export default function CheckSheet({ line, pricing, bohao, onConfirm, onUncheck,
       >
         <div className="flex items-start gap-3">
           <div className="min-w-0 flex-1">
-            <div className="text-xl font-bold leading-snug">{line.description || "—"}</div>
+            <div className="text-2xl font-bold leading-snug text-slate-900">{line.description || "—"}</div>
             <div className="text-base text-slate-600">
               {line.ean || t("Sin código")} {line.ref && `· ${line.ref}`}
             </div>
@@ -80,75 +84,99 @@ export default function CheckSheet({ line, pricing, bohao, onConfirm, onUncheck,
           </button>
         </div>
         {line.checkedAt ? <p className="rounded-2xl bg-emerald-50 px-3 py-2 text-base font-semibold text-emerald-900">{t("Este ya está comprobado. Puedes corregirlo.")}</p> : null}
-        <div className="grid grid-cols-2 gap-2 text-center">
-          <div className="rounded-2xl bg-slate-50 p-2">
-            <div className="text-sm font-semibold text-slate-600">{t("Precio")}</div>
-            <div className="text-2xl font-bold text-blue-700">{formatEur(unitPrice(line, pricing))}</div>
-            {line.discount ? (
-              <div className="text-sm text-slate-600">
-                {t("Dto %")}: {line.discount}
-              </div>
-            ) : null}
-          </div>
-          <div className="rounded-2xl bg-slate-50 p-2">
-            <div className="text-sm font-semibold text-slate-600">{t("Cantidad en el albarán")}</div>
-            <div className="text-2xl font-bold">{formatQty(line.qty)}</div>
-          </div>
-        </div>
 
-        <label className="block">
-          <span className="label">{t("¿Cuántas han llegado?")}</span>
-          <div className="flex items-center gap-2">
-            <button type="button" aria-label={t("Una menos")} className="btn-secondary h-16 w-16 shrink-0 text-3xl" onClick={() => step(-1)}>
-              −
-            </button>
-            <input
-              aria-label={t("¿Cuántas han llegado?")}
-              className="input h-16 text-center text-3xl font-bold"
-              inputMode="decimal"
-              onFocus={(e) => e.target.select()}
-              value={value}
-              onChange={(e) => setValue(e.target.value)}
-            />
-            <button type="button" aria-label={t("Una más")} className="btn-secondary h-16 w-16 shrink-0 text-3xl" onClick={() => step(1)}>
-              +
-            </button>
+        {counting ? (
+          <div className="space-y-2">
+            <span className="label">{t("¿Cuántas han llegado?")}</span>
+            <div className="flex items-center gap-3">
+              <button type="button" aria-label={t("Una menos")} className="btn-secondary h-18 w-18 shrink-0 text-4xl" onClick={() => step(-1)}>
+                −
+              </button>
+              <input
+                aria-label={t("¿Cuántas han llegado?")}
+                className="input h-18 min-w-0 text-center text-4xl font-bold"
+                inputMode="decimal"
+                onFocus={(e) => e.target.select()}
+                value={value}
+                onChange={(e) => setValue(e.target.value)}
+              />
+              <button type="button" aria-label={t("Una más")} className="btn-secondary h-18 w-18 shrink-0 text-4xl" onClick={() => step(1)}>
+                +
+              </button>
+            </div>
+            <p className={`text-center text-lg ${diff === 0 ? "text-slate-600" : "font-bold text-amber-800"}`}>
+              {t("En el albarán")}: {formatQty(line.qty)}
+              {diff !== 0 && ` · ${diff < 0 ? t("Faltan") : t("Sobran")} ${formatQty(Math.abs(diff))}`}
+            </p>
           </div>
-        </label>
-        {valid && line.qty != null && diff !== 0 && (
-          <p className={`text-center font-semibold ${diff < 0 ? "text-red-600" : "text-amber-700"}`}>
-            {diff < 0 ? `${t("Faltan")} ${formatQty(-diff)}` : `${t("Sobran")} ${formatQty(diff)}`}
-          </p>
+        ) : (
+          <div className="py-1 text-center">
+            <p className="text-lg text-slate-700">{t("En el albarán pone")}</p>
+            <p className="text-7xl font-extrabold leading-none text-slate-900">
+              {formatQty(line.qty)} <span className="text-2xl font-bold text-slate-600">{t("uds")}</span>
+            </p>
+          </div>
         )}
 
-        <label className="block">
-          <span className="label">{t("Precio de venta (€)")}</span>
-          <input
-            aria-label={t("Precio de venta (€)")}
-            className={`input text-lg ${pvpOk ? "" : "border-red-500"}`}
-            inputMode="decimal"
-            placeholder={t("Opcional")}
-            value={pvp}
-            onChange={(e) => setTypedPvp(e.target.value)}
-          />
-          {!pvpOk && <span role="alert" className="mt-1 block text-base font-semibold text-red-700">{t("Escribe un precio válido, por ejemplo 3,50, o déjalo vacío.")}</span>}
+        <div className="divide-y divide-slate-200 rounded-2xl bg-slate-50 px-4">
+          <div className="flex min-h-13 items-center justify-between gap-3 py-2 text-lg">
+            <span className="text-slate-700">{t("Precio de compra")}</span>
+            <span className="text-right font-bold text-slate-900">
+              {formatEur(unitPrice(line, pricing))}
+              {line.discount ? <span className="block text-base font-normal text-slate-600">{t("Dto %")}: {line.discount}</span> : null}
+            </span>
+          </div>
+          {showPvpInput ? (
+            <div className="space-y-1 py-3">
+              <label className="flex items-center justify-between gap-3">
+                <span className="text-lg text-slate-700">{t("Precio de venta (€)")}</span>
+                <input
+                  aria-label={t("Precio de venta (€)")}
+                  className={`input max-w-36 text-right text-xl font-bold ${pvpOk ? "" : "border-red-600"}`}
+                  inputMode="decimal"
+                  placeholder={t("Opcional")}
+                  autoFocus={editPvp}
+                  value={pvp}
+                  onFocus={(e) => {
+                    setEditPvp(true);
+                    e.target.select();
+                  }}
+                  onChange={(e) => setTypedPvp(e.target.value)}
+                />
+              </label>
+              {!pvpOk && <p role="alert" className="text-base font-semibold text-red-700">{t("Escribe un precio válido, por ejemplo 3,50, o déjalo vacío.")}</p>}
+            </div>
+          ) : (
+            <button type="button" className="flex min-h-13 w-full items-center justify-between gap-3 py-2 text-left text-lg" onClick={() => setEditPvp(true)}>
+              <span className="text-slate-700">{t("Precio de venta")}</span>
+              <span className="text-right font-bold text-slate-900">
+                {pvpParsed.ok && formatEur(pvpParsed.value)} <span className="ml-2 font-semibold text-blue-700">{t("Cambiar")}</span>
+              </span>
+            </button>
+          )}
           {bohao && (bohao.pvp != null || bohao.cost != null) && (
-            <span className="mt-1 block text-base font-semibold text-slate-700">
+            <p className="py-2.5 text-base text-slate-600">
               {t("Ahora en Bohao")}: {bohao.pvp != null && <>{t("PVP")} {bohao.pvp > 0 ? formatEur(bohao.pvp) : t("Sin precio")}</>}
               {bohao.pvp != null && bohao.cost != null && " · "}
               {bohao.cost != null && <>{t("Coste")} {formatEur(bohao.cost)}</>}
-            </span>
+            </p>
           )}
-          {pvpOk && last != null && <span className="mt-1 block text-sm text-slate-600">{t("Último precio de venta")}: {formatEur(last)}</span>}
-        </label>
+        </div>
 
-        <button type="submit" className="btn-primary min-h-16 w-full text-xl" disabled={!valid || !pvpOk}>
-          <Icon name="check" className="h-6 w-6" /> {valid ? `${t("Han llegado")} ${formatQty(n)}` : t("Aceptar")}
+        <button type="submit" className="btn-primary min-h-18 w-full text-2xl" disabled={!valid || !pvpOk}>
+          <Icon name="check" className="h-7 w-7" /> {counting ? (valid ? `${t("Han llegado")} ${formatQty(n)}` : t("Aceptar")) : `${t("Sí, han llegado")} ${formatQty(n)}`}
         </button>
         {!line.checkedAt && (
-          <button type="button" className="btn-secondary w-full" disabled={!pvpOk} onClick={() => confirmar(0)}>
-            {t("No ha llegado")}
-          </button>
+          <div className="flex gap-3">
+            {!counting && (
+              <button type="button" className="btn-secondary min-w-0 flex-1" onClick={() => setCounting(true)}>
+                {t("Otra cantidad")}
+              </button>
+            )}
+            <button type="button" className="btn-secondary min-w-0 flex-1" disabled={!pvpOk} onClick={() => confirmar(0)}>
+              {t("No ha llegado")}
+            </button>
+          </div>
         )}
         {line.checkedAt ? (
           <button type="button" className="min-h-12 w-full text-base font-semibold text-slate-700 underline" onClick={onUncheck}>

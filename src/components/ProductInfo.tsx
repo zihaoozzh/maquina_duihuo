@@ -1,5 +1,7 @@
 import { Link } from "react-router-dom";
 import { useLiveQuery } from "dexie-react-hooks";
+import { useEffect, useRef } from "react";
+import { say } from "../lib/voice";
 import { catalogProduct, findLinesByCode } from "../lib/db";
 import { formatDate, formatEur, formatQty } from "../lib/num";
 import { pricingOf, unitPrice, withVat, withoutVat } from "../lib/pricing";
@@ -11,6 +13,13 @@ import MoreOptions from "./MoreOptions";
 export default function ProductInfo({ code, onEditing }: { code: string; onEditing?: (editing: boolean) => void }) {
   const product = useLiveQuery(() => catalogProduct(code), [code]);
   const lines = useLiveQuery(() => findLinesByCode(code), [code]);
+  // El precio de venta se dice en voz alta una vez por producto (el de compra nunca: puede haber clientes delante)
+  const said = useRef("");
+  useEffect(() => {
+    if (!product?.pvp || said.current === code) return;
+    said.current = code;
+    say(formatEur(product.pvp));
+  }, [code, product]);
   if (lines === undefined) return <div className="card text-slate-600">…</div>;
 
   const latest = lines[0];
@@ -26,13 +35,13 @@ export default function ProductInfo({ code, onEditing }: { code: string; onEditi
     <div className="space-y-3">
       <div className="card space-y-3">
         <div>
-          <div className="text-xl font-bold leading-snug">{name || t("No conozco este producto")}</div>
+          <div className="text-2xl font-bold leading-snug">{name || t("No conozco este producto")}</div>
           <div className="text-base text-slate-600">{code}</div>
         </div>
         {product && (
-          <div className="rounded-2xl bg-blue-50 p-3 text-center">
+          <div className="rounded-2xl bg-blue-50 px-3 py-4 text-center">
             <div className="text-base font-semibold text-slate-700">{t("Se vende a")}</div>
-            <div className="text-4xl font-extrabold text-blue-700">{product.pvp ? formatEur(product.pvp) : t("Sin precio")}</div>
+            <div className="text-6xl font-extrabold leading-tight text-blue-800">{product.pvp ? formatEur(product.pvp) : t("Sin precio")}</div>
           </div>
         )}
         {product && <CambiarPrecio key={product.key} product={product} onEditing={onEditing} />}
@@ -56,8 +65,7 @@ export default function ProductInfo({ code, onEditing }: { code: string; onEditi
         </MoreOptions>
       )}
 
-      <div className="card">
-        <h3 className="mb-2 font-bold">{t("En albaranes")}</h3>
+      <MoreOptions title="En qué albaranes está">
         {lines.length === 0 ? (
           <p className="text-slate-600">{t("No aparece en ningún albarán.")}</p>
         ) : (
@@ -87,7 +95,7 @@ export default function ProductInfo({ code, onEditing }: { code: string; onEditi
             ))}
           </ul>
         )}
-      </div>
+      </MoreOptions>
     </div>
   );
 }

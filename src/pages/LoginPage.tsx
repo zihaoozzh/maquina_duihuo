@@ -33,7 +33,7 @@ export default function LoginPage() {
         <div className="mx-auto grid h-[88px] w-[88px] place-items-center rounded-3xl bg-blue-700 text-4xl font-bold leading-none text-white" aria-hidden="true">
           对货
         </div>
-        <h1 className="pt-2 text-[26px] font-extrabold text-slate-900">{t("Inicia sesión")}</h1>
+        <h1 className="pt-2 text-3xl font-extrabold text-slate-900">{t("Inicia sesión")}</h1>
         <p className="text-lg text-slate-600">{t("Con tu cuenta de la tienda")}</p>
       </div>
       <form className="space-y-5" onSubmit={login}>
