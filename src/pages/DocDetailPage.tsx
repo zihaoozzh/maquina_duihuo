@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useLiveQuery } from "dexie-react-hooks";
 import Scanner from "../components/Scanner";
+import KeyboardScan from "../components/KeyboardScan";
 import CheckSheet from "../components/CheckSheet";
 import BohaoEstado from "../components/BohaoEstado";
 import { ask } from "../components/ConfirmDialog";
@@ -27,6 +28,14 @@ import Icon from "../components/Icon";
 import { exportDocToExcel } from "../lib/export";
 import { originalFileUrl } from "../lib/sync";
 import { useWorkerName } from "../lib/worker";
+import { useBackToClose } from "../lib/backToClose";
+import { useHoldReload } from "../lib/appReload";
+
+/** Aparte de la ventana: al pasar de un producto a otro con la pistola, «atrás» sigue siendo un solo paso */
+function BackToClose({ onClose }: { onClose: () => void }) {
+  useBackToClose(onClose);
+  return null;
+}
 
 export default function DocDetailPage() {
   const { id = "" } = useParams();
@@ -42,6 +51,8 @@ export default function DocDetailPage() {
   const hasLocalFile = useLiveQuery(async () => !!(await db.files.get(id)), [id]);
   const worker = useWorkerName();
   const [open, setOpen] = useState<DocLine | null>(null);
+  /** Aviso para la ventana del producto que se acaba de abrir */
+  const [sheetNotice, setSheetNotice] = useState("");
   const [flash, setFlash] = useState<{ kind: "ok" | "diff" | "bad"; text: string } | null>(null);
   const [editing, setEditing] = useState<{ meta: { supplier: string; number: string; date: string }; lines: EditableLine[] } | null>(null);
   const [saving, setSaving] = useState(false);
@@ -52,6 +63,8 @@ export default function DocDetailPage() {
   const [sent, setSent] = useState(false);
   /** Se ha entrado con productos por comprobar: al acabar se enseña «Todo comprobado» con el botón de volver */
   const wasPending = useRef(false);
+
+  useHoldReload("albaran", !!editing || !!open);
 
   // Envío automático a Bohao: alta de productos nuevos y, al terminar de comprobar, el albarán completo
   // (el catálogo puede terminar de bajar con el albarán ya abierto: entonces se vuelve a mirar)
@@ -92,9 +105,28 @@ export default function DocDetailPage() {
   const typedCode = typed.trim().toLowerCase();
   const matchesTyped = (l: DocLine) => typedCode.length < 3 || matchesCode(l, typedCode) || l.ean.endsWith(typedCode) || l.ref.toLowerCase().endsWith(typedCode) || normalizeText(l.description).includes(normalizeText(typedCode));
 
+  function openSheet(line: DocLine) {
+    setSheetNotice("");
+    setOpen(line);
+  }
+
+  /** La primera línea con ese código (o referencia) que aún no esté comprobada */
+  const findLine = (matches: (l: DocLine) => boolean) => lines!.find((l) => matches(l) && !l.checkedAt) ?? lines!.find(matches);
+
+  /** Código de la pistola con la ventana de un producto abierta: nunca se guarda como cantidad ni como precio */
+  function onScanInSheet(current: DocLine, code: string): string | null {
+    const line = findLine((l) => matchesCode(l, code));
+    beep(!!line);
+    if (!line) return `${code} · ${t("No está en este albarán")}`;
+    if (line.id === current.id || (line.key !== "" && line.key === current.key)) return t("Ya estás en este producto: escribe cuántas.");
+    setFlash(null);
+    setSheetNotice(current.checkedAt ? "" : `${current.description || current.ean}: ${t("sigue sin comprobar.")}`);
+    setOpen(line);
+    return null;
+  }
+
   function openCode(code: string, matches: (l: DocLine) => boolean) {
-    // La primera línea con ese código (o referencia) que aún no esté comprobada
-    const line = lines!.find((l) => matches(l) && !l.checkedAt) ?? lines!.find(matches);
+    const line = findLine(matches);
     if (!line) {
       navigator.vibrate?.([80, 60, 80]);
       beep(false);
@@ -105,7 +137,7 @@ export default function DocDetailPage() {
     beep(true);
     say(line.checkedAt ? t("Este ya está comprobado") : line.qty == null ? t("¿Cuántas han llegado?") : `${formatQty(line.qty)} ${line.qty === 1 ? t("unidad") : t("unidades")}`);
     setFlash(null);
-    setOpen(line);
+    openSheet(line);
   }
 
   async function confirmLine(line: DocLine, received: number, salePrice: number | null) {
@@ -279,6 +311,7 @@ export default function DocDetailPage() {
 
       {!finished && lines.length > 0 && (
         <div className="space-y-2">
+          {!open && <KeyboardScan onCode={(code) => openCode(code, (l) => matchesCode(l, code))} />}
           <Scanner onCode={(code) => openCode(code, (l) => matchesCode(l, code))} paused={!!open} compact />
           <p role="status" className={`rounded-2xl px-3 py-2.5 text-center text-base font-semibold ${flash ? flashStyle[flash.kind] : "text-slate-700"}`}>
             {flash ? flash.text : t("Enfoca el código de barras o toca un producto de la lista")}
@@ -314,7 +347,7 @@ export default function DocDetailPage() {
           {todoShown.length > 0 ? (
             <ul className={list}>
               {todoShown.map((l) => (
-                <LineRow key={l.id} line={l} pricing={pricing} bohaoPvp={bohaoPorClave.get(l.key)?.pvp} onClick={() => setOpen(l)} />
+                <LineRow key={l.id} line={l} pricing={pricing} bohaoPvp={bohaoPorClave.get(l.key)?.pvp} onClick={() => openSheet(l)} />
               ))}
             </ul>
           ) : (
@@ -330,7 +363,7 @@ export default function DocDetailPage() {
           </h2>
           <ul className={list}>
             {doneShown.map((l) => (
-              <LineRow key={l.id} line={l} pricing={pricing} bohaoPvp={bohaoPorClave.get(l.key)?.pvp} onClick={() => setOpen(l)} />
+              <LineRow key={l.id} line={l} pricing={pricing} bohaoPvp={bohaoPorClave.get(l.key)?.pvp} onClick={() => openSheet(l)} />
             ))}
           </ul>
         </section>
@@ -362,12 +395,15 @@ export default function DocDetailPage() {
         </button>
       </MoreOptions>
 
+      {open && <BackToClose onClose={() => setOpen(null)} />}
       {open && (
         <CheckSheet
           key={open.id}
           line={open}
           pricing={pricing}
           bohao={bohaoPorClave.get(open.key) ?? null}
+          notice={sheetNotice}
+          onScanned={(code) => onScanInSheet(open, code)}
           onClose={() => setOpen(null)}
           onConfirm={(n, pvp) => confirmLine(open, n, pvp)}
           onUncheck={() =>

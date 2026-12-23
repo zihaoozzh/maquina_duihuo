@@ -1,13 +1,15 @@
 /** 对货: ventana que sale al escanear un producto del albarán. Pregunta cuántas han llegado. */
 import { useEffect, useState } from "react";
-import { db, type DocLine } from "../lib/db";
+import type { DocLine } from "../lib/db";
 import type { CatalogProduct } from "../lib/catalog";
-import { parseSalePrice, pickLastSalePrice, pvpInicial } from "../lib/salePrice";
+import { parseSalePrice, pvpInicial } from "../lib/salePrice";
 import { formatEur, formatQty, parseNumber } from "../lib/num";
 import { unitPrice, type Pricing } from "../lib/pricing";
 import { t } from "../lib/i18n";
-import { useBackToClose } from "../lib/backToClose";
+import { isNotQty, looksLikeScannedCode, MAX_QTY } from "../lib/gun";
+import { lastSalePrice } from "../lib/lookups";
 import Icon from "./Icon";
+import KeyboardScan from "./KeyboardScan";
 
 interface Props {
   line: DocLine;
@@ -16,14 +18,18 @@ interface Props {
   /** Lo que hay ahora en Bohao para este producto (catálogo sincronizado), si existe */
   bohao?: CatalogProduct | null;
   onConfirm: (received: number, salePrice: number | null) => void;
+  /** Ha llegado un código de la pistola con esta ventana abierta: abre ese producto o devuelve por qué no */
+  onScanned: (code: string) => string | null;
+  /** Aviso con el que se abre la ventana */
+  notice?: string;
   onUncheck: () => void;
   onClose: () => void;
 }
 
-export default function CheckSheet({ line, pricing, bohao, onConfirm, onUncheck, onClose }: Props) {
-  useBackToClose(onClose);
-  const initial = line.checkedAt ? line.received : (line.qty ?? 1);
-  const [value, setValue] = useState(String(initial).replace(".", ","));
+export default function CheckSheet({ line, pricing, bohao, onConfirm, onScanned, notice: firstNotice = "", onUncheck, onClose }: Props) {
+  const initial = String(line.checkedAt ? line.received : (line.qty ?? 1)).replace(".", ",");
+  const [value, setValue] = useState(initial);
+  const [notice, setNotice] = useState(firstNotice);
   // Lo normal es que llegue lo que pone el papel: se contesta con un toque. Contar solo sale si hace falta
   const [counting, setCounting] = useState(!!line.checkedAt || line.qty == null);
   const [editPvp, setEditPvp] = useState(false);
@@ -34,12 +40,7 @@ export default function CheckSheet({ line, pricing, bohao, onConfirm, onUncheck,
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const ref = line.ref.trim().toLowerCase();
-      const same = (await db.lines.toArray()).filter((l) => l.id !== line.id && l.salePrice != null && ((line.key !== "" && l.key === line.key) || (ref !== "" && l.ref.trim().toLowerCase() === ref)));
-      if (!same.length) return;
-      const docs = await db.docs.bulkGet([...new Set(same.map((l) => l.docId))]);
-      const created = new Map(docs.filter((d) => d).map((d) => [d!.id, d!.createdAt]));
-      const v = pickLastSalePrice(same.map((l) => ({ salePrice: l.salePrice, when: l.checkedAt ?? created.get(l.docId) ?? 0 })));
+      const v = await lastSalePrice(line);
       if (!cancelled && v != null) setLast(v);
     })().catch(console.error);
     return () => {
@@ -48,16 +49,31 @@ export default function CheckSheet({ line, pricing, bohao, onConfirm, onUncheck,
   }, [line.id, line.key, line.ref]);
 
   const n = parseNumber(value);
-  const valid = n != null && n >= 0;
-  const pvp = typedPvp ?? String(pvpInicial(line.salePrice, bohao?.pvp, last) ?? "").replace(".", ",");
+  // Solo se mira lo que se escribe: lo que ya venía puesto vale siempre
+  const badQty = value !== initial && isNotQty(value, line.qty);
+  const valid = n != null && n >= 0 && !badQty;
+  const prefilled = String(pvpInicial(line.salePrice, bohao?.pvp, last) ?? "").replace(".", ",");
+  const pvp = typedPvp ?? prefilled;
   // Enseñar el precio de Bohao no es escribirlo: sin tocarlo, no se guarda ni se manda
   const soloDeBohao = typedPvp == null && line.salePrice == null && !!bohao?.pvp && bohao.pvp > 0;
-  const pvpParsed = parseSalePrice(pvp);
+  // Un precio con muchos decimales que viene de Bohao no es un código: solo se mira lo escrito
+  const pvpParsed = typedPvp == null ? { ok: true as const, value: parseNumber(pvp) } : parseSalePrice(typedPvp);
+  // La pistola escribe detrás de lo que ya había («2» + código): se quita para quedarse con el código
+  const codeIn = (typed: string, before: string) => [typed.startsWith(before) ? typed.slice(before.length) : "", typed].find(looksLikeScannedCode);
+  const scanned = codeIn(value, initial) ?? codeIn(typedPvp ?? "", prefilled);
   const pvpOk = pvpParsed.ok;
   const showPvpInput = editPvp || typedPvp != null || pvp === "";
   const confirmar = (cuantas: number) => pvpParsed.ok && onConfirm(cuantas, soloDeBohao ? null : pvpParsed.value);
   const diff = valid && line.qty != null ? n - line.qty : 0;
   const step = (d: number) => setValue(String(Math.max(0, (n ?? 0) + d)).replace(".", ","));
+
+  function takeScanned(code: string) {
+    const why = onScanned(code);
+    if (why == null) return; // se ha abierto el otro producto
+    if (badQty) setValue(initial);
+    if (typedPvp != null && looksLikeScannedCode(typedPvp)) setTypedPvp(null);
+    setNotice(why);
+  }
 
   return (
     <div className="fixed inset-0 z-40 !m-0 flex items-end justify-center bg-black/40" onClick={onClose}>
@@ -69,6 +85,7 @@ export default function CheckSheet({ line, pricing, bohao, onConfirm, onUncheck,
         onClick={(e) => e.stopPropagation()}
         onSubmit={(e) => {
           e.preventDefault();
+          if (scanned) return takeScanned(scanned.replace(/\s/g, ""));
           if (valid) confirmar(n);
         }}
       >
@@ -83,6 +100,8 @@ export default function CheckSheet({ line, pricing, bohao, onConfirm, onUncheck,
             {t("Cerrar")}
           </button>
         </div>
+        <KeyboardScan onCode={takeScanned} />
+        {notice && <p role="alert" className="rounded-2xl bg-amber-50 px-3 py-2 text-base font-semibold text-amber-900">{notice}</p>}
         {line.checkedAt ? <p className="rounded-2xl bg-emerald-50 px-3 py-2 text-base font-semibold text-emerald-900">{t("Este ya está comprobado. Puedes corregirlo.")}</p> : null}
 
         {counting ? (
@@ -106,8 +125,9 @@ export default function CheckSheet({ line, pricing, bohao, onConfirm, onUncheck,
             </div>
             <p className={`text-center text-lg ${diff === 0 ? "text-slate-600" : "font-bold text-amber-800"}`}>
               {t("En el albarán")}: {formatQty(line.qty)}
-              {diff !== 0 && ` · ${diff < 0 ? t("Faltan") : t("Sobran")} ${formatQty(Math.abs(diff))}`}
+              {!badQty && diff !== 0 && ` · ${diff < 0 ? t("Faltan") : t("Sobran")} ${formatQty(Math.abs(diff))}`}
             </p>
+            {badQty && !scanned && <p role="alert" className="text-center text-base font-semibold text-red-700">{t("Como mucho")} {MAX_QTY}</p>}
           </div>
         ) : (
           <div className="py-1 text-center">
@@ -163,7 +183,7 @@ export default function CheckSheet({ line, pricing, bohao, onConfirm, onUncheck,
           )}
         </div>
 
-        <button type="submit" className="btn-primary min-h-18 w-full text-2xl" disabled={!valid || !pvpOk}>
+        <button type="submit" className="btn-primary min-h-18 w-full text-2xl" disabled={!scanned && (!valid || !pvpOk)}>
           <Icon name="check" className="h-7 w-7" /> {counting ? (valid ? `${n === 1 ? t("Ha llegado") : t("Han llegado")} ${formatQty(n)}` : t("Aceptar")) : `${n === 1 ? t("Sí, ha llegado") : t("Sí, han llegado")} ${formatQty(n)}`}
         </button>
         {!line.checkedAt && (

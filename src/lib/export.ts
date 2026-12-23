@@ -5,12 +5,11 @@
  */
 import { db, type DeliveryDoc, type DocLine } from "./db";
 import { costLabel, t } from "./i18n";
+import { localDate } from "./localDate";
 import { lineAmount, pricingOf, unitPrice, withVat, type Pricing } from "./pricing";
 
 /** Nombre de archivo sin caracteres raros */
 const safe = (s: string) => s.replace(/[\\/:*?"<>|]+/g, "-").trim() || "albaran";
-
-const today = () => new Date().toISOString().slice(0, 10);
 
 function lineRow(l: DocLine, pricing: Pricing) {
   const diff = l.checkedAt && l.qty != null ? l.received - l.qty : null;
@@ -73,5 +72,5 @@ export async function exportAllToExcel(): Promise<void> {
     "lines",
   );
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(catalog), "catalog");
-  XLSX.writeFile(wb, `duihuo-copia-${today()}.xlsx`);
+  XLSX.writeFile(wb, `duihuo-copia-${localDate()}.xlsx`);
 }

@@ -30,6 +30,8 @@ import { bestBohaoSupplier, loadBohaoSuppliers, type BohaoSupplier } from "../li
 import { createSupplier, listSuppliers, type Supplier } from "../lib/suppliers";
 import type { SharedFormat } from "../lib/sharedFormats";
 import { useLiveQuery } from "dexie-react-hooks";
+import { useHoldReload } from "../lib/appReload";
+import { localDate } from "../lib/localDate";
 
 type Step =
   | { kind: "pick" }
@@ -128,6 +130,9 @@ export default function UploadPage() {
   const [lines, setLines] = useState<EditableLine[]>([]);
   const [meta, setMeta] = useState({ supplier: "", number: "", date: "" });
   const [saving, setSaving] = useState(false);
+  /** Dos toques seguidos en «Guardar» no deben guardar dos albaranes */
+  const savingRef = useRef(false);
+  useHoldReload("leyendo", step.kind !== "pick");
   /** Excel importado con columnas elegidas: su IVA y el mapeo para recordarlo al guardar */
   /** Lectura del Excel de la pantalla de revisión: para volver a «Cambiar columnas» */
   const [excelRead, setExcelRead] = useState<ExcelRead | null>(null);
@@ -204,7 +209,7 @@ export default function UploadPage() {
     if (notice) setNotice(notice);
     setFooter({ totals: doc.footerTotals, adjustments: doc.adjustments });
     setLines(doc.lines.length ? doc.lines.map(toEditable) : [emptyLine()]);
-    setMeta({ supplier: supplierRef.current?.name || doc.supplier, number: doc.number, date: doc.date || new Date().toISOString().slice(0, 10) });
+    setMeta({ supplier: supplierRef.current?.name || doc.supplier, number: doc.number, date: doc.date || localDate() });
     setPricingEdit(null);
     setIvaQuestion(null);
     setMissing(false);
@@ -366,9 +371,11 @@ export default function UploadPage() {
 
   /** Excel con las columnas elegidas: se guarda directamente (y se recuerdan las columnas) */
   async function importExcel(mapping: ExcelMapping, parsed: ParsedLine[], m: MapperMeta, matrix: string[][], fromDocument?: boolean, shared?: SharedFormat) {
-    if ((await alreadyUploaded(m, parsed)) && !(await askDuplicate())) return;
+    if (savingRef.current) return;
+    savingRef.current = true;
     setSaving(true);
     try {
+      if ((await alreadyUploaded(m, parsed)) && !(await askDuplicate())) return;
       await saveMapping(matrix, mapping, m.supplier, fromDocument, shared);
       const id = await saveDocument(
         { ...m, ...fileMeta(), ...(mapping.pricesWithIva ? { pricesWithIva: true } : {}), ivaRate: mapping.ivaRate },
@@ -382,6 +389,7 @@ export default function UploadPage() {
       console.error(e);
       setNotice(`${t("No se pudo guardar. Inténtalo de nuevo.")} ${e instanceof Error ? e.message : ""}`);
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   }
@@ -394,10 +402,12 @@ export default function UploadPage() {
       questionsRef.current?.scrollIntoView({ block: "center", behavior: "smooth" });
       return;
     }
-    if ((await alreadyUploaded(meta, clean)) && !(await askDuplicate())) return;
-    if (check?.kind === "mismatch" && !(await ask({ text: t("Las cuentas no cuadran con el papel"), detail: t("Mira si falta algún producto o hay algún precio mal."), yes: t("Guardar igualmente"), no: t("Volver a mirarlo"), preferNo: true }))) return;
+    if (savingRef.current) return;
+    savingRef.current = true;
     setSaving(true);
     try {
+      if ((await alreadyUploaded(meta, clean)) && !(await askDuplicate())) return;
+      if (check?.kind === "mismatch" && !(await ask({ text: t("Las cuentas no cuadran con el papel"), detail: t("Mira si falta algún producto o hay algún precio mal."), yes: t("Guardar igualmente"), no: t("Volver a mirarlo"), preferNo: true }))) return;
       if (excelChoice) {
         // Las filas que se han quitado a mano se recuerdan: la próxima vez de este proveedor se quitan solas
         const kept = new Set(clean.map((l) => lineKey(l)));
@@ -417,6 +427,7 @@ export default function UploadPage() {
       console.error(e);
       setNotice(`${t("No se pudo guardar. Inténtalo de nuevo.")} ${e instanceof Error ? e.message : ""}`);
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   }

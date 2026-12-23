@@ -70,16 +70,20 @@ export const toRows = (matrix: string[][]): Row[] => matrix.map((r) => r.map((te
  */
 const CN_HEADERS: [RegExp, string][] = [
   [/条形码|条码/g, " ean "],
-  [/商品编号|货号|短码|编号/g, " referencia "],
+  [/商品编[号码]|货号|短码|编[号码]/g, " referencia "],
   [/西文名|西语名|西班牙文名|外文名/g, " descripcion "],
   [/中文品名|中文名/g, " chino "],
   [/品名/g, " descripcion "],
-  [/数目|数量|件数/g, " cantidad "],
+  [/数目|数量/g, " cantidad "],
+  // «件数» suelen ser cajas: solo es la cantidad si no hay otra columna
+  [/件数/g, " unidades "],
+  // El precio de venta al público no es el de compra (va antes de «单价» y «价格»)
+  [/(建议)?(零售|销售)(单价|价格|价)|售价/g, " precio venta "],
   // «折后价» = precio ya con el descuento; «原价» = precio de lista (el que va a Bohao, con el descuento aparte)
   [/折后价/g, " precio final "],
-  [/原价|单价|批发价|进货价|进价|价格/g, " precio "],
+  [/原价|单价|批发价|进货价|供货价|进价|价格/g, " precio "],
   [/折扣/g, " dto "],
-  [/合价|小计|总价|金额/g, " importe "],
+  [/合价|小计|总价|总额|金额/g, " importe "],
 ];
 
 export function translateHeader(text: string): string {
@@ -93,6 +97,13 @@ const PACK_RE = /paq|pack|caja|cajint|master|inner|duns|dun14|pqte|paquete|envas
 /** Título de precio que ya lleva IVA */
 const CON_IVA_RE = /con iva|c\/ ?iva|iva incl|iva inc|incl\.? ?iva|含税/i;
 
+/** Precio de venta al público (PVP): solo se toma como precio de compra si no hay ningún otro */
+const RETAIL_RE = /venta|p\.?v\.?p|recomendad|publico/;
+const EXCEL_HEADER_MATCHERS: typeof LINE_HEADER_MATCHERS = {
+  ...LINE_HEADER_MATCHERS,
+  price: LINE_HEADER_MATCHERS.price.map((m) => (h: string) => (RETAIL_RE.test(h) ? Math.min(1, m(h)) : m(h))),
+};
+
 /** Número de columnas de la hoja */
 export const columnCount = (matrix: string[][]) => matrix.reduce((m, r) => Math.max(m, r.length), 0);
 
@@ -105,7 +116,7 @@ export function guessMapping(sheet: Sheet, defaults: { pricesWithIva?: boolean; 
   const base = { sheet: sheet.name, pricesWithIva: defaults.pricesWithIva ?? false, ivaRate: defaults.ivaRate ?? 21, ivaMode: "auto" as const };
   // Para buscar los títulos: chino traducido y columnas de cajas apartadas
   const headerRows = rows.slice(0, 40).map((r) => r.map((c) => ({ ...c, text: PACK_RE.test(c.text) ? "·" : translateHeader(c.text) })));
-  const header = findHeader<LineField>(headerRows, LINE_HEADER_MATCHERS, { minFields: 2, required: ["qty", "price", "total", "ean", "description"] });
+  const header = findHeader<LineField>(headerRows, EXCEL_HEADER_MATCHERS, { minFields: 2, required: ["qty", "price", "total", "ean", "description"] });
   if (header) {
     const columns: ExcelMapping["columns"] = {};
     for (const f of MAP_FIELDS) {
