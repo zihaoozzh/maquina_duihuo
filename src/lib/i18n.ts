@@ -4,6 +4,19 @@ import { useSyncExternalStore } from "react";
 export type Lang = "es" | "zh";
 
 const ZH: Record<string, string> = {
+  "Cambiar el precio": "改价格",
+  "Poner precio": "定价格",
+  "Precio de venta nuevo (€)": "新的售价（€）",
+  "Precio de ahora": "现在的价格",
+  "Escribe el precio, por ejemplo 3,50": "请输入价格，例如 3,50",
+  "Cambiar a": "改成",
+  "Sí, cambiar a": "是的，改成",
+  "Es muy distinto del precio de ahora. ¿Seguro que está bien?": "和现在的价格差很多。确定没写错吗？",
+  "No se ha cambiado el precio. Mira si hay internet e inténtalo otra vez.": "价格没有改。请检查网络，再试一次。",
+  "Enviando a la caja…": "正在发送到收银机……",
+  "La caja no contesta. Si está apagada, el precio se cambiará solo al encenderla.": "收银机没有回应。如果关机了，开机后会自动改价格。",
+  "Ya está en la caja": "收银机已改好",
+  "La caja no ha podido cambiar el precio. Inténtalo otra vez.": "收银机没能改价格。请再试一次。",
   "Versión de la app": "应用版本",
   "¿Los precios de este albarán ya llevan IVA?": "这张送货单的价格已经含税了吗？",
   "El albarán no trae totales para comprobarlo. Solo te lo pregunto esta vez: se recuerda para este proveedor.": "送货单没有合计，无法核对。只问这一次：会为这个供应商记住。",
@@ -297,6 +310,8 @@ const ZH: Record<string, string> = {
   "Opcional": "可不填",
   "Último precio de venta": "上次售价",
   "Ahora en Bohao": "博浩现价",
+  "Sin precio": "没有价格",
+  "Este albarán es antiguo. Si eliges proveedor, al estar todo comprobado se mete en Bohao y su stock se suma. ¿Seguir?": "这是旧送货单。选择供应商后，全部核对完就会录入博浩并增加库存。要继续吗？",
   "Escribe un precio válido, por ejemplo 3,50, o déjalo vacío.": "请输入正确的价格，例如 3,50，或留空。",
   "No hay albaranes por comprobar": "没有待核对的送货单",
   "Ver todos": "查看全部",

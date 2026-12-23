@@ -23,8 +23,8 @@ export interface BohaoOptions {
   unit: Record<string, number>;
   /** Proveedor de Bohao (EmpresaID) con el que se inyecta el albarán */
   supplier_id: number | null;
-  /** PVP escrito a mano por línea (id de línea → PVP) */
-  pvp: Record<string, number>;
+  /** PVP escrito a mano por línea (id de línea → PVP). null = ya se mandó al comprobarla: el agente no debe volver a ponerlo */
+  pvp: Record<string, number | null>;
   /** Envío automático al terminar de comprobar: el agente simula y escribe sin pedir aprobación */
   auto?: boolean;
 }
@@ -167,18 +167,58 @@ export interface BohaoPriceJob {
   pvp?: number;
 }
 
-export async function enqueuePriceChange(docId: string, job: BohaoPriceJob): Promise<void> {
-  const { error } = await client().from("bohao_queue").insert({ doc_id: docId, status: "pendiente", options: job });
+/** `jobId`: para poder preguntar después cómo ha ido (ver estadoTrabajo). */
+export async function enqueuePriceChange(docId: string, job: BohaoPriceJob, jobId?: string): Promise<void> {
+  const { error } = await client().from("bohao_queue").insert({ ...(jobId ? { id: jobId } : {}), doc_id: docId, status: "pendiente", options: job });
   if (error) throw error;
 }
 
-/** Líneas de un albarán cuyo precio de compra ya se dejó en la cola (al crear el producto o como cambio de precio). */
-export async function lineasConPrecioEnviado(docId: string): Promise<Set<string>> {
-  const { data, error } = await client().from("bohao_queue").select("options").eq("doc_id", docId).in("options->>kind", ["precio", "producto"]);
+/** Cómo va un trabajo de la cola (null = no está). */
+export async function estadoTrabajo(jobId: string): Promise<Pick<BohaoJob, "status" | "result"> | null> {
+  const { data, error } = await client().from("bohao_queue").select("status,result").eq("id", jobId).limit(1);
   if (error) throw error;
-  const jobs = (data as { options: { line_id?: string; unit?: number | null } }[] | null) ?? [];
-  return new Set(jobs.flatMap((j) => (j.options.unit != null && j.options.line_id ? [j.options.line_id] : [])));
+  return (data as Pick<BohaoJob, "status" | "result">[])[0] ?? null;
 }
+
+export interface TrabajoDeLinea {
+  status: BohaoStatus;
+  options: { line_id?: string; unit?: number | null; pvp?: number | null };
+  result: { text?: string } | null;
+}
+
+/** El agente cierra como «hecho» trabajos que no han cambiado nada: alta de algo que ya existía, o precio de algo que no existe. */
+const sinEfecto = (j: TrabajoDeLinea) => j.status === "error" || j.status === "cancelado" || /^El producto .* (ya existe|no existe) en Bohao/s.test(j.result?.text ?? "");
+
+/** Trabajos de alta y de precio de las líneas de un albarán, del más nuevo al más viejo. */
+async function trabajosDeLineas(docId: string): Promise<TrabajoDeLinea[]> {
+  const { data, error } = await client().from("bohao_queue").select("status,options,result").eq("doc_id", docId).in("options->>kind", ["precio", "producto"]).order("created_at", { ascending: false });
+  if (error) throw error;
+  return (data as TrabajoDeLinea[] | null) ?? [];
+}
+
+/** Líneas cuyo precio de compra ya ha llegado a Bohao o está en camino. */
+export function conPrecioDeCompra(jobs: TrabajoDeLinea[]): Set<string> {
+  return new Set(jobs.flatMap((j) => (j.options.unit != null && j.options.line_id && !sinEfecto(j) ? [j.options.line_id] : [])));
+}
+
+/** PVP que cada línea ya ha puesto en Bohao: el de su último trabajo con PVP, solo si el agente lo aplicó. `jobs`: del más nuevo al más viejo. */
+export function pvpAplicados(jobs: TrabajoDeLinea[]): Map<string, number> {
+  const vistas = new Set<string>();
+  const out = new Map<string, number>();
+  for (const j of jobs) {
+    const id = j.options.line_id;
+    if (!id || j.options.pvp == null || vistas.has(id)) continue;
+    vistas.add(id);
+    if (j.status === "hecho" && !sinEfecto(j)) out.set(id, j.options.pvp);
+  }
+  return out;
+}
+
+/** Líneas de un albarán cuyo precio de compra ya se dejó en la cola (al crear el producto o como cambio de precio). */
+export const lineasConPrecioEnviado = async (docId: string): Promise<Set<string>> => conPrecioDeCompra(await trabajosDeLineas(docId));
+
+/** PVP que ya están puestos en Bohao desde este albarán (id de línea → PVP). */
+export const pvpYaEnviados = async (docId: string): Promise<Map<string, number>> => pvpAplicados(await trabajosDeLineas(docId));
 
 /** Pide al agente cambiar el proveedor de un albarán que ya está escrito en Bohao. */
 export async function enqueueSupplierChange(docId: string, supplierId: number): Promise<void> {

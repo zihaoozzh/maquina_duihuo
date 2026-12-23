@@ -4,8 +4,8 @@
  *  2. Al terminar de comprobar todas las líneas: se deja UN trabajo «albarán» con lo realmente recibido; el agente lo
  *     simula y lo escribe solo (albarán, stock, coste y los PVP escritos). El stock entra solo aquí, nunca antes.
  */
-import { type DeliveryDoc, type DocLine } from "./db";
-import { enqueue, latestJob, type BohaoOptions } from "./bohao";
+import { db, type DeliveryDoc, type DocLine } from "./db";
+import { enqueue, latestJob, pvpYaEnviados, type BohaoOptions } from "./bohao";
 import { altaSiProcede, enviarPreciosAlSubir, esAlbaranNuevo, resolverProveedor } from "./bohaoAlta";
 import { pricingOf, rateOf, unitPrice } from "./pricing";
 
@@ -18,12 +18,16 @@ const sent = (): Record<string, number> => {
   }
 };
 
-/** Llamar cuando cambia el albarán o sus líneas. Idempotente y sin lanzar errores. */
-export async function sincronizarConBohao(doc: DeliveryDoc, lines: DocLine[], proveedor?: number): Promise<void> {
+/** Llamar cuando cambia el albarán, sus líneas o el catálogo. Idempotente y sin lanzar errores.
+ *  `reintento`: la persona ha pulsado «Reintentar» o ha elegido proveedor; solo así se vuelve a enviar tras un error. */
+export async function sincronizarConBohao(doc: DeliveryDoc, lines: DocLine[], proveedor?: number, reintento = false): Promise<void> {
   try {
     if (lines.length === 0 || !esAlbaranNuevo(doc)) return;
-    for (const l of lines) await altaSiProcede(doc, l, l.salePrice ?? null);
-    await enviarPreciosAlSubir(doc, lines);
+    // Sin el catálogo de Bohao en este móvil, todo parecería nuevo: se espera a que baje
+    if (await db.meta.get("catalog")) {
+      for (const l of lines) await altaSiProcede(doc, l, l.salePrice ?? null);
+      await enviarPreciosAlSubir(doc, lines);
+    }
     if (!lines.every((l) => l.checkedAt)) return;
     // Esperar a que lo comprobado esté ya subido: el agente lo lee de la base de datos compartida
     if (lines.some((l) => l.checkDirty)) return;
@@ -32,15 +36,17 @@ export async function sincronizarConBohao(doc: DeliveryDoc, lines: DocLine[], pr
     const last = await latestJob(doc.id);
     // En marcha o ya hecho: nunca otro envío (el stock se sumaría dos veces). Tras un error, solo con «Reintentar».
     const viejoManual = !!last && !last.options?.auto && (last.status === "simulado" || last.status === "aprobado"); // restos del panel antiguo
-    if (last && !viejoManual && last.status !== "error" && last.status !== "cancelado") return;
+    if (last && !viejoManual && last.status !== "cancelado" && !(last.status === "error" && reintento)) return;
     if (done[doc.id] === firma) return;
     const pricing = pricingOf(doc);
     const unit: Record<string, number> = {};
-    const pvp: Record<string, number> = {};
+    const pvp: Record<string, number | null> = {};
+    // El PVP ya puesto al comprobar no se repite: si alguien lo ha cambiado después en la caja, manda la caja
+    const puestos = await pvpYaEnviados(doc.id);
     for (const l of lines) {
       const u = unitPrice(l, pricing); // 单价: precio de lista, sin descuento y sin IVA añadido
       if (u != null) unit[l.id] = u;
-      if (l.salePrice != null && l.salePrice > 0) pvp[l.id] = l.salePrice;
+      if (l.salePrice != null && l.salePrice > 0) pvp[l.id] = puestos.get(l.id) === l.salePrice ? null : l.salePrice;
     }
     const options: BohaoOptions = {
       auto: true,
@@ -65,5 +71,5 @@ export async function reintentarEnvio(doc: DeliveryDoc, lines: DocLine[], provee
   const done = sent();
   delete done[doc.id];
   localStorage.setItem(SENT_KEY, JSON.stringify(done));
-  await sincronizarConBohao(doc, lines, proveedor);
+  await sincronizarConBohao(doc, lines, proveedor, true);
 }

@@ -2,7 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { DocLine } from "../lib/db";
 import type { CatalogProduct } from "../lib/catalog";
-import { parseSalePrice } from "../lib/salePrice";
+import { parseSalePrice, pvpInicial } from "../lib/salePrice";
 import { formatEur, formatQty, parseNumber } from "../lib/num";
 import { unitPrice, type Pricing } from "../lib/pricing";
 import { t } from "../lib/i18n";
@@ -23,22 +23,20 @@ interface Props {
 export default function CheckSheet({ line, pricing, bohao, onConfirm, onUncheck, onClose }: Props) {
   const initial = line.checkedAt ? line.received : (line.qty ?? 1);
   const [value, setValue] = useState(String(initial).replace(".", ","));
-  const [pvp, setPvp] = useState(line.salePrice != null ? String(line.salePrice).replace(".", ",") : "");
-  // Último precio de venta de este producto en otros albaranes (se precarga si esta línea aún no tiene)
+  // Lo que escribe la persona; null = no ha tocado el precio de venta
+  const [typedPvp, setTypedPvp] = useState<string | null>(null);
+  // Último precio de venta de este producto en otros albaranes (se precarga si ni esta línea ni Bohao tienen)
   const [last, setLast] = useState<number | null>(null);
-  const touchedPvp = useRef(false);
   useEffect(() => {
     let cancelled = false;
     (async () => {
       const v = await lastSalePrice(line);
-      if (cancelled || v == null) return;
-      setLast(v);
-      if (line.salePrice == null && !touchedPvp.current) setPvp(String(v).replace(".", ","));
+      if (!cancelled && v != null) setLast(v);
     })().catch(console.error);
     return () => {
       cancelled = true;
     };
-  }, [line.id, line.key, line.ref, line.salePrice]);
+  }, [line.id, line.key, line.ref]);
   const inputRef = useRef<HTMLInputElement>(null);
   useEffect(() => {
     inputRef.current?.select();
@@ -46,6 +44,9 @@ export default function CheckSheet({ line, pricing, bohao, onConfirm, onUncheck,
 
   const n = parseNumber(value);
   const valid = n != null && n >= 0;
+  const pvp = typedPvp ?? String(pvpInicial(line.salePrice, bohao?.pvp, last) ?? "").replace(".", ",");
+  // Enseñar el precio de Bohao no es escribirlo: sin tocarlo, no se guarda ni se manda
+  const soloDeBohao = typedPvp == null && line.salePrice == null && !!bohao?.pvp && bohao.pvp > 0;
   const pvpParsed = parseSalePrice(pvp);
   const pvpOk = pvpParsed.ok;
   const diff = valid && line.qty != null ? n - line.qty : 0;
@@ -61,7 +62,7 @@ export default function CheckSheet({ line, pricing, bohao, onConfirm, onUncheck,
         onClick={(e) => e.stopPropagation()}
         onSubmit={(e) => {
           e.preventDefault();
-          if (valid && pvpParsed.ok) onConfirm(n, pvpParsed.value);
+          if (valid && pvpParsed.ok) onConfirm(n, soloDeBohao ? null : pvpParsed.value);
         }}
       >
         <div className="mx-auto -mt-2 h-1.5 w-10 rounded-full bg-slate-200" />
@@ -120,15 +121,12 @@ export default function CheckSheet({ line, pricing, bohao, onConfirm, onUncheck,
             inputMode="decimal"
             placeholder={t("Opcional")}
             value={pvp}
-            onChange={(e) => {
-              touchedPvp.current = true;
-              setPvp(e.target.value);
-            }}
+            onChange={(e) => setTypedPvp(e.target.value)}
           />
           {!pvpOk && <span role="alert" className="mt-1 block text-base font-semibold text-red-700">{t("Escribe un precio válido, por ejemplo 3,50, o déjalo vacío.")}</span>}
           {bohao && (bohao.pvp != null || bohao.cost != null) && (
             <span className="mt-1 block text-base font-semibold text-blue-700">
-              {t("Ahora en Bohao")}: {bohao.pvp != null && <>{t("PVP")} {formatEur(bohao.pvp)}</>}
+              {t("Ahora en Bohao")}: {bohao.pvp != null && <>{t("PVP")} {bohao.pvp > 0 ? formatEur(bohao.pvp) : t("Sin precio")}</>}
               {bohao.pvp != null && bohao.cost != null && " · "}
               {bohao.cost != null && <>{t("Coste")} {formatEur(bohao.cost)}</>}
             </span>

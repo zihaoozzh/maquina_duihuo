@@ -7,7 +7,7 @@ import BohaoEstado from "../components/BohaoEstado";
 import LinesEditor, { fromEditable, toEditable, type EditableLine } from "../components/LinesEditor";
 import MoreOptions from "../components/MoreOptions";
 import PricingControls from "../components/PricingControls";
-import { checkLine, db, deleteDocument, updateDocument, updatePricing, type DocLine } from "../lib/db";
+import { catalogProduct, checkLine, db, deleteDocument, updateDocument, updatePricing, type DocLine } from "../lib/db";
 import { altaSiProcede, enviarCambiosDePrecio, enviarPvpDeLinea } from "../lib/bohaoAlta";
 import { sincronizarConBohao } from "../lib/bohaoAuto";
 import type { CatalogProduct } from "../lib/catalog";
@@ -29,7 +29,7 @@ export default function DocDetailPage() {
   // Lo que hay ahora en Bohao (catálogo sincronizado) para cada línea
   const bohaoPorClave = useLiveQuery(async () => {
     const claves = [...new Set((lines ?? []).map((l) => l.key).filter((k) => k))];
-    const prods = await db.catalog.bulkGet(claves);
+    const prods = await Promise.all(claves.map(catalogProduct));
     return new Map(claves.flatMap((k, i) => (prods[i] ? [[k, prods[i]!] as const] : [])));
   }, [lines]) ?? new Map<string, CatalogProduct>();
   const hasLocalFile = useLiveQuery(async () => !!(await db.files.get(id)), [id]);
@@ -49,9 +49,11 @@ export default function DocDetailPage() {
   useHoldReload("albaran", !!editing || !!open);
 
   // Envío automático a Bohao: alta de productos nuevos y, al terminar de comprobar, el albarán completo
+  // (el catálogo puede terminar de bajar con el albarán ya abierto: entonces se vuelve a mirar)
+  const hayCatalogo = useLiveQuery(async () => !!(await db.meta.get("catalog")), []);
   useEffect(() => {
     if (doc && lines) void sincronizarConBohao(doc, lines);
-  }, [doc, lines]);
+  }, [doc, lines, hayCatalogo]);
 
   /** Ejecuta una acción y, si falla, lo muestra en pantalla en vez de no hacer nada. */
   async function attempt(action: () => Promise<void>) {
@@ -417,7 +419,7 @@ export default function DocDetailPage() {
                     )}
                     {bohaoPorClave.get(l.key)?.pvp != null && (
                       <span className="text-sm text-slate-700">
-                        {t("Ahora en Bohao")} {formatEur(bohaoPorClave.get(l.key)!.pvp)}
+                        {t("Ahora en Bohao")}: {bohaoPorClave.get(l.key)!.pvp! > 0 ? formatEur(bohaoPorClave.get(l.key)!.pvp) : t("Sin precio")}
                       </span>
                     )}
                     <span>
