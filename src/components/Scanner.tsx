@@ -13,13 +13,15 @@ import { createDedupe } from "../lib/scanDedupe";
 interface Props {
   onCode: (code: string) => void;
   paused?: boolean;
+  /** Imagen baja: deja sitio en la pantalla para la lista de productos */
+  compact?: boolean;
 }
 
 const FORMATS = ["ean_13", "ean_8", "upc_a", "upc_e", "code_128", "code_39", "itf"];
 
 type Detector = { detect: (src: CanvasImageSource) => Promise<{ rawValue: string }[]> };
 
-export default function Scanner({ onCode, paused }: Props) {
+export default function Scanner({ onCode, paused, compact }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const trackRef = useRef<MediaStreamTrack | null>(null);
   const [error, setError] = useState("");
@@ -38,17 +40,19 @@ export default function Scanner({ onCode, paused }: Props) {
     const dedupe = createDedupe(2500);
 
     const emit = (code: string) => {
-      if (pausedRef.current) return;
+      if (pausedRef.current) return dedupe.seen(code, Date.now());
       if (!dedupe.accept(code, Date.now())) return; // evitar repetir el mismo código
       navigator.vibrate?.(60);
       onCodeRef.current(code);
     };
 
+    const closeCamera = () => stream?.getTracks().forEach((tr) => tr.stop());
+
     async function start() {
       const video = videoRef.current!;
       setError("");
       stream = await openCamera(deviceId);
-      if (stopped) return;
+      if (stopped) return closeCamera(); // se salió de la pantalla mientras se abría
 
       // Con el permiso ya dado, las cámaras tienen nombre: si Chrome abrió otra lente, cambiar a la principal
       const list = await listBackCameras().catch(() => [] as CameraInfo[]);
@@ -56,9 +60,9 @@ export default function Scanner({ onCode, paused }: Props) {
       setCameras(list);
       const openedId = stream.getVideoTracks()[0]?.getSettings().deviceId;
       if (!deviceId && list.length > 1 && list[0].deviceId && openedId !== list[0].deviceId) {
-        stream.getTracks().forEach((tr) => tr.stop());
+        closeCamera();
         stream = await openCamera(list[0].deviceId);
-        if (stopped) return;
+        if (stopped) return closeCamera();
       }
       const track = stream.getVideoTracks()[0];
       trackRef.current = track;
@@ -122,7 +126,7 @@ export default function Scanner({ onCode, paused }: Props) {
       stopped = true;
       cancelAnimationFrame(raf);
       zxingControls?.stop();
-      stream?.getTracks().forEach((tr) => tr.stop());
+      closeCamera();
       trackRef.current = null;
     };
   }, [deviceId]);
@@ -137,18 +141,18 @@ export default function Scanner({ onCode, paused }: Props) {
   }
 
   return (
-    <div className="relative overflow-hidden rounded-2xl bg-black">
-      <video ref={videoRef} className="aspect-[4/3] w-full object-cover" muted playsInline onClick={() => trackRef.current && refocus(trackRef.current)} />
-      <div className="pointer-events-none absolute inset-x-8 top-1/2 h-24 -translate-y-1/2 rounded-2xl border-2 border-white/80 shadow-[0_0_0_9999px_rgba(0,0,0,0.25)]" />
-      <div className="pointer-events-none absolute inset-x-10 top-1/2 h-0.5 -translate-y-1/2 bg-red-500/80" />
-      {!error && <p className="pointer-events-none absolute inset-x-0 bottom-0 bg-black/50 py-1.5 text-center text-sm font-semibold text-white">{t("Toca la imagen para enfocar")}</p>}
+    <div className={`relative overflow-hidden rounded-2xl ${error ? "bg-amber-50" : "bg-black"}`}>
+      <video ref={videoRef} className={`${error ? "hidden" : compact ? "aspect-[2/1]" : "aspect-[4/3]"} w-full object-cover`} muted playsInline onClick={() => trackRef.current && refocus(trackRef.current)} />
+      {!error && <div className="pointer-events-none absolute inset-x-8 top-1/2 h-24 -translate-y-1/2 rounded-2xl border-2 border-white/80 shadow-[0_0_0_9999px_rgba(0,0,0,0.25)]" />}
+      {!error && <div className="pointer-events-none absolute inset-x-10 top-1/2 h-0.5 -translate-y-1/2 bg-red-500/80" />}
+      {!error && !compact && <p className="pointer-events-none absolute inset-x-0 bottom-0 bg-black/50 py-1.5 text-center text-sm font-semibold text-white">{t("Toca la imagen para enfocar")}</p>}
       {cameras.length > 1 && (
-        <button type="button" className="absolute right-2 top-2 inline-flex min-h-11 items-center gap-1.5 rounded-lg bg-black/70 px-4 py-2 text-base font-semibold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white" onClick={nextCamera}>
+        <button type="button" className="absolute right-2 top-2 inline-flex min-h-12 items-center gap-1.5 rounded-lg bg-black/70 px-4 py-2 text-base font-semibold text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white" onClick={nextCamera}>
           <Icon name="refresh" className="h-4 w-4" /> {t("Cambiar lente")}
         </button>
       )}
       {error && (
-        <div role="alert" className="absolute inset-0 flex items-center justify-center bg-black/85 p-6 text-center text-lg font-semibold text-white">
+        <div role="alert" className="p-4 text-center text-base font-semibold text-amber-900">
           {t(error)}
         </div>
       )}

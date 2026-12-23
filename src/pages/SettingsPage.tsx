@@ -5,12 +5,27 @@ import { getLang, setLang, t } from "../lib/i18n";
 import { exportAllToExcel } from "../lib/export";
 import Row, { Group } from "../components/Row";
 import PageTitle from "../components/PageTitle";
+import { ask } from "../components/ConfirmDialog";
+import { setReviewDraft } from "../lib/reviewDraft";
+import MoreOptions from "../components/MoreOptions";
+import { Link } from "react-router-dom";
+import { setWorkerName, useWorkerName } from "../lib/worker";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "../lib/db";
 import { isAdmin } from "../lib/sharedFormats";
 import { deviceName } from "../lib/device";
+import { setTextSize, setVoice, useTextSize, useVoice, type TextSize } from "../lib/prefs";
+import { canSpeak, say } from "../lib/voice";
+import Icon from "../components/Icon";
+import { syncStatusKey } from "../lib/syncStatus";
 
 declare const __VERSION_APP__: string; // vite.config.ts
+
+const SIZES: { id: TextSize; label: string; sample: string }[] = [
+  { id: "normal", label: "Normal", sample: "text-[18px]" },
+  { id: "grande", label: "Grande", sample: "text-[23px]" },
+  { id: "enorme", label: "Muy grande", sample: "text-[28px]" },
+];
 
 export default function SettingsPage() {
   const { session, device } = useCloud();
@@ -22,6 +37,11 @@ export default function SettingsPage() {
     async () => (await db.docs.where("dirty").equals(1).count()) + (await db.lines.where("dirty").equals(1).count()) + (await db.tombstones.count()),
     [],
   );
+  // El catálogo llega solo desde Bohao; importarlo a mano solo hace falta si aún no hay ninguno (o en administración)
+  const hasCatalog = (useLiveQuery(() => db.catalog.count(), []) ?? 1) > 0;
+  const worker = useWorkerName();
+  const [name, setName] = useState(worker);
+  const [nameSaved, setNameSaved] = useState(false);
   const [admin, setAdmin] = useState(false);
   useEffect(() => {
     let alive = true;
@@ -33,7 +53,9 @@ export default function SettingsPage() {
   }, [session, device.status]);
 
   const lang = getLang();
-  const status = sync.status === "syncing" ? t("Sincronizando…") : sync.status === "error" ? t("Sin conexión") : t("Todo guardado");
+  const size = useTextSize();
+  const voice = useVoice();
+  const status = t(syncStatusKey(sync, pending ?? 0));
   return (
     <div className="space-y-4">
       <PageTitle>{t("Ajustes")}</PageTitle>
@@ -43,21 +65,79 @@ export default function SettingsPage() {
             对货
           </div>
           <div className="min-w-0">
-            <p className="text-[15px] text-slate-600">{t("Conectado como")}</p>
+            <p className="text-base text-slate-600">{t("Conectado como")}</p>
             <p className="break-all text-lg font-bold text-slate-900">{session.user.email}</p>
-            <p className={`text-[15px] font-semibold ${sync.status === "error" ? "text-red-700" : "text-slate-600"}`}>{status}</p>
+            <p className={`text-base font-semibold ${sync.status === "error" ? "text-red-700" : "text-slate-600"}`}>{status}</p>
           </div>
         </div>
       )}
       {message && <p className="card text-base font-semibold text-red-700">{message}</p>}
 
+      <section className="card space-y-3">
+        <h2 className="flex items-center gap-3 text-lg font-semibold text-slate-900">
+          <Icon name="letters" className="h-7 w-7 text-blue-700" /> {t("Tamaño de la letra")}
+        </h2>
+        <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label={t("Tamaño de la letra")}>
+          {SIZES.map((s) => (
+            <button
+              key={s.id}
+              type="button"
+              role="radio"
+              aria-checked={size === s.id}
+              className={`flex min-h-20 flex-col items-center justify-end gap-1 rounded-2xl px-1 py-2 leading-tight ${size === s.id ? "bg-blue-100 font-bold text-blue-900 ring-3 ring-blue-700" : "bg-white font-semibold text-slate-700 ring-1 ring-slate-300"}`}
+              onClick={() => setTextSize(s.id)}
+            >
+              <span className={`${s.sample} font-bold leading-none`} aria-hidden="true">{lang === "zh" ? "字" : "A"}</span>
+              <span className="text-[15px]">{t(s.label)}</span>
+            </button>
+          ))}
+        </div>
+      </section>
+
       <Group>
+        {canSpeak() && (
+          <Row
+            icon="voice"
+            title={t("Voz")}
+            subtitle={t("Dice la cantidad y el precio al escanear")}
+            value={voice ? t("Sí") : t("No")}
+            onClick={() => {
+              setVoice(!voice);
+              if (!voice) say(t("Voz activada"));
+            }}
+          />
+        )}
         <Row icon="truck" title={t("Mis proveedores")} to="/mis-proveedores" />
-        <Row icon="box" title={t("Productos de la tienda")} to="/productos" />
-        <Row
-          icon="download"
-          title={t("Copia de seguridad")}
-          subtitle={t("Descargar copia (Excel)")}
+        <Row icon="globe" title={t("Idioma")} value={lang === "es" ? "Español" : "中文"} onClick={() => setLang(lang === "es" ? "zh" : "es")} />
+      </Group>
+      {admin && (
+        <Group>
+          <Row icon="store" title={t("Tiendas")} subtitle={t("Quién puede usar la aplicación. Solo lo ves tú.")} to="/admin" />
+        </Group>
+      )}
+
+      <MoreOptions>
+        <form
+          className="space-y-1"
+          onSubmit={(e) => {
+            e.preventDefault();
+            setWorkerName(name);
+            setNameSaved(true);
+          }}
+        >
+          <label className="label" htmlFor="tu-nombre">
+            {t("Tu nombre (para saber quién comprueba)")}
+          </label>
+          <div className="flex gap-2">
+            <input id="tu-nombre" className="input" value={name} onChange={(e) => { setName(e.target.value); setNameSaved(false); }} />
+            <button type="submit" className="btn-secondary shrink-0">
+              {nameSaved ? t("Guardado") : t("Guardar")}
+            </button>
+          </div>
+        </form>
+        <button
+          type="button"
+          className="btn-secondary w-full"
           disabled={busy}
           onClick={async () => {
             setBusy(true);
@@ -71,55 +151,45 @@ export default function SettingsPage() {
               setBusy(false);
             }
           }}
-        />
-        {admin && <Row icon="shield" title={t("Administración")} subtitle={t("Catálogo común de proveedores, cuentas y dispositivos")} to="/admin" />}
-      </Group>
-
-      <Group>
-        <Row icon="globe" title={t("Idioma")} value={lang === "es" ? "Español" : "中文"} onClick={() => setLang(lang === "es" ? "zh" : "es")} />
-      </Group>
-
-      {session && (
-        <details className="rounded-2xl border border-slate-200 bg-white">
-          <summary className="min-h-11 cursor-pointer list-none px-4 py-3 text-base font-semibold text-slate-700 [&::-webkit-details-marker]:hidden">{t("Detalles de la conexión")} ▾</summary>
-          <div className="space-y-3 px-4 pb-4">
-            <p className="text-[15px] text-slate-600">
-              {t("Este dispositivo")}: <b>{deviceName()}</b>
-              {device.limit != null && (
-                <>
-                  {" "}
-                  · {t("Dispositivos incluidos en esta cuenta")}: <b>{device.limit}</b>
-                </>
-              )}
-            </p>
-            <p className="text-[15px]">
-              {t("Sincronización")}:{" "}
-              <b className={sync.status === "error" ? "text-red-700" : ""}>
-                {sync.status === "syncing" ? t("sincronizando…") : sync.status === "error" ? `${t("error")}: ${t(sync.error)}` : sync.lastSync ? new Date(sync.lastSync).toLocaleTimeString() : "—"}
-              </b>
-            </p>
-            {(pending ?? 0) > 0 && (
-              <p className="rounded-2xl bg-amber-50 px-3 py-2 text-[15px] font-semibold text-amber-900">
-                {t("Cambios sin subir")}: {pending}
-              </p>
-            )}
-            <button type="button" className="btn-secondary w-full" onClick={() => syncNow()}>
-              {t("Sincronizar ahora")}
-            </button>
-          </div>
-        </details>
-      )}
+        >
+          {t("Descargar copia (Excel)")}
+        </button>
+        {!hasCatalog && !admin && (
+          <Link to="/productos" className="btn-secondary w-full">
+            {t("Productos de la tienda")}
+          </Link>
+        )}
+        <button type="button" className="btn-secondary w-full" onClick={() => syncNow()}>
+          {t("Sincronizar ahora")}
+        </button>
+        <p className="text-base text-slate-600">
+          {t("Este dispositivo")}: <b>{deviceName()}</b>
+          <span className="block">
+            {t("Sincronización")}:{" "}
+            <b className={sync.status === "error" ? "text-red-700" : ""}>
+              {sync.status === "syncing" ? t("sincronizando…") : sync.status === "error" ? `${t("error")}: ${t(sync.error)}` : sync.lastSync ? new Date(sync.lastSync).toLocaleTimeString() : "—"}
+            </b>
+          </span>
+          {(pending ?? 0) > 0 && (
+            <span className="block font-semibold text-amber-900">
+              {t("Cambios sin subir")}: {pending}
+            </span>
+          )}
+        </p>
+      </MoreOptions>
 
       {session && (
         <button
           type="button"
-          className="btn w-full bg-white text-[17px] font-bold text-[#b91c1c] ring-1 ring-slate-200"
-          onClick={() => {
-            if ((pending ?? 0) > 0 && !window.confirm(t("Hay cambios que todavía no se han subido. Si sales ahora, se subirán cuando vuelvas a entrar. ¿Salir?"))) return;
+          className="btn-danger w-full"
+          onClick={async () => {
+            const waiting = (pending ?? 0) > 0 ? `\n${t("Hay cambios que todavía no se han subido. Se subirán cuando vuelvas a entrar.")}` : "";
+            if (!(await ask({ text: t("¿Cerrar la sesión?"), detail: t("Para volver a entrar harán falta el email y la contraseña.") + waiting, yes: t("Sí, cerrar la sesión"), danger: true }))) return;
+            setReviewDraft(null);
             void signOut();
           }}
         >
-          {t("Salir")}
+          {t("Cerrar sesión")}
         </button>
       )}
 

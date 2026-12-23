@@ -8,7 +8,9 @@ function cellText(v: unknown): string {
   if (v == null) return "";
   if (typeof v === "number") return Number.isInteger(v) ? v.toFixed(0) : String(v);
   if (v instanceof Date) return v.toISOString().slice(0, 10);
-  return String(v).trim();
+  const s = String(v).trim();
+  // «="0012345678905"»: así protegen algunos programas los códigos en un CSV
+  return /^="[^"]*"$/.test(s) ? s.slice(2, -1).trim() : s;
 }
 
 /**
@@ -54,22 +56,41 @@ function isBinaryWorkbook(b: Uint8Array): boolean {
 }
 
 /**
- * Texto de un CSV: UTF-8 (sin BOM) y, si no es UTF-8 válido, windows-1252 (Excel en español).
- * Si no, las tildes y la ñ salen rotas («AlbarÃ¡n»).
+ * ¿Texto chino guardado en GBK (Excel en chino)? Cada carácter chino son dos bytes altos seguidos; en español las
+ * tildes van sueltas entre letras normales, y dos seguidas («ÑÓ») son raras.
+ */
+function looksGbk(b: Uint8Array): boolean {
+  let paired = 0;
+  let single = 0;
+  for (let i = 0; i < b.length; i++) {
+    if (b[i] < 0x80) continue;
+    if (b[i] >= 0xa1 && b[i] <= 0xf7 && b[i + 1] >= 0xa1) {
+      paired++;
+      i++;
+    } else single++;
+  }
+  return paired >= 4 && paired > single * 4;
+}
+
+/**
+ * Texto de un CSV: UTF-8 (sin BOM) o UTF-16 y, si no, GBK (Excel en chino) o windows-1252 (Excel en español).
+ * Si no, las tildes, la ñ y el chino salen rotos («AlbarÃ¡n»).
  */
 export function decodeCsv(b: Uint8Array): string {
+  if (b[0] === 0xff && b[1] === 0xfe) return new TextDecoder("utf-16le").decode(b);
   const start = b[0] === 0xef && b[1] === 0xbb && b[2] === 0xbf ? 3 : 0;
   const body = b.subarray(start);
   try {
     return new TextDecoder("utf-8", { fatal: true }).decode(body);
   } catch {
-    return new TextDecoder("windows-1252").decode(body);
+    return new TextDecoder(looksGbk(body) ? "gb18030" : "windows-1252").decode(body);
   }
 }
 
 function readWorkbook(data: ArrayBuffer, cellStyles: boolean): XLSX.WorkBook {
   const bytes = new Uint8Array(data);
-  if (!isBinaryWorkbook(bytes)) return XLSX.read(decodeCsv(bytes), { type: "string", cellStyles });
+  // raw: que no interprete los números. Para la librería la coma es de miles: «1,50» acababa siendo 150
+  if (!isBinaryWorkbook(bytes)) return XLSX.read(decodeCsv(bytes), { type: "string", raw: true, cellStyles });
   return XLSX.read(data, { type: "array", cellStyles });
 }
 

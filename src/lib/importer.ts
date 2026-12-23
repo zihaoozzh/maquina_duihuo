@@ -13,6 +13,7 @@ import { applySupplierMapping, type Supplier } from "./suppliers";
 import { findSharedFormats, type SharedFormat } from "./sharedFormats";
 import { parseDocument } from "./parse";
 import { checkTotals } from "./totals";
+import { localDate } from "./localDate";
 
 /** De dónde salen las columnas que se muestran: de la tienda, del catálogo común, de la IA o detectadas */
 export type MapSource = "recordado" | "comun" | "ia" | "auto";
@@ -39,7 +40,7 @@ export interface ExcelRead {
   shared?: SharedFormat;
 }
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => localDate();
 
 /** Cuánto se fía uno de unas columnas: 3 = cuadra con el total, 2 = no hay total, 1 = no cuadra, 0 = no sale nada */
 export function scoreMapping(matrix: string[][], mapping: ExcelMapping, footerTotals: number[]): number {

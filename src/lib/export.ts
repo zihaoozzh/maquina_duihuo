@@ -4,13 +4,12 @@
  * La librería de Excel se carga solo al exportar, para que la app arranque rápido.
  */
 import { db, type DeliveryDoc, type DocLine } from "./db";
-import { t } from "./i18n";
+import { costLabel, t } from "./i18n";
+import { localDate } from "./localDate";
 import { lineAmount, pricingOf, unitPrice, withVat, type Pricing } from "./pricing";
 
 /** Nombre de archivo sin caracteres raros */
 const safe = (s: string) => s.replace(/[\\/:*?"<>|]+/g, "-").trim() || "albaran";
-
-const today = () => new Date().toISOString().slice(0, 10);
 
 function lineRow(l: DocLine, pricing: Pricing) {
   const diff = l.checkedAt && l.qty != null ? l.received - l.qty : null;
@@ -19,7 +18,7 @@ function lineRow(l: DocLine, pricing: Pricing) {
     [t("Referencia")]: l.ref,
     [t("Descripción")]: l.description,
     [t("Cantidad")]: l.qty,
-    [t("Precio")]: unitPrice(l, pricing),
+    [costLabel()]: unitPrice(l, pricing),
     [t("Precio unitario con IVA")]: withVat(unitPrice(l, pricing), pricing),
     [t("Dto %")]: l.discount,
     [t("Importe")]: lineAmount(l, pricing),
@@ -73,5 +72,5 @@ export async function exportAllToExcel(): Promise<void> {
     "lines",
   );
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(catalog), "catalog");
-  XLSX.writeFile(wb, `duihuo-copia-${today()}.xlsx`);
+  XLSX.writeFile(wb, `duihuo-copia-${localDate()}.xlsx`);
 }

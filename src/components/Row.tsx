@@ -25,7 +25,7 @@ export default function Row({ icon, title, subtitle, value, to, onClick, disable
       {icon && <Icon name={icon} className="h-[26px] w-[26px] text-blue-700" />}
       <span className="min-w-0 flex-1">
         <span className="block text-lg font-semibold text-slate-900">{title}</span>
-        {subtitle && <span className="block text-[15px] text-slate-600">{subtitle}</span>}
+        {subtitle && <span className="block text-base text-slate-600">{subtitle}</span>}
       </span>
       {value != null && <span className="shrink-0 text-base font-semibold text-blue-700">{value}</span>}
       <Icon name="chevron" className="h-5 w-5 text-slate-400" />

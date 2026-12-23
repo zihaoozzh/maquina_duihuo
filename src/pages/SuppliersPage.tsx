@@ -28,10 +28,10 @@ export default function SuppliersPage() {
 
   return (
     <div className="space-y-4">
-      <p className="px-1 text-sm text-slate-500">
+      <p className="px-1 text-sm text-slate-600">
         {t("Aquí está lo que la app recuerda de cada proveedor. Al importar un albarán suyo, sale bien a la primera y sin IA, en todos los móviles.")}
       </p>
-      <p className="flex items-start gap-2 px-1 text-xs text-slate-500">
+      <p className="flex items-start gap-2 px-1 text-xs text-slate-600">
         <Icon name="globe" className="mt-0.5 h-4 w-4" />
         {t("Si otra tienda ya usa un proveedor, su formato llega solo (columnas e IVA, nunca precios). Lo que cambies aquí solo cambia en tu tienda.")}
       </p>
@@ -65,9 +65,9 @@ export default function SuppliersPage() {
       )}
 
       {suppliers === undefined ? (
-        <div className="card text-slate-500">…</div>
+        <div className="card text-slate-600">…</div>
       ) : suppliers.length === 0 ? (
-        <div className="card space-y-2 text-center text-slate-500">
+        <div className="card space-y-2 text-center text-slate-600">
           <Icon name="truck" className="mx-auto h-10 w-10 text-slate-300" />
           <p className="font-semibold">{t("Todavía no hay proveedores guardados.")}</p>
           <p className="text-sm">{t("Se guardan solos al importar su primer albarán.")}</p>
@@ -82,7 +82,7 @@ export default function SuppliersPage() {
                 </span>
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-lg font-bold">{s.name || t("Sin nombre")}</span>
-                  <span className="flex flex-wrap items-center gap-1.5 text-sm text-slate-500">
+                  <span className="flex flex-wrap items-center gap-1.5 text-sm text-slate-600">
                     {s.excel && <span className="chip bg-emerald-50 text-emerald-800">Excel</span>}
                     {s.doc && <span className="chip bg-violet-50 text-violet-800">{t("PDF / foto")}</span>}
                     <span>

@@ -15,6 +15,14 @@ describe("createDedupe", () => {
     d.accept("A", 0);
     expect(d.accept("A", 2500)).toBe(true);
   });
+  it("si sigue delante de la cámara no se repite, aunque pase la ventana", () => {
+    const d = createDedupe(2500);
+    d.accept("A", 0);
+    for (let t = 200; t <= 6000; t += 200) d.seen("A", t); // con la ventana de cantidad abierta
+    expect(d.accept("A", 6200)).toBe(false);
+    expect(d.accept("A", 8000)).toBe(false);
+    expect(d.accept("A", 10500)).toBe(true); // se ha apartado y vuelto a poner
+  });
   it("un código distinto se acepta siempre", () => {
     const d = createDedupe(2500);
     d.accept("A", 0);
