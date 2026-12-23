@@ -145,6 +145,8 @@ export default function UploadPage() {
   const [lines, setLines] = useState<EditableLine[]>(draft?.lines ?? []);
   const [meta, setMeta] = useState(draft?.meta ?? { supplier: "", number: "", date: "" });
   const [saving, setSaving] = useState(false);
+  /** Dos toques seguidos en «Guardar» no deben guardar dos albaranes */
+  const savingRef = useRef(false);
   /** Excel importado con columnas elegidas: su IVA y el mapeo para recordarlo al guardar */
   /** Lectura del Excel de la pantalla de revisión: para volver a «Cambiar columnas» */
   const [excelRead, setExcelRead] = useState<ExcelRead | null>(draft?.excelRead ?? null);
@@ -329,9 +331,11 @@ export default function UploadPage() {
 
   /** Excel con las columnas elegidas: se guarda directamente (y se recuerdan las columnas) */
   async function importExcel(mapping: ExcelMapping, parsed: ParsedLine[], m: MapperMeta, matrix: string[][], fromDocument?: boolean, shared?: SharedFormat) {
-    if (!(await confirmDuplicate(m.supplier, m.number))) return;
+    if (savingRef.current) return;
+    savingRef.current = true;
     setSaving(true);
     try {
+      if (!(await confirmDuplicate(m.supplier, m.number))) return;
       await saveMapping(matrix, mapping, m.supplier, fromDocument, shared);
       const id = await saveDocument(
         { ...m, ...fileMeta(), ...(mapping.pricesWithIva ? { pricesWithIva: true } : {}), ivaRate: mapping.ivaRate },
@@ -344,6 +348,7 @@ export default function UploadPage() {
       console.error(e);
       setNotice(`${t("No se pudo guardar. Inténtalo de nuevo.")} ${e instanceof Error ? e.message : ""}`);
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   }
@@ -352,9 +357,11 @@ export default function UploadPage() {
     const clean = lines.map(fromEditable).filter((l) => l.description || l.ean || l.ref);
     if (clean.length === 0 || files.length === 0) return;
     if (check?.kind === "mismatch" && !window.confirm(t("Las cifras no cuadran con el total del albarán. ¿Seguro que las líneas están bien?"))) return;
-    if (!(await confirmDuplicate(meta.supplier, meta.number))) return;
+    if (savingRef.current) return;
+    savingRef.current = true;
     setSaving(true);
     try {
+      if (!(await confirmDuplicate(meta.supplier, meta.number))) return;
       if (excelChoice) {
         // Las filas que se han quitado a mano se recuerdan: la próxima vez de este proveedor se quitan solas
         const kept = new Set(clean.map((l) => lineKey(l)));
@@ -371,6 +378,7 @@ export default function UploadPage() {
       console.error(e);
       setNotice(`${t("No se pudo guardar. Inténtalo de nuevo.")} ${e instanceof Error ? e.message : ""}`);
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   }

@@ -1,5 +1,5 @@
 import "fake-indexeddb/auto";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 // --- Supabase simulado en memoria (solo lo que usa sync.ts) ---------------
 type Row = Record<string, unknown>;
@@ -51,7 +51,19 @@ class Query {
   }
 }
 const storage = new Map<string, Blob>();
+// Lista común de proveedores (misma para todas las tiendas). null = migración sin aplicar
+let common: Map<string, { clave: string; nombre: string; retirado: boolean; at: string }> | null = null;
+const rpc = async (fn: string, args: { p_desde?: string | null; p_lista?: { clave: string; nombre: string }[] }) => {
+  if (!common) return { data: null, error: { message: `function ${fn} does not exist` } };
+  if (fn === "proveedores_comunes_publicar") {
+    for (const r of args.p_lista!) if (!common.has(r.clave)) common.set(r.clave, { ...r, retirado: false, at: new Date((clock += 1000)).toISOString() });
+    return { data: null, error: null };
+  }
+  const rows = [...common.values()].filter((r) => !args.p_desde || r.at > args.p_desde);
+  return { data: { hasta: rows.map((r) => r.at).sort().at(-1) ?? null, lista: rows.map(({ at: _at, ...r }) => r) }, error: null };
+};
 const fakeClient = {
+  rpc,
   from: (t: string) => new Query(t),
   storage: {
     from: (bucket: string) => ({
@@ -65,6 +77,7 @@ vi.mock("./cloud", () => ({ getClient: () => fakeClient, isReady: () => true, ge
 
 const { db, saveDocument, deleteDocument, checkLine, updateDocument, replaceCatalog, updatePricing } = await import("./db");
 const { syncNow, ensureAccount } = await import("./sync");
+const { createSupplier, forgetSupplier, listSuppliers } = await import("./suppliers");
 
 /** Simula "otro móvil": borra la base de datos local */
 async function otherPhone() {
@@ -284,6 +297,152 @@ describe("catálogo mantenido por el agente de Bohao", () => {
     agent([], 2, ["B"]);
     await syncNow();
     expect((await db.catalog.toArray()).map((p) => p.key).sort()).toEqual(["A", "C"]);
+  });
+});
+
+describe("proveedores de Bohao", () => {
+  beforeEach(async () => {
+    for (const k of Object.keys(tables)) delete tables[k];
+    await otherPhone();
+    currentUser = "user-a";
+  });
+
+  /** Lo que hace el agente: sube la lista entera cada 10 minutos */
+  const agent = (...list: Row[]) => {
+    const updated_at = new Date((clock += 1000)).toISOString();
+    T("meta").set("bohao_proveedores", { key: "bohao_proveedores", value: { list, updatedAt: updated_at }, updated_at });
+  };
+  const prov = (id: number, name: string, extra: Row = {}) => ({ id, name, nameCn: "", cif: "", blocked: false, ...extra });
+  const names = async () => (await listSuppliers()).map((s) => s.name).sort();
+
+  it("salen solos, enlazados, y los nuevos de Bohao aparecen después", async () => {
+    agent(prov(9, "ALJUAN, S.L."), prov(3, "", { nameCn: "丽丽" }), prov(4, "BLOQUEADO", { blocked: true }));
+    await syncNow();
+    expect(await names()).toEqual(["ALJUAN, S.L.", "丽丽"]);
+    expect((await listSuppliers()).find((s) => s.name === "丽丽")?.bohaoId).toBe(3);
+
+    agent(prov(9, "ALJUAN, S.L."), prov(148, "NUEVO \r\nS.L"));
+    await syncNow();
+    expect(await names()).toEqual(["ALJUAN, S.L.", "NUEVO S.L", "丽丽"]);
+    await syncNow(); // se suben para los demás móviles
+    expect(T("meta").get("mapping:p:nuevo")).toMatchObject({ value: { mapping: { bohaoId: 148 } } });
+  });
+
+  it("no repite ni toca los que ya están, aunque tengan otro nombre", async () => {
+    const m = { sheet: "A", headerRow: 0, columns: { ean: 0 }, pricesWithIva: true, ivaRate: 10 };
+    await createSupplier("Aljuan", m);
+    await createSupplier("Las velas", { ...m, bohaoId: 1 });
+    agent(prov(9, "ALJUAN, S.L."), prov(1, "VELAS MARTINEZ MORALES S.L."));
+    await syncNow();
+    expect(await names()).toEqual(["Aljuan", "Las velas"]);
+    expect((await db.mappings.get("p:aljuan"))?.mapping).toEqual(m);
+  });
+
+  it("en un móvil nuevo respeta lo que ya guardó la tienda", async () => {
+    const m = { sheet: "A", headerRow: 0, columns: { ean: 0 }, pricesWithIva: true, ivaRate: 10 };
+    await createSupplier("Aljuan", m);
+    await syncNow();
+    agent(prov(9, "ALJUAN, S.L."));
+    await otherPhone();
+    await syncNow();
+    await syncNow();
+    expect(T("meta").get("mapping:p:aljuan")).toMatchObject({ value: { supplier: "Aljuan", mapping: m } });
+    expect(await names()).toEqual(["Aljuan"]);
+  });
+
+  it("uno quitado a mano no vuelve", async () => {
+    agent(prov(9, "ALJUAN, S.L."));
+    await syncNow();
+    await forgetSupplier((await listSuppliers())[0]);
+    await syncNow();
+    agent(prov(9, "ALJUAN, S.L."));
+    await syncNow();
+    expect(await names()).toEqual([]);
+    await otherPhone();
+    await syncNow();
+    expect(await names()).toEqual([]);
+  });
+});
+
+describe("lista común de proveedores entre tiendas", () => {
+  const shops: Record<string, Map<string, Row>> = {};
+  /** Entra con la cuenta de una tienda en un móvil limpio (cada tienda solo ve su `meta`) y sincroniza */
+  const enter = async (shop: string) => {
+    currentUser = shop;
+    await otherPhone();
+    tables.meta = shops[shop] ??= new Map();
+    await syncNow();
+    await syncNow();
+  };
+  const names = async () => (await listSuppliers()).map((s) => s.name).sort();
+  const bohao = (id: number, name: string) =>
+    tables.meta.set("bohao_proveedores", { key: "bohao_proveedores", value: { list: [{ id, name, nameCn: "" }] }, updated_at: new Date((clock += 1000)).toISOString() });
+
+  beforeEach(() => {
+    for (const k of Object.keys(tables)) delete tables[k];
+    for (const k of Object.keys(shops)) delete shops[k];
+    common = new Map();
+  });
+  afterEach(() => {
+    common = null;
+    currentUser = "user-a";
+  });
+
+  it("otra tienda puede elegir los de la primera (también los de su Bohao), sin duplicados", async () => {
+    await enter("user-a");
+    bohao(9, "ALJUAN, S.L.");
+    await createSupplier("Yiwu Norte", { sheet: "A", headerRow: 0, columns: { ean: 0 }, pricesWithIva: true, ivaRate: 10 });
+    await createSupplier("Código de barras"); // un título leído como nombre: no se comparte
+    await syncNow();
+    expect([...common!.values()].map((r) => r.nombre).sort()).toEqual(["ALJUAN, S.L.", "Yiwu Norte"]);
+    expect(JSON.stringify([...common!.values()])).not.toMatch(/bohao|columns/);
+
+    await enter("user-b");
+    expect(await names()).toEqual(["ALJUAN, S.L.", "Yiwu Norte"]);
+    expect((await listSuppliers()).every((s) => s.bohaoId == null && !Object.keys(s.excel!.mapping.columns).length)).toBe(true);
+
+    // Lo nuevo de la segunda llega a la primera; el que ya existe con otra escritura no se repite
+    await createSupplier("Bazar Sur");
+    await createSupplier("yiwu norte S.L.");
+    await syncNow();
+    await enter("user-a");
+    expect(await names()).toEqual(["ALJUAN, S.L.", "Bazar Sur", "Código de barras", "Yiwu Norte"]);
+    expect((await listSuppliers()).find((s) => s.name === "ALJUAN, S.L.")?.bohaoId).toBe(9);
+  });
+
+  it("quitar uno en una tienda no se lo quita a las demás ni vuelve a salir en esa", async () => {
+    await enter("user-a");
+    await createSupplier("Yiwu Norte");
+    await syncNow();
+    await enter("user-b");
+    await forgetSupplier((await listSuppliers())[0]);
+    await syncNow();
+    await enter("user-b");
+    expect(await names()).toEqual([]);
+    await enter("user-a");
+    expect(await names()).toEqual(["Yiwu Norte"]);
+    await enter("user-c");
+    expect(await names()).toEqual(["Yiwu Norte"]);
+  });
+
+  it("uno retirado de la lista común no se ofrece ni se vuelve a publicar", async () => {
+    await enter("user-a");
+    await createSupplier("Nombre malo");
+    await syncNow();
+    Object.assign(common!.get("p:nombre malo")!, { retirado: true, at: new Date((clock += 1000)).toISOString() });
+    await enter("user-a");
+    expect(common!.get("p:nombre malo")!.retirado).toBe(true);
+    await enter("user-b");
+    expect(await names()).toEqual([]);
+  });
+
+  it("sin la migración aplicada todo sigue igual", async () => {
+    common = null;
+    await enter("user-a");
+    await createSupplier("Yiwu Norte");
+    await syncNow();
+    expect(await names()).toEqual(["Yiwu Norte"]);
+    expect(T("meta").has("mapping:p:yiwu norte")).toBe(true);
   });
 });
 

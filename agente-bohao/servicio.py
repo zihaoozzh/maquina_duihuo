@@ -25,6 +25,7 @@ from catalogo import ESTADO_POR_DEFECTO, Supabase, leer_clave_valor, subir, subi
 SUPABASE_POR_DEFECTO = r"D:\duihuo_agente\supabase.txt"
 LOG_POR_DEFECTO = r"D:\duihuo_agente\servicio_log.txt"
 MAX_LOG = 1024 * 1024
+VERSION = "2026-12-22 precio exacto"  # sale en el log al arrancar: sirve para saber si la caja tiene los archivos nuevos
 
 
 def log_a(ruta):
@@ -47,6 +48,39 @@ def log_a(ruta):
 
 class AunNoComprobado(Exception):
     """Las lineas comprobadas todavia no han llegado a la base de datos compartida: se vuelve a mirar en el proximo ciclo."""
+
+
+def juntar_repetidas(lineas):
+    """Lineas con el mismo codigo (EAN o referencia) -> una sola: cantidades sumadas y precio medio ponderado por cantidad
+    (si todas llevan el mismo precio, queda ese). Asi el albaran entra en Bohao sin pedir nada a nadie."""
+    grupos, orden = {}, []
+    for l in lineas:
+        k = (l.get("ean") or l.get("ref") or "").strip()
+        if not k:
+            orden.append([l])
+            continue
+        if k not in grupos:
+            grupos[k] = []
+            orden.append(grupos[k])
+        grupos[k].append(l)
+    salida = []
+    for g in orden:
+        base = dict(g[0])
+        if len(g) > 1:
+            qty = sum(float(x.get("qty") or 0) for x in g)
+            con_precio = [x for x in g if x.get("price") is not None and float(x.get("qty") or 0) > 0]
+            if con_precio and qty > 0:
+                base["price"] = round(sum(float(x["price"]) * float(x.get("qty") or 0) for x in con_precio) / sum(float(x.get("qty") or 0) for x in con_precio), 4)
+            base["qty"] = round(qty, 3)
+            if base.get("received") is not None:
+                base["received"] = round(sum(float(x.get("received") or 0) for x in g), 3)
+            for x in g[1:]:
+                if base.get("pvp") in (None, "") and x.get("pvp") not in (None, ""):
+                    base["pvp"] = x["pvp"]
+            base["description"] = base.get("description") or g[1].get("description")
+            base["repetidas"] = len(g)
+        salida.append(base)
+    return salida
 
 
 def albaran_desde_web(sb, job):
@@ -72,10 +106,12 @@ def albaran_desde_web(sb, job):
     for l in lineas:  # precio unitario segun los ajustes del albaran (descuento aplicado o no)
         if l["id"] in unit:
             l["price"] = unit[l["id"]]
+        l["pvp"] = pvp.get(l["id"], l.get("precio_venta"))
+    lineas = juntar_repetidas(lineas)
     return {
         "supplier": docs[0]["supplier"], "number": docs[0]["number"], "date": docs[0]["date"],
         "options": {"supplier_id": o.get("supplier_id"), "update_prices": bool(o.get("update_prices")), "margin_pct": o.get("margin_pct"), "prices_with_iva": bool(o.get("prices_with_iva")), "iva_rate": o.get("iva_rate", 21)},
-        "lines": [dict(l, pvp=pvp.get(l["id"], l.get("precio_venta"))) for l in lineas],
+        "lines": lineas,
     }
 
 
@@ -186,7 +222,7 @@ def main():
     ap.add_argument("--catalogo-cada", type=int, default=60, help="segundos entre subidas del catalogo (0 = nunca); solo se suben los cambios")
     a = ap.parse_args()
     log = log_a(a.log)
-    log("Agente iniciado (%s)" % ("ESCRITURA ACTIVADA" if escritura_activada(a.flag) else "solo lectura en Bohao"))
+    log("Agente iniciado, version %s (%s)" % (VERSION, "ESCRITURA ACTIVADA" if escritura_activada(a.flag) else "solo lectura en Bohao"))
     sb = Supabase(leer_clave_valor(a.supabase))
     ultimo_login = ultimo_catalogo = ultimo_prov = 0.0
     while True:

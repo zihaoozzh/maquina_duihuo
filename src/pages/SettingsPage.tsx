@@ -11,6 +11,8 @@ import { isAdmin } from "../lib/sharedFormats";
 import { deviceName } from "../lib/device";
 import { syncStatusKey } from "../lib/syncStatus";
 
+declare const __VERSION_APP__: string; // vite.config.ts
+
 export default function SettingsPage() {
   const { session, device } = useCloud();
   const sync = useSyncState();
@@ -121,6 +123,10 @@ export default function SettingsPage() {
           {t("Salir")}
         </button>
       )}
+
+      <p className="text-center text-[15px] text-slate-600">
+        {t("Versión de la app")}: <b>{__VERSION_APP__}</b>
+      </p>
     </div>
   );
 }

@@ -28,6 +28,22 @@ export function reloadWhenFree() {
   pending = true;
   tryReload();
 }
+/**
+ * Al activarse la versión nueva, el navegador borra los trozos de la vieja que aún no se habían abierto, y
+ * las demás pantallas fallarían mientras se espera. Se cargan todos en cuanto empieza a descargarse la nueva.
+ */
+export function keepCurrentVersion() {
+  const parts: (() => Promise<unknown>)[] = [
+    ...Object.values(import.meta.glob("../pages/*Page.tsx")),
+    () => import("./excel"),
+    () => import("./export"),
+    () => import("./pdf"),
+    () => import("@zxing/browser"),
+    () => import("@zxing/library"),
+  ];
+  for (const load of parts) load().catch(() => {});
+}
+
 export function holdReload(key: string) {
   holds.add(key);
 }

@@ -36,3 +36,15 @@ export function barcodeKey(raw: unknown): string {
   if (/^\d+$/.test(c)) return c.replace(/^0+(?=\d{8})/, "");
   return c.toUpperCase();
 }
+
+/**
+ * Código de la unidad a partir del de la caja grande (GTIN-14 con primera cifra 1-8): mismas 12 cifras
+ * centrales y dígito de control recalculado. null si no es un código de caja.
+ */
+export function unitBarcode(raw: unknown): string | null {
+  const c = cleanBarcode(raw);
+  if (!/^[1-8]\d{13}$/.test(c) || !isGtinChecksumValid(c)) return null;
+  const base = c.slice(1, 13);
+  for (let d = 0; d < 10; d++) if (isGtinChecksumValid(base + d)) return base + d;
+  return null;
+}

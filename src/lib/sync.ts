@@ -11,6 +11,8 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { db, getMeta, onLocalChange, type CatalogMeta, type DeliveryDoc, type DocLine, type SavedMapping } from "./db";
 import { getClient, getUserId, isReady, subscribeCloud } from "./cloud";
 import type { CatalogProduct } from "./catalog";
+import { syncCommonSuppliers } from "./commonSuppliers";
+import { addMissingSuppliers } from "./suppliers";
 
 const BATCH = 500;
 const PAGE = 1000;
@@ -345,10 +347,12 @@ async function pushMappings(sb: SupabaseClient) {
 }
 
 async function pullMappings(sb: SupabaseClient) {
-  const rows = check(await sb.from("meta").select("key,value").like("key", `${MAPPING_PREFIX}%`)) as {
-    key: string;
-    value: Omit<SavedMapping, "key" | "dirty">;
-  }[];
+  const rows: { key: string; value: Omit<SavedMapping, "key" | "dirty"> }[] = [];
+  for (let from = 0; ; from += PAGE) {
+    const page = check(await sb.from("meta").select("key,value").like("key", `${MAPPING_PREFIX}%`).order("key", { ascending: true }).range(from, from + PAGE - 1)) as typeof rows;
+    rows.push(...page);
+    if (page.length < PAGE) break;
+  }
   await db.transaction("rw", db.mappings, async () => {
     for (const r of rows) {
       const key = r.key.slice(MAPPING_PREFIX.length);
@@ -358,6 +362,17 @@ async function pullMappings(sb: SupabaseClient) {
       await db.mappings.put({ key, supplier: r.value.supplier, mapping: r.value.mapping, updatedAt: r.value.updatedAt, ...(r.value.forgotten ? { forgotten: true } : {}), dirty: 0 });
     }
   });
+}
+
+/** Los proveedores nuevos de Bohao (los sube el agente de la caja) se añaden solos a los de la tienda. */
+async function pullBohaoSuppliers(sb: SupabaseClient) {
+  const mark = await getMeta<string>("bohaoSuppliersAt");
+  let q = sb.from("meta").select("value,updated_at").eq("key", "bohao_proveedores");
+  if (mark) q = q.gt("updated_at", mark); // sin cambios desde la última vez: no se baja nada
+  const [row] = check(await q) as { value: { list?: Parameters<typeof addMissingSuppliers>[0] } | null; updated_at: string }[];
+  if (!row) return;
+  await addMissingSuppliers((row.value?.list ?? []).filter((p) => typeof p.id === "number"));
+  await db.meta.put({ key: "bohaoSuppliersAt", value: row.updated_at });
 }
 
 // ---------------------------------------------------------------------------
@@ -431,6 +446,8 @@ async function pull(sb: SupabaseClient) {
   await db.meta.put({ key: "pulledAt", value: { docs: maxUpdated(remoteDocs, marks.docs), lines: maxUpdated(remoteLines, marks.lines) } });
 
   await pullMappings(sb);
+  await pullBohaoSuppliers(sb); // después de lo recordado, para no repetir los que ya están
+  await syncCommonSuppliers(sb); // nombres de proveedor de las demás tiendas
 
   // Productos de la caja: si otro móvil (o el agente de Bohao) ha subido un catálogo más nuevo, bajarlo
   const metaRow = check(await sb.from("meta").select("value").eq("key", "catalog").maybeSingle()) as { value: Omit<CatalogMeta, "pushed"> } | null;

@@ -1,0 +1,117 @@
+import "fake-indexeddb/auto";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const productos = vi.hoisted(() => vi.fn());
+const precios = vi.hoisted(() => vi.fn());
+const enviadas = vi.hoisted(() => vi.fn());
+const albaranes = vi.hoisted(() => vi.fn());
+vi.mock("./cloud", () => ({ getClient: () => null, isReady: () => true }));
+vi.mock("./bohao", () => ({
+  bestBohaoSupplier: () => null,
+  loadBohaoSuppliers: async () => [],
+  latestJob: async () => null,
+  enqueue: albaranes,
+  enqueueProduct: productos,
+  enqueuePriceChange: precios,
+  lineasConPrecioEnviado: enviadas,
+}));
+
+import { altaSiProcede, AUTO_DESDE, enviarCambiosDePrecio, enviarPreciosAlSubir, enviarPvpDeLinea } from "./bohaoAlta";
+import { sincronizarConBohao } from "./bohaoAuto";
+import { db, type DeliveryDoc, type DocLine } from "./db";
+import { unitBarcode } from "./ean";
+
+const doc = (createdAt: number): DeliveryDoc => ({ id: "d", supplier: "", number: "", date: "", fileName: "", source: "pdf", createdAt, lineCount: 1, total: 0, pricesWithIva: true, ivaRate: 21 });
+const antiguo = doc(AUTO_DESDE - 1);
+let n = 0;
+const linea = (ean: string): DocLine => ({ id: `l${n++}`, docId: "d", pos: 0, key: ean, ean, ref: "", description: "X", qty: 6, price: 1.504, discount: null, total: null, received: 6, checkedAt: 1 }) as DocLine;
+
+beforeEach(async () => {
+  vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
+  [productos, precios, albaranes].forEach((f) => f.mockReset());
+  enviadas.mockReset().mockResolvedValue(new Set());
+  await db.catalog.clear();
+  await db.catalog.put({ key: "8435216529809", ean: "8435216529809", name: "CASCANUECES", pvp: 5.99, cost: 2.85, stock: 0, ref: "" } as never);
+});
+
+describe("código de la caja grande", () => {
+  it("da el de la unidad", () => {
+    expect(unitBarcode("18435216529806")).toBe("8435216529809");
+    expect(unitBarcode("38435133830324")).toBe("8435133830323");
+  });
+  it("no inventa con otros códigos", () => {
+    expect(unitBarcode("8435216529809")).toBeNull();
+    expect(unitBarcode("18435216529807")).toBeNull();
+    expect(unitBarcode("")).toBeNull();
+  });
+});
+
+describe("albarán anterior al envío automático", () => {
+  it("crea el producto confirmado con precio, con el coste del albarán tal cual", async () => {
+    await altaSiProcede(antiguo, linea("8413805256237"), 1.6);
+    expect(productos).toHaveBeenCalledWith("d", expect.objectContaining({ ean: "8413805256237", unit: 1.504, prices_with_iva: false, pvp: 1.6 }));
+  });
+  it("sin precio de venta no crea nada", async () => {
+    await altaSiProcede(antiguo, linea("8413805256237"), null);
+    expect(productos).not.toHaveBeenCalled();
+  });
+  it("al abrirlo no manda nada, aunque esté todo comprobado: el stock no se suma", async () => {
+    await sincronizarConBohao(antiguo, [linea("8413805256237")]);
+    expect(productos).not.toHaveBeenCalled();
+    expect(albaranes).not.toHaveBeenCalled();
+  });
+  it("con el código de la caja grande no duplica y cambia el PVP de la unidad", async () => {
+    const l = linea("18435216529806");
+    await altaSiProcede(antiguo, l, 6.5);
+    await enviarPvpDeLinea(antiguo, l, 6.5);
+    expect(productos).not.toHaveBeenCalled();
+    expect(precios).toHaveBeenCalledWith("d", expect.objectContaining({ ean: "8435216529809", pvp: 6.5 }));
+  });
+});
+
+it("un albarán nuevo sigue creando sin precio de venta", async () => {
+  await altaSiProcede(doc(AUTO_DESDE), linea("8413805256237"), null);
+  expect(productos).toHaveBeenCalledWith("d", expect.objectContaining({ unit: 1.504, prices_with_iva: false, pvp: null }));
+});
+
+describe("precio de compra al subir el albarán", () => {
+  const subido = (id: string, hace = 0) => ({ ...doc(Date.now() - hace), id });
+  it("manda el de los productos que ya existen, una sola vez aunque la pantalla llame a la vez", async () => {
+    const d = subido("p1");
+    const ls = [linea("8435216529809"), linea("8413805256237")];
+    await Promise.all([enviarPreciosAlSubir(d, ls), enviarPreciosAlSubir(d, ls)]);
+    expect(precios).toHaveBeenCalledTimes(1);
+    expect(precios).toHaveBeenCalledWith("p1", expect.objectContaining({ kind: "precio", ean: "8435216529809", unit: 1.504, prices_with_iva: false }));
+  });
+  it("no repite lo que ya mandó otro móvil", async () => {
+    const l = linea("8435216529809");
+    enviadas.mockResolvedValue(new Set([l.id]));
+    await enviarPreciosAlSubir(subido("p2"), [l]);
+    expect(precios).not.toHaveBeenCalled();
+  });
+  it("abrir un albarán de hace días no pisa el precio de Bohao", async () => {
+    await enviarPreciosAlSubir(subido("p3", 3 * 24 * 3600 * 1000), [linea("8435216529809")]);
+    expect(precios).not.toHaveBeenCalled();
+  });
+  it("si falla la conexión, lo vuelve a intentar", async () => {
+    vi.spyOn(console, "warn").mockImplementation(() => {});
+    const d = subido("p4"), l = linea("8435216529809");
+    enviadas.mockRejectedValueOnce(new Error("sin red"));
+    await enviarPreciosAlSubir(d, [l]);
+    await enviarPreciosAlSubir(d, [l]);
+    expect(precios).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("albarán con el IVA incluido: a Bohao va el precio tal cual, sin quitarle el IVA", () => {
+  it("al terminar de comprobar", async () => {
+    const l = { ...linea("8435216529809"), discount: 15 };
+    await sincronizarConBohao({ ...doc(AUTO_DESDE), bohaoId: 135 }, [l]);
+    expect(albaranes).toHaveBeenCalledWith("d", expect.objectContaining({ unit: { [l.id]: 1.504 }, prices_with_iva: false }));
+  });
+  it("al corregir el precio de una línea", async () => {
+    const l = linea("8435216529809");
+    await enviarCambiosDePrecio(doc(AUTO_DESDE), [l], [{ ...l, price: 1.69 }]);
+    expect(precios).toHaveBeenCalledWith("d", expect.objectContaining({ unit: 1.69, prices_with_iva: false }));
+  });
+});

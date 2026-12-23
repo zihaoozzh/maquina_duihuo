@@ -10,6 +10,7 @@ import PricingControls from "../components/PricingControls";
 import { checkLine, db, deleteDocument, updateDocument, updatePricing, type DocLine } from "../lib/db";
 import { altaSiProcede, enviarCambiosDePrecio, enviarPvpDeLinea } from "../lib/bohaoAlta";
 import { sincronizarConBohao } from "../lib/bohaoAuto";
+import type { CatalogProduct } from "../lib/catalog";
 import { barcodeKey } from "../lib/ean";
 import { formatEur, formatQty } from "../lib/num";
 import { docTotal, docTotalWithTax, hasLineTaxes, lineAmount, pricingOf, showsIva, unitPrice } from "../lib/pricing";
@@ -25,6 +26,12 @@ export default function DocDetailPage() {
   const navigate = useNavigate();
   const doc = useLiveQuery(() => db.docs.get(id), [id]);
   const lines = useLiveQuery(() => db.lines.where("docId").equals(id).sortBy("pos"), [id]);
+  // Lo que hay ahora en Bohao (catálogo sincronizado) para cada línea
+  const bohaoPorClave = useLiveQuery(async () => {
+    const claves = [...new Set((lines ?? []).map((l) => l.key).filter((k) => k))];
+    const prods = await db.catalog.bulkGet(claves);
+    return new Map(claves.flatMap((k, i) => (prods[i] ? [[k, prods[i]!] as const] : [])));
+  }, [lines]) ?? new Map<string, CatalogProduct>();
   const hasLocalFile = useLiveQuery(async () => !!(await db.files.get(id)), [id]);
   const worker = useWorkerName();
   const [nameDraft, setNameDraft] = useState("");
@@ -408,6 +415,11 @@ export default function DocDetailPage() {
                         {t("PVP")} {formatEur(l.salePrice)}
                       </span>
                     )}
+                    {bohaoPorClave.get(l.key)?.pvp != null && (
+                      <span className="text-sm text-slate-700">
+                        {t("Ahora en Bohao")} {formatEur(bohaoPorClave.get(l.key)!.pvp)}
+                      </span>
+                    )}
                     <span>
                       {t("Importe")}: {formatEur(lineAmount(l, pricing))}
                     </span>
@@ -430,6 +442,7 @@ export default function DocDetailPage() {
           key={open.id}
           line={open}
           pricing={pricing}
+          bohao={bohaoPorClave.get(open.key) ?? null}
           onClose={() => setOpen(null)}
           onConfirm={(n, pvp) => confirmLine(open, n, pvp)}
           onUncheck={() =>

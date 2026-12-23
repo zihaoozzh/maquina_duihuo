@@ -1,6 +1,7 @@
 /** 对货: ventana que sale al escanear un producto del albarán. Pregunta cuántas han llegado. */
 import { useEffect, useRef, useState } from "react";
 import type { DocLine } from "../lib/db";
+import type { CatalogProduct } from "../lib/catalog";
 import { parseSalePrice } from "../lib/salePrice";
 import { formatEur, formatQty, parseNumber } from "../lib/num";
 import { unitPrice, type Pricing } from "../lib/pricing";
@@ -12,12 +13,14 @@ interface Props {
   line: DocLine;
   /** Ajustes de precios del albarán (IVA y descuento) */
   pricing: Pricing;
+  /** Lo que hay ahora en Bohao para este producto (catálogo sincronizado), si existe */
+  bohao?: CatalogProduct | null;
   onConfirm: (received: number, salePrice: number | null) => void;
   onUncheck: () => void;
   onClose: () => void;
 }
 
-export default function CheckSheet({ line, pricing, onConfirm, onUncheck, onClose }: Props) {
+export default function CheckSheet({ line, pricing, bohao, onConfirm, onUncheck, onClose }: Props) {
   const initial = line.checkedAt ? line.received : (line.qty ?? 1);
   const [value, setValue] = useState(String(initial).replace(".", ","));
   const [pvp, setPvp] = useState(line.salePrice != null ? String(line.salePrice).replace(".", ",") : "");
@@ -123,6 +126,13 @@ export default function CheckSheet({ line, pricing, onConfirm, onUncheck, onClos
             }}
           />
           {!pvpOk && <span role="alert" className="mt-1 block text-base font-semibold text-red-700">{t("Escribe un precio válido, por ejemplo 3,50, o déjalo vacío.")}</span>}
+          {bohao && (bohao.pvp != null || bohao.cost != null) && (
+            <span className="mt-1 block text-base font-semibold text-blue-700">
+              {t("Ahora en Bohao")}: {bohao.pvp != null && <>{t("PVP")} {formatEur(bohao.pvp)}</>}
+              {bohao.pvp != null && bohao.cost != null && " · "}
+              {bohao.cost != null && <>{t("Coste")} {formatEur(bohao.cost)}</>}
+            </span>
+          )}
           {pvpOk && last != null && <span className="mt-1 block text-sm text-slate-600">{t("Último precio de venta")}: {formatEur(last)}</span>}
         </label>
 

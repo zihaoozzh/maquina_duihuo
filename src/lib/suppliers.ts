@@ -201,3 +201,31 @@ export async function importBohaoSuppliers(list: { id: number; name: string; nam
   notifyLocalChange();
   return { created, linked };
 }
+
+/**
+ * Añade solo los proveedores que faltan en la tienda (los de Bohao, con su número, o los de la lista común).
+ * Se llama sola en cada sincronización. No cambia nombres, columnas ni enlaces de los que ya están, y no
+ * vuelve a traer los que se quitaron a mano ni los bloqueados en Bohao. Devuelve cuántos ha añadido.
+ */
+export async function addMissingSuppliers(list: { id?: number; name: string; nameCn?: string; blocked?: boolean }[]): Promise<number> {
+  const now = Date.now();
+  const rows: SavedMapping[] = [];
+  await db.transaction("rw", db.mappings, async () => {
+    const saved = await db.mappings.toArray();
+    // Por nombre (también los quitados) y por número de Bohao (por si aquí se le cambió el nombre)
+    const keys = new Set(saved.flatMap((m) => [m.key, supplierKey(m.supplier)]));
+    const linked = new Set(saved.filter((m) => !m.forgotten).map((m) => m.mapping.bohaoId));
+    for (const p of list) {
+      const name = (p.name?.trim() || p.nameCn || "").replace(/\s+/g, " ").trim();
+      const key = supplierKey(name);
+      if (!key || p.blocked || keys.has(key) || (p.id != null && linked.has(p.id))) continue;
+      keys.add(key);
+      const link = p.id != null ? { bohaoId: p.id, bohaoName: name } : {};
+      // Los de la lista común van al final de la lista: primero, los que usa la tienda
+      rows.push({ key, supplier: name, mapping: { ...emptyMapping(), ...link }, updatedAt: p.id != null ? now : 1, dirty: 1 });
+    }
+    await db.mappings.bulkPut(rows);
+  });
+  if (rows.length) notifyLocalChange();
+  return rows.length;
+}

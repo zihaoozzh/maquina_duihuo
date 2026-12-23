@@ -4,6 +4,7 @@ import { useSyncExternalStore } from "react";
 export type Lang = "es" | "zh";
 
 const ZH: Record<string, string> = {
+  "Versión de la app": "应用版本",
   "¿Los precios de este albarán ya llevan IVA?": "这张送货单的价格已经含税了吗？",
   "El albarán no trae totales para comprobarlo. Solo te lo pregunto esta vez: se recuerda para este proveedor.": "送货单没有合计，无法核对。只问这一次：会为这个供应商记住。",
   "No, sin IVA": "不，不含税",
@@ -45,6 +46,7 @@ const ZH: Record<string, string> = {
   "Actualizado en Bohao": "已更新到博浩",
   "No se pudo actualizar Bohao": "无法更新博浩",
   "Actualizando Bohao…": "正在更新博浩…",
+  "Este albarán es anterior al envío automático: a Bohao solo van los productos que confirmes con precio de venta. El stock no se suma.": "这张送货单早于自动发送：只有填了售价并确认的商品才会进博浩，不会加库存。",
   "Reintentar": "重试",
   "Hecho en Bohao": "已在博浩完成",
   "Aprobado: esperando al agente": "已批准：等待程序执行",
@@ -294,6 +296,7 @@ const ZH: Record<string, string> = {
   "Precio de venta (€)": "售价（€）",
   "Opcional": "可不填",
   "Último precio de venta": "上次售价",
+  "Ahora en Bohao": "博浩现价",
   "Escribe un precio válido, por ejemplo 3,50, o déjalo vacío.": "请输入正确的价格，例如 3,50，或留空。",
   "No hay albaranes por comprobar": "没有待核对的送货单",
   "Ver todos": "查看全部",
