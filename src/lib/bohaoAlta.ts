@@ -3,7 +3,7 @@
  * (que mantiene el agente), se deja un trabajo «producto» en la cola. El agente lo crea al momento si la
  * escritura está activada en el PC de la caja; si no, lo descarta sin tocar nada.
  */
-import { db, type DeliveryDoc, type DocLine } from "./db";
+import { catalogProduct, type DeliveryDoc, type DocLine } from "./db";
 import { bestBohaoSupplier, enqueuePriceChange, enqueueProduct, lineasConPrecioEnviado, loadBohaoSuppliers } from "./bohao";
 import { barcodeKey, unitBarcode } from "./ean";
 import { pricingOf, rateOf, unitPrice } from "./pricing";
@@ -27,9 +27,10 @@ export const esAlbaranNuevo = (doc: DeliveryDoc) => doc.createdAt >= AUTO_DESDE 
 /** Código con el que Bohao conoce la línea: el suyo o, si el albarán trae el de la caja grande, el de la unidad. null = no está. */
 async function codigoEnBohao(line: DocLine): Promise<string | null> {
   if (!line.ean) return null;
-  if (await db.catalog.get(barcodeKey(line.ean))) return line.ean;
+  const p = await catalogProduct(line.ean);
+  if (!p) return null;
   const unidad = unitBarcode(line.ean);
-  return unidad && (await db.catalog.get(barcodeKey(unidad))) ? unidad : null;
+  return unidad && p.key === barcodeKey(unidad) ? unidad : line.ean;
 }
 
 /** Proveedor de Bohao (EmpresaID) del albarán: el enlazado en «Mis proveedores» o, si no hay, el que se parece

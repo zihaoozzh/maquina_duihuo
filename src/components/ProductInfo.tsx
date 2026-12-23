@@ -1,7 +1,6 @@
 import { Link } from "react-router-dom";
 import { useLiveQuery } from "dexie-react-hooks";
-import { db, findLinesByCode } from "../lib/db";
-import { barcodeKey } from "../lib/ean";
+import { catalogProduct, findLinesByCode } from "../lib/db";
 import { formatDate, formatEur, formatQty } from "../lib/num";
 import { pricingOf, unitPrice, withVat, withoutVat } from "../lib/pricing";
 import { t } from "../lib/i18n";
@@ -10,7 +9,7 @@ import MoreOptions from "./MoreOptions";
 
 /** Todo lo que se sabe de un código: producto de la caja + líneas de albaranes. */
 export default function ProductInfo({ code, onEditing }: { code: string; onEditing?: (editing: boolean) => void }) {
-  const product = useLiveQuery(() => db.catalog.get(barcodeKey(code)), [code]);
+  const product = useLiveQuery(() => catalogProduct(code), [code]);
   const lines = useLiveQuery(() => findLinesByCode(code), [code]);
   if (lines === undefined) return <div className="card text-slate-600">…</div>;
 
@@ -33,7 +32,7 @@ export default function ProductInfo({ code, onEditing }: { code: string; onEditi
         {product && (
           <div className="rounded-2xl bg-blue-50 p-3 text-center">
             <div className="text-base font-semibold text-slate-700">{t("Se vende a")}</div>
-            <div className="text-4xl font-extrabold text-blue-700">{formatEur(product.pvp)}</div>
+            <div className="text-4xl font-extrabold text-blue-700">{product.pvp ? formatEur(product.pvp) : t("Sin precio")}</div>
           </div>
         )}
         {product && <CambiarPrecio key={product.key} product={product} onEditing={onEditing} />}

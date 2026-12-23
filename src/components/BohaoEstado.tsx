@@ -7,6 +7,7 @@ import { esAlbaranNuevo } from "../lib/bohaoAlta";
 import { createSupplier, listSuppliers, setBohaoLink } from "../lib/suppliers";
 import { supplierKey } from "../lib/excelMapping";
 import { useCloud } from "../lib/cloud";
+import { ask } from "./ConfirmDialog";
 import SupplierPicker from "./SupplierPicker";
 import { t } from "../lib/i18n";
 
@@ -45,6 +46,11 @@ export default function BohaoEstado({ doc, lines, full }: { doc: DeliveryDoc; li
   const error = job?.status === "error";
 
   async function elegir(id: number) {
+    // Un albarán antiguo ya comprobado entraría entero, con su stock: que nadie lo haga sin saberlo
+    const seguir = esAlbaranNuevo(doc) || (await ask({ text: t("Este albarán es antiguo. ¿Meterlo en Bohao?"), detail: t("Cuando esté todo comprobado, entrará entero y su stock se sumará."), yes: t("Sí, meterlo en Bohao"), preferNo: true }));
+    // La lista se cierra después de contestar: al cerrarse da un paso atrás en el historial, y eso cerraría la pregunta
+    setChoosing(false);
+    if (!seguir) return;
     setBusy(true);
     try {
       const p = list.find((x) => x.id === id);
@@ -69,8 +75,8 @@ export default function BohaoEstado({ doc, lines, full }: { doc: DeliveryDoc; li
   }
 
   const listo = esAlbaranNuevo(doc) && lines.length > 0 && lines.every((l) => l.checkedAt);
-  const ask = full || current == null || error;
-  if (!ask && !job && !listo) return null;
+  const pideProveedor = full || current == null || error;
+  if (!pideProveedor && !job && !listo) return null;
   return (
     <div className={`space-y-2 rounded-2xl p-4 text-base ${error ? "bg-red-50 text-red-800" : current == null ? "bg-amber-50 text-amber-900" : hecho ? "bg-emerald-50 text-emerald-900" : "bg-white text-slate-700 ring-1 ring-slate-200"}`}>
       {error && (
@@ -83,13 +89,10 @@ export default function BohaoEstado({ doc, lines, full }: { doc: DeliveryDoc; li
         <SupplierPicker
           onPick={() => setChoosing(false)}
           onClose={() => setChoosing(false)}
-          onlyBohao={(p) => {
-            setChoosing(false);
-            void elegir(p.id);
-          }}
+          onlyBohao={(p) => void elegir(p.id)}
         />
       )}
-      {ask && (
+      {pideProveedor && (
         <button type="button" disabled={busy} className="flex min-h-14 w-full items-center justify-between gap-3 rounded-2xl border border-slate-300 bg-white px-4 py-2 text-left text-slate-900" onClick={() => setChoosing(true)}>
           <span className="min-w-0">
             <span className="block text-base text-slate-600">{t("Proveedor en Bohao")}</span>

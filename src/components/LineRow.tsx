@@ -29,7 +29,7 @@ export default function LineRow({ line: l, pricing, bohaoPvp, onClick }: { line:
           )}
           {bohaoPvp != null && (
             <span className="block text-base text-slate-600">
-              {t("Ahora en Bohao")}: {formatEur(bohaoPvp)}
+              {t("Ahora en Bohao")}: {bohaoPvp > 0 ? formatEur(bohaoPvp) : t("Sin precio")}
             </span>
           )}
         </span>

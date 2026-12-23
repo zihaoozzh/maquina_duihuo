@@ -4,7 +4,7 @@
  */
 import Dexie, { type EntityTable } from "dexie";
 import type { CatalogProduct } from "./catalog";
-import { barcodeKey } from "./ean";
+import { barcodeKey, unitBarcode } from "./ean";
 
 export type DocSource = "pdf" | "excel" | "manual" | "photo";
 
@@ -304,6 +304,13 @@ export async function checkLine(lineId: string, received: number | null, by = ""
     ...touched(),
   });
   notifyLocalChange();
+}
+
+/** Producto de la caja con ese código; si es el de la caja grande (14 cifras), el de la unidad. */
+export async function catalogProduct(code: string): Promise<CatalogProduct | undefined> {
+  const key = barcodeKey(code);
+  const unidad = unitBarcode(code);
+  return (key ? await db.catalog.get(key) : undefined) ?? (unidad ? await db.catalog.get(barcodeKey(unidad)) : undefined);
 }
 
 /** Línea editada: con id si ya existía en el albarán. */
