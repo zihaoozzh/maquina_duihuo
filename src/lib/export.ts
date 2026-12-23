@@ -4,7 +4,7 @@
  * La librería de Excel se carga solo al exportar, para que la app arranque rápido.
  */
 import { db, type DeliveryDoc, type DocLine } from "./db";
-import { t } from "./i18n";
+import { costLabel, t } from "./i18n";
 import { lineAmount, pricingOf, unitPrice, withVat, type Pricing } from "./pricing";
 
 /** Nombre de archivo sin caracteres raros */
@@ -19,7 +19,7 @@ function lineRow(l: DocLine, pricing: Pricing) {
     [t("Referencia")]: l.ref,
     [t("Descripción")]: l.description,
     [t("Cantidad")]: l.qty,
-    [t("Precio")]: unitPrice(l, pricing),
+    [costLabel()]: unitPrice(l, pricing),
     [t("Precio unitario con IVA")]: withVat(unitPrice(l, pricing), pricing),
     [t("Dto %")]: l.discount,
     [t("Importe")]: lineAmount(l, pricing),
