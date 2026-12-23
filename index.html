@@ -11,7 +11,12 @@
     <title>对货 · 送货单</title>
   </head>
   <body>
-    <div id="root"></div>
+    <!-- Mientras se descarga la app se ve el logo, no una pantalla en blanco. React lo quita al arrancar. Mismo dibujo que AppLogo.tsx -->
+    <div id="root">
+      <div style="display: grid; min-height: 100vh; place-content: center; background: #f5f7fb">
+        <div style="display: grid; width: 88px; height: 88px; place-items: center; border-radius: 24px; background: #1447e6; color: #fff; font: 700 36px/1 system-ui, sans-serif">对货</div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

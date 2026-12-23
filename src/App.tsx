@@ -9,6 +9,7 @@ import { useCloud } from "./lib/cloud";
 import DeviceBlocked from "./components/DeviceBlocked";
 import AdminOnly from "./components/AdminOnly";
 import LoginPage from "./pages/LoginPage";
+import AppLogo from "./components/AppLogo";
 
 const ScanPage = lazy(() => import("./pages/ScanPage"));
 const UploadPage = lazy(() => import("./pages/UploadPage"));
@@ -33,7 +34,13 @@ export default function App() {
   useLang(); // volver a pintar al cambiar de idioma
   const { session, device, loaded } = useCloud();
   // Arranque: se mira si hay una sesión guardada (sin parpadear el inicio de sesión)
-  if (!loaded) return <div className="grid min-h-dvh place-items-center text-xl font-semibold text-slate-600">{t("Cargando…")}</div>;
+  if (!loaded)
+    return (
+      <div className="grid min-h-dvh place-content-center gap-4 text-center text-xl font-semibold text-slate-600">
+        <AppLogo />
+        {t("Cargando…")}
+      </div>
+    );
   // Lo primero es iniciar sesión: sin sesión no se puede usar ninguna otra pantalla
   if (!session) return <LoginPage />;
   if (session && device.status === "bloqueado")
