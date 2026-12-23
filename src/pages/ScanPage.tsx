@@ -8,10 +8,11 @@ import PageTitle from "../components/PageTitle";
 export default function ScanPage() {
   const [code, setCode] = useState("");
   const [typed, setTyped] = useState("");
+  const [editing, setEditing] = useState(false);
   return (
     <div className="space-y-4">
       <PageTitle>{t("Escanear producto")}</PageTitle>
-      <Scanner onCode={(c) => setCode(c)} />
+      <Scanner onCode={(c) => setCode(c)} paused={editing} />
       <p className="text-center text-sm text-slate-600">{t("Apunta la cámara al código de barras")}</p>
       <form
         className="flex gap-2"
@@ -31,7 +32,7 @@ export default function ScanPage() {
           <Icon name="search" /> {t("Buscar")}
         </button>
       </form>
-      {code && <ProductInfo code={code} />}
+      {code && <ProductInfo code={code} onEditing={setEditing} />}
     </div>
   );
 }
