@@ -5,10 +5,11 @@ import { barcodeKey } from "../lib/ean";
 import { formatDate, formatEur, formatQty } from "../lib/num";
 import { pricingOf, unitPrice, withVat, withoutVat } from "../lib/pricing";
 import { t } from "../lib/i18n";
+import CambiarPrecio from "./CambiarPrecio";
 import MoreOptions from "./MoreOptions";
 
 /** Todo lo que se sabe de un código: producto de la caja + líneas de albaranes. */
-export default function ProductInfo({ code }: { code: string }) {
+export default function ProductInfo({ code, onEditing }: { code: string; onEditing?: (editing: boolean) => void }) {
   const product = useLiveQuery(() => db.catalog.get(barcodeKey(code)), [code]);
   const lines = useLiveQuery(() => findLinesByCode(code), [code]);
   if (lines === undefined) return <div className="card text-slate-600">…</div>;
@@ -35,6 +36,7 @@ export default function ProductInfo({ code }: { code: string }) {
             <div className="text-4xl font-extrabold text-blue-700">{formatEur(product.pvp)}</div>
           </div>
         )}
+        {product && <CambiarPrecio key={product.key} product={product} onEditing={onEditing} />}
         {(product || latest) && (
           <div className="grid grid-cols-2 gap-2 text-center">
             <Stat label={t("Último coste")} value={formatEur(lastCost)} />
