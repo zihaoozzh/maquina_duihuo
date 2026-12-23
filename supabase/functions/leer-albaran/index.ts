@@ -24,6 +24,8 @@ import { createClient } from "npm:@supabase/supabase-js@2";
 const DEFAULT_MODEL = "gpt-6-luna";
 /** Tope de lo que la IA puede escribir. Una línea de albarán son ~60 tokens (unas 200 líneas = 12.000); el tope corta los bucles. */
 const MAX_OUTPUT_TOKENS = { excel: 2000, documento: 14000 };
+/** PDF sin texto: el tope cuenta también lo que la IA «piensa», y ahí piensa más; con 14.000 un albarán largo se quedaría a medias */
+const MAX_OUTPUT_TOKENS_SIN_TEXTO = 30000;
 const OPENAI_URL = "https://api.openai.com/v1/responses";
 const OPENAI_TIMEOUT_MS = 150_000;
 /** Tamaño máximo de lo que manda el móvil (un PDF o una foto en base64) */
@@ -232,7 +234,7 @@ Deno.serve(async (req) => {
         input: [{ role: "user", content }],
         text: { format: { type: "json_schema", name: body.kind === "excel" ? "columnas_excel" : "albaran", schema, strict: true } },
         reasoning: { effort },
-        max_output_tokens: MAX_OUTPUT_TOKENS[body.kind === "excel" ? "excel" : "documento"],
+        max_output_tokens: body.kind === "excel" ? MAX_OUTPUT_TOKENS.excel : body.sin_texto === true ? MAX_OUTPUT_TOKENS_SIN_TEXTO : MAX_OUTPUT_TOKENS.documento,
         store: false,
       }),
     });

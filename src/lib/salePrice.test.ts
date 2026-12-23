@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { parseSalePrice, pickLastSalePrice } from "./salePrice";
+import { parseSalePrice, pickLastSalePrice, pvpInicial } from "./salePrice";
 
 describe("parseSalePrice", () => {
   it("vacío es válido y significa sin precio", () => {
@@ -24,5 +24,14 @@ describe("pickLastSalePrice", () => {
   it("sin precios devuelve null", () => {
     expect(pickLastSalePrice([{ salePrice: null, when: 1 }, { when: 2 }])).toBeNull();
     expect(pickLastSalePrice([])).toBeNull();
+  });
+});
+
+describe("pvpInicial (lo que sale escrito al abrir una línea)", () => {
+  it("manda el de la línea, luego el de Bohao y al final el último de otros albaranes", () => {
+    expect(pvpInicial(2.5, 3, 4)).toBe(2.5);
+    expect(pvpInicial(null, 3, 4)).toBe(3);
+    expect(pvpInicial(null, 0, 4)).toBe(4);
+    expect(pvpInicial(undefined, null, null)).toBeNull();
   });
 });

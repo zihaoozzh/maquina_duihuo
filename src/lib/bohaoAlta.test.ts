@@ -5,11 +5,14 @@ const productos = vi.hoisted(() => vi.fn());
 const precios = vi.hoisted(() => vi.fn());
 const enviadas = vi.hoisted(() => vi.fn());
 const albaranes = vi.hoisted(() => vi.fn());
+const ultimo = vi.hoisted(() => vi.fn());
+const puestos = vi.hoisted(() => vi.fn());
 vi.mock("./cloud", () => ({ getClient: () => null, isReady: () => true }));
 vi.mock("./bohao", () => ({
   bestBohaoSupplier: () => null,
   loadBohaoSuppliers: async () => [],
-  latestJob: async () => null,
+  latestJob: ultimo,
+  pvpYaEnviados: puestos,
   enqueue: albaranes,
   enqueueProduct: productos,
   enqueuePriceChange: precios,
@@ -17,7 +20,7 @@ vi.mock("./bohao", () => ({
 }));
 
 import { altaSiProcede, AUTO_DESDE, enviarCambiosDePrecio, enviarPreciosAlSubir, enviarPvpDeLinea } from "./bohaoAlta";
-import { sincronizarConBohao } from "./bohaoAuto";
+import { reintentarEnvio, sincronizarConBohao } from "./bohaoAuto";
 import { db, type DeliveryDoc, type DocLine } from "./db";
 import { unitBarcode } from "./ean";
 
@@ -30,6 +33,9 @@ beforeEach(async () => {
   vi.stubGlobal("localStorage", { getItem: () => null, setItem: () => {} });
   [productos, precios, albaranes].forEach((f) => f.mockReset());
   enviadas.mockReset().mockResolvedValue(new Set());
+  ultimo.mockReset().mockResolvedValue(null);
+  puestos.mockReset().mockResolvedValue(new Map());
+  await db.meta.put({ key: "catalog", value: {} });
   await db.catalog.clear();
   await db.catalog.put({ key: "8435216529809", ean: "8435216529809", name: "CASCANUECES", pvp: 5.99, cost: 2.85, stock: 0, ref: "" } as never);
 });
@@ -113,5 +119,34 @@ describe("albarán con el IVA incluido: a Bohao va el precio tal cual, sin quita
     const l = linea("8435216529809");
     await enviarCambiosDePrecio(doc(AUTO_DESDE), [l], [{ ...l, price: 1.69 }]);
     expect(precios).toHaveBeenCalledWith("d", expect.objectContaining({ unit: 1.69, prices_with_iva: false }));
+  });
+});
+
+describe("envío del albarán al terminar", () => {
+  const nuevo = () => ({ ...doc(AUTO_DESDE), bohaoId: 135 });
+  it("tras un error no se reenvía solo, aunque se abra en otro móvil; con «Reintentar» sí", async () => {
+    ultimo.mockResolvedValue({ status: "error", options: { auto: true } });
+    const ls = [linea("8435216529809")];
+    await sincronizarConBohao(nuevo(), ls);
+    expect(albaranes).not.toHaveBeenCalled();
+    await reintentarEnvio(nuevo(), ls);
+    expect(albaranes).toHaveBeenCalledTimes(1);
+  });
+  it("ya hecho no se repite ni con «Reintentar»: el stock se sumaría dos veces", async () => {
+    ultimo.mockResolvedValue({ status: "hecho", options: { auto: true } });
+    await reintentarEnvio(nuevo(), [linea("8435216529809")]);
+    expect(albaranes).not.toHaveBeenCalled();
+  });
+  it("no repite un PVP ya puesto: si se cambió después en la caja, se queda el de la caja", async () => {
+    const a = { ...linea("8435216529809"), salePrice: 5.99 }, b = { ...linea("8413805256237"), salePrice: 2 };
+    puestos.mockResolvedValue(new Map([[a.id, 5.99], [b.id, 1.5]]));
+    await sincronizarConBohao(nuevo(), [a, b]);
+    expect(albaranes).toHaveBeenCalledWith("d", expect.objectContaining({ pvp: { [a.id]: null, [b.id]: 2 } }));
+  });
+  it("sin el catálogo en el móvil no da por nuevo lo que ya existe", async () => {
+    await db.meta.delete("catalog");
+    await sincronizarConBohao(nuevo(), [{ ...linea("8435216529809"), checkedAt: null }]);
+    expect(productos).not.toHaveBeenCalled();
+    expect(precios).not.toHaveBeenCalled();
   });
 });

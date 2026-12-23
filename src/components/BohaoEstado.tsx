@@ -40,6 +40,8 @@ export default function BohaoEstado({ doc, lines }: { doc: DeliveryDoc; lines: D
   const error = job?.status === "error";
 
   async function elegir(id: number) {
+    // Un albarán antiguo ya comprobado entraría entero, con su stock: que nadie lo haga sin saberlo
+    if (!esAlbaranNuevo(doc) && !window.confirm(t("Este albarán es antiguo. Si eliges proveedor, al estar todo comprobado se mete en Bohao y su stock se suma. ¿Seguir?"))) return;
     setBusy(true);
     try {
       const p = list.find((x) => x.id === id);
