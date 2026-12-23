@@ -9,6 +9,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "../lib/db";
 import { isAdmin } from "../lib/sharedFormats";
 import { deviceName } from "../lib/device";
+import { syncStatusKey } from "../lib/syncStatus";
 
 declare const __VERSION_APP__: string; // vite.config.ts
 
@@ -33,7 +34,7 @@ export default function SettingsPage() {
   }, [session, device.status]);
 
   const lang = getLang();
-  const status = sync.status === "syncing" ? t("Sincronizando…") : sync.status === "error" ? t("Sin conexión") : t("Todo guardado");
+  const status = t(syncStatusKey(sync, pending ?? 0));
   return (
     <div className="space-y-4">
       <PageTitle>{t("Ajustes")}</PageTitle>

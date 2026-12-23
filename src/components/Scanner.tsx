@@ -44,11 +44,13 @@ export default function Scanner({ onCode, paused }: Props) {
       onCodeRef.current(code);
     };
 
+    const closeCamera = () => stream?.getTracks().forEach((tr) => tr.stop());
+
     async function start() {
       const video = videoRef.current!;
       setError("");
       stream = await openCamera(deviceId);
-      if (stopped) return;
+      if (stopped) return closeCamera(); // se salió de la pantalla mientras se abría
 
       // Con el permiso ya dado, las cámaras tienen nombre: si Chrome abrió otra lente, cambiar a la principal
       const list = await listBackCameras().catch(() => [] as CameraInfo[]);
@@ -56,9 +58,9 @@ export default function Scanner({ onCode, paused }: Props) {
       setCameras(list);
       const openedId = stream.getVideoTracks()[0]?.getSettings().deviceId;
       if (!deviceId && list.length > 1 && list[0].deviceId && openedId !== list[0].deviceId) {
-        stream.getTracks().forEach((tr) => tr.stop());
+        closeCamera();
         stream = await openCamera(list[0].deviceId);
-        if (stopped) return;
+        if (stopped) return closeCamera();
       }
       const track = stream.getVideoTracks()[0];
       trackRef.current = track;
@@ -122,7 +124,7 @@ export default function Scanner({ onCode, paused }: Props) {
       stopped = true;
       cancelAnimationFrame(raf);
       zxingControls?.stop();
-      stream?.getTracks().forEach((tr) => tr.stop());
+      closeCamera();
       trackRef.current = null;
     };
   }, [deviceId]);
@@ -138,7 +140,7 @@ export default function Scanner({ onCode, paused }: Props) {
 
   return (
     <div className="relative overflow-hidden rounded-2xl bg-black">
-      <video ref={videoRef} className="aspect-[4/3] w-full object-cover" muted playsInline onClick={() => trackRef.current && refocus(trackRef.current)} />
+      <video ref={videoRef} className={`aspect-[4/3] w-full object-cover ${error ? "hidden" : ""}`} muted playsInline onClick={() => trackRef.current && refocus(trackRef.current)} />
       <div className="pointer-events-none absolute inset-x-8 top-1/2 h-24 -translate-y-1/2 rounded-2xl border-2 border-white/80 shadow-[0_0_0_9999px_rgba(0,0,0,0.25)]" />
       <div className="pointer-events-none absolute inset-x-10 top-1/2 h-0.5 -translate-y-1/2 bg-red-500/80" />
       {!error && <p className="pointer-events-none absolute inset-x-0 bottom-0 bg-black/50 py-1.5 text-center text-sm font-semibold text-white">{t("Toca la imagen para enfocar")}</p>}
@@ -148,7 +150,7 @@ export default function Scanner({ onCode, paused }: Props) {
         </button>
       )}
       {error && (
-        <div role="alert" className="absolute inset-0 flex items-center justify-center bg-black/85 p-6 text-center text-lg font-semibold text-white">
+        <div role="alert" className="relative bg-slate-900 p-4 text-center text-base font-semibold text-white">
           {t(error)}
         </div>
       )}

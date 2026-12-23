@@ -2,7 +2,8 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db, mergeDocuments } from "../lib/db";
-import { formatEur } from "../lib/num";
+import { formatEur, formatQty } from "../lib/num";
+import { docMatches } from "../lib/lookups";
 import { normalizeText } from "../lib/parse";
 import { t } from "../lib/i18n";
 import Icon from "../components/Icon";
@@ -41,13 +42,15 @@ export default function DocsPage() {
       .limit(50)
       .toArray();
   }, [query]);
+  const byId = new Map(docs?.map((d) => [d.id, d]));
+  const docHits = hits ? (docs ?? []).filter((d) => docMatches(d, query)) : [];
 
   return (
     <div className="space-y-3">
       <PageTitle>{t("Mis albaranes")}</PageTitle>
       <div className="relative">
         <Icon name="search" className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" />
-        <input className="input bg-white pl-10" placeholder={t("Buscar por código, referencia o nombre")} value={q} onChange={(e) => setQ(e.target.value)} />
+        <input className="input bg-white pl-10" placeholder={t("Buscar proveedor, producto o código")} value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
       {!hits && (docs?.length ?? 0) > 1 && (
         <div className="space-y-1">
@@ -66,14 +69,31 @@ export default function DocsPage() {
       )}
       {hits ? (
         <ul className="card divide-y divide-slate-100 p-0">
-          {hits.length === 0 && <li className="p-4 text-center text-slate-500">{t("Nada")}</li>}
+          {hits.length + docHits.length === 0 && <li className="p-4 text-center text-slate-500">{t("Nada")}</li>}
+          {docHits.map((d) => (
+            <li key={d.id}>
+              <Link to={`/albaranes/${d.id}`} className="flex items-center gap-3 px-4 py-3">
+                <Icon name="file" className="h-5 w-5 shrink-0 text-blue-700" />
+                <span className="min-w-0 flex-1">
+                  <span className="block font-bold">{d.supplier || d.fileName}</span>
+                  <span className="block text-[15px] text-slate-600">
+                    {[d.number, d.date, `${d.lineCount} ${t("líneas")}`].filter(Boolean).join(" · ")}
+                  </span>
+                </span>
+                <Icon name="chevron" className="h-4 w-4 text-slate-300" />
+              </Link>
+            </li>
+          ))}
           {hits.map((l) => (
             <li key={l.id}>
               <Link to={`/albaranes/${l.docId}`} className="flex items-center gap-3 px-4 py-3">
                 <span className="min-w-0 flex-1">
                   <span className="block truncate font-semibold">{l.description}</span>
-                  <span className="block font-mono text-xs text-slate-500">
-                    {l.ean || l.ref} · {l.qty} × {formatEur(l.price)}
+                  <span className="block text-[15px] text-slate-600">
+                    {[l.ean || l.ref, `${formatQty(l.qty)} × ${formatEur(l.price)}`].filter(Boolean).join(" · ")}
+                  </span>
+                  <span className="block truncate text-[15px] text-slate-600">
+                    {[byId.get(l.docId)?.supplier, byId.get(l.docId)?.date].filter(Boolean).join(" · ")}
                   </span>
                 </span>
                 <Icon name="chevron" className="h-4 w-4 text-slate-300" />

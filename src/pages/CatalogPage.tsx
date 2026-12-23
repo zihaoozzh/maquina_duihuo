@@ -60,6 +60,7 @@ export default function CatalogPage() {
   }
 
   const headers = headerRow >= 0 ? matrix[headerRow] : (matrix[0] ?? []).map((_, i) => `#${i + 1}`);
+  const total = file ? matrixToCatalog(matrix, headerRow, columns).length : 0;
   const preview = file ? matrixToCatalog(matrix.slice(0, headerRow + 6), headerRow, columns) : [];
 
   return (
@@ -132,8 +133,8 @@ export default function CatalogPage() {
               </tbody>
             </table>
           </div>
-          <button type="button" className="btn-primary w-full" disabled={busy || columns.ean == null} onClick={doImport}>
-            {t("Importar")} ({matrixToCatalog(matrix, headerRow, columns).length} {t("productos")})
+          <button type="button" className="btn-primary w-full" disabled={busy || total === 0} onClick={doImport}>
+            {t("Importar")} ({total} {t("productos")})
           </button>
         </div>
       )}

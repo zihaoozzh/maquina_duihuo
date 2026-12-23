@@ -1,12 +1,14 @@
 /** 对货: ventana que sale al escanear un producto del albarán. Pregunta cuántas han llegado. */
 import { useEffect, useRef, useState } from "react";
-import { db, type DocLine } from "../lib/db";
+import type { DocLine } from "../lib/db";
 import type { CatalogProduct } from "../lib/catalog";
-import { parseSalePrice, pickLastSalePrice, pvpInicial } from "../lib/salePrice";
+import { parseSalePrice, pvpInicial } from "../lib/salePrice";
 import { formatEur, formatQty, parseNumber } from "../lib/num";
+import { looksLikeScannedCode } from "../lib/gun";
 import { unitPrice, type Pricing } from "../lib/pricing";
 import { t } from "../lib/i18n";
 import Icon from "./Icon";
+import { lastSalePrice } from "../lib/lookups";
 
 interface Props {
   line: DocLine;
@@ -15,13 +17,18 @@ interface Props {
   /** Lo que hay ahora en Bohao para este producto (catálogo sincronizado), si existe */
   bohao?: CatalogProduct | null;
   onConfirm: (received: number, salePrice: number | null) => void;
+  /** La pistola ha escrito un código en la cantidad o en el precio: abre ese producto o devuelve por qué no */
+  onScanned: (code: string) => string | null;
+  /** Aviso con el que se abre la ventana */
+  notice?: string;
   onUncheck: () => void;
   onClose: () => void;
 }
 
-export default function CheckSheet({ line, pricing, bohao, onConfirm, onUncheck, onClose }: Props) {
-  const initial = line.checkedAt ? line.received : (line.qty ?? 1);
-  const [value, setValue] = useState(String(initial).replace(".", ","));
+export default function CheckSheet({ line, pricing, bohao, onConfirm, onScanned, notice: firstNotice = "", onUncheck, onClose }: Props) {
+  const initial = String(line.checkedAt ? line.received : (line.qty ?? 1)).replace(".", ",");
+  const [value, setValue] = useState(initial);
+  const [notice, setNotice] = useState(firstNotice);
   // Lo que escribe la persona; null = no ha tocado el precio de venta
   const [typedPvp, setTypedPvp] = useState<string | null>(null);
   // Último precio de venta de este producto en otros albaranes (se precarga si ni esta línea ni Bohao tienen)
@@ -29,12 +36,7 @@ export default function CheckSheet({ line, pricing, bohao, onConfirm, onUncheck,
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const ref = line.ref.trim().toLowerCase();
-      const same = (await db.lines.toArray()).filter((l) => l.id !== line.id && l.salePrice != null && ((line.key !== "" && l.key === line.key) || (ref !== "" && l.ref.trim().toLowerCase() === ref)));
-      if (!same.length) return;
-      const docs = await db.docs.bulkGet([...new Set(same.map((l) => l.docId))]);
-      const created = new Map(docs.filter((d) => d).map((d) => [d!.id, d!.createdAt]));
-      const v = pickLastSalePrice(same.map((l) => ({ salePrice: l.salePrice, when: l.checkedAt ?? created.get(l.docId) ?? 0 })));
+      const v = await lastSalePrice(line);
       if (!cancelled && v != null) setLast(v);
     })().catch(console.error);
     return () => {
@@ -47,14 +49,31 @@ export default function CheckSheet({ line, pricing, bohao, onConfirm, onUncheck,
   }, []);
 
   const n = parseNumber(value);
-  const valid = n != null && n >= 0;
-  const pvp = typedPvp ?? String(pvpInicial(line.salePrice, bohao?.pvp, last) ?? "").replace(".", ",");
+  const valid = n != null && n >= 0 && !looksLikeScannedCode(value);
+  const prefilled = String(pvpInicial(line.salePrice, bohao?.pvp, last) ?? "").replace(".", ",");
+  const pvp = typedPvp ?? prefilled;
   // Enseñar el precio de Bohao no es escribirlo: sin tocarlo, no se guarda ni se manda
   const soloDeBohao = typedPvp == null && line.salePrice == null && !!bohao?.pvp && bohao.pvp > 0;
-  const pvpParsed = parseSalePrice(pvp);
+  // La pistola escribe detrás de lo que ya había («2» + código): se quita para quedarse con el código
+  const codeIn = (typed: string, before: string) => {
+    const rest = typed.startsWith(before) ? typed.slice(before.length) : "";
+    return [rest, typed].find(looksLikeScannedCode);
+  };
+  const scanned = codeIn(value, initial) ?? codeIn(typedPvp ?? "", prefilled);
+  // Un precio con muchos decimales que viene de Bohao no es un código: solo se mira lo escrito
+  const pvpParsed = typedPvp == null ? { ok: true as const, value: parseNumber(pvp) } : parseSalePrice(typedPvp);
   const pvpOk = pvpParsed.ok;
   const diff = valid && line.qty != null ? n - line.qty : 0;
   const step = (d: number) => setValue(String(Math.max(0, (n ?? 0) + d)).replace(".", ","));
+
+  function takeScanned(code: string) {
+    const why = onScanned(code);
+    if (why == null) return; // se ha abierto el otro producto
+    setValue(initial);
+    if (typedPvp != null && looksLikeScannedCode(typedPvp)) setTypedPvp(null);
+    setNotice(why);
+    setTimeout(() => inputRef.current?.select(), 0);
+  }
 
   return (
     <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/40" onClick={onClose}>
@@ -66,6 +85,7 @@ export default function CheckSheet({ line, pricing, bohao, onConfirm, onUncheck,
         onClick={(e) => e.stopPropagation()}
         onSubmit={(e) => {
           e.preventDefault();
+          if (scanned) return takeScanned(scanned.replace(/\s/g, ""));
           if (valid && pvpParsed.ok) onConfirm(n, soloDeBohao ? null : pvpParsed.value);
         }}
       >
@@ -76,6 +96,7 @@ export default function CheckSheet({ line, pricing, bohao, onConfirm, onUncheck,
             {line.ean || t("Sin código")} {line.ref && `· ${line.ref}`}
           </div>
         </div>
+        {notice && <p role="alert" className="rounded-2xl bg-amber-50 p-3 text-center text-base font-semibold text-amber-900">{notice}</p>}
         <div className="grid grid-cols-2 gap-2 text-center">
           <div className="rounded-2xl bg-slate-50 p-2">
             <div className="text-sm font-semibold text-slate-600">{t("Precio")}</div>
@@ -142,7 +163,7 @@ export default function CheckSheet({ line, pricing, bohao, onConfirm, onUncheck,
           <button type="button" className="btn-secondary flex-1" onClick={onClose}>
             {t("Cancelar")}
           </button>
-          <button type="submit" className="btn-primary flex-[2] py-4 text-lg" disabled={!valid || !pvpOk}>
+          <button type="submit" className="btn-primary flex-[2] py-4 text-lg" disabled={!scanned && (!valid || !pvpOk)}>
             <Icon name="check" /> {t("Aceptar")}
           </button>
         </div>

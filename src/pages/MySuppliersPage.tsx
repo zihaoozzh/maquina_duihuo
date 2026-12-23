@@ -96,7 +96,7 @@ export default function MySuppliersPage() {
   return (
     <div className="space-y-4">
       <PageTitle>{t("Mis proveedores")}</PageTitle>
-      <p className="px-1 text-base text-slate-600">{t("Escribe los proveedores con el mismo nombre que tienen en Bohao. Esta lista sale al elegir el proveedor de cada albarán.")}</p>
+      <p className="px-1 text-base text-slate-600">{bohao.length > 0 ? t("Escribe los proveedores con el mismo nombre que tienen en Bohao. Esta lista sale al elegir el proveedor de cada albarán.") : t("Esta lista sale al elegir el proveedor de cada albarán.")}</p>
       {error && <p className="card bg-red-50 text-base font-semibold text-red-700 ring-red-200">{error}</p>}
 
       {adding ? (

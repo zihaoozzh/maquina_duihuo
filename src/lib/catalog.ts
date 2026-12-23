@@ -16,7 +16,7 @@ export const CATALOG_MATCHERS: Record<CatalogField, ((h: string) => number)[]> =
   ean: [words(["codigo de barras", "codigo barras", "cod. barras", "cod barras", "c.barras", "ean", "gtin", "barcode", "条码", "条形码"], 4), words(["codigo"], 1)],
   name: [words(["descripcion", "nombre", "articulo", "producto", "denominacion", "商品名称", "品名", "名称", "商品"], 3)],
   pvp: [words(["pvp", "p.v.p", "precio venta", "precio de venta", "venta", "售价", "零售价"], 4), words(["precio"], 1)],
-  cost: [words(["coste", "costo", "precio compra", "precio de compra", "compra", "进价", "成本"], 4)],
+  cost: [words(["coste", "costo", "precio compra", "precio de compra", "compra", "进价", "进货价", "成本"], 4)],
   stock: [words(["stock", "existencias", "inventario", "库存"], 4), words(["cantidad", "unidades", "数量"], 1)],
   ref: [words(["referencia", "ref", "货号", "编号"], 3)],
 };
