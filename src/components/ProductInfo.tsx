@@ -5,7 +5,7 @@ import { say } from "../lib/voice";
 import { catalogProduct, findLinesByCode } from "../lib/db";
 import { formatDate, formatEur, formatQty } from "../lib/num";
 import { pricingOf, unitPrice, withVat, withoutVat } from "../lib/pricing";
-import { t } from "../lib/i18n";
+import { costLabel, t } from "../lib/i18n";
 import CambiarPrecio from "./CambiarPrecio";
 import MoreOptions from "./MoreOptions";
 
@@ -83,7 +83,7 @@ export default function ProductInfo({ code, onEditing }: { code: string; onEditi
                       {t("Cantidad")}: <b>{formatQty(l.qty)}</b>
                     </span>
                     <span>
-                      {t("Precio")}: <b>{formatEur(unitPrice(l, pricingOf(l.doc)))}</b>
+                      {costLabel()}: <b>{formatEur(unitPrice(l, pricingOf(l.doc)))}</b>
                     </span>
                     {l.discount ? <span>{t("Dto %")}: {l.discount}</span> : null}
                     <span>

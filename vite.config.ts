@@ -23,7 +23,7 @@ export default defineConfig({
       manifest: {
         name: "对货 · 送货单",
         short_name: "对货",
-        description: "上传送货单，扫条码查看进价和数量。",
+        description: "上传送货单，扫条码查看进货价和数量。",
         lang: "zh-CN",
         display: "standalone",
         orientation: "portrait",

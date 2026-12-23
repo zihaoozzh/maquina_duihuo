@@ -77,7 +77,7 @@ const CN_HEADERS: [RegExp, string][] = [
   [/数目|数量|件数/g, " cantidad "],
   // «折后价» = precio ya con el descuento; «原价» = precio de lista (el que va a Bohao, con el descuento aparte)
   [/折后价/g, " precio final "],
-  [/原价|单价|批发价|进价|价格/g, " precio "],
+  [/原价|单价|批发价|进货价|进价|价格/g, " precio "],
   [/折扣/g, " dto "],
   [/合价|小计|总价|金额/g, " importe "],
 ];
