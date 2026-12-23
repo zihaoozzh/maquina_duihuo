@@ -164,7 +164,7 @@ export default function CheckSheet({ line, pricing, bohao, onConfirm, onUncheck,
         </div>
 
         <button type="submit" className="btn-primary min-h-18 w-full text-2xl" disabled={!valid || !pvpOk}>
-          <Icon name="check" className="h-7 w-7" /> {counting ? (valid ? `${t("Han llegado")} ${formatQty(n)}` : t("Aceptar")) : `${t("Sí, han llegado")} ${formatQty(n)}`}
+          <Icon name="check" className="h-7 w-7" /> {counting ? (valid ? `${n === 1 ? t("Ha llegado") : t("Han llegado")} ${formatQty(n)}` : t("Aceptar")) : `${n === 1 ? t("Sí, ha llegado") : t("Sí, han llegado")} ${formatQty(n)}`}
         </button>
         {!line.checkedAt && (
           <div className="flex gap-3">
