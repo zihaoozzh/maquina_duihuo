@@ -167,9 +167,17 @@ export interface BohaoPriceJob {
   pvp?: number;
 }
 
-export async function enqueuePriceChange(docId: string, job: BohaoPriceJob): Promise<void> {
-  const { error } = await client().from("bohao_queue").insert({ doc_id: docId, status: "pendiente", options: job });
+/** `jobId`: para poder preguntar después cómo ha ido (ver estadoTrabajo). */
+export async function enqueuePriceChange(docId: string, job: BohaoPriceJob, jobId?: string): Promise<void> {
+  const { error } = await client().from("bohao_queue").insert({ ...(jobId ? { id: jobId } : {}), doc_id: docId, status: "pendiente", options: job });
   if (error) throw error;
+}
+
+/** Cómo va un trabajo de la cola (null = no está). */
+export async function estadoTrabajo(jobId: string): Promise<Pick<BohaoJob, "status" | "result"> | null> {
+  const { data, error } = await client().from("bohao_queue").select("status,result").eq("id", jobId).limit(1);
+  if (error) throw error;
+  return (data as Pick<BohaoJob, "status" | "result">[])[0] ?? null;
 }
 
 /** Líneas de un albarán cuyo precio de compra ya se dejó en la cola (al crear el producto o como cambio de precio). */

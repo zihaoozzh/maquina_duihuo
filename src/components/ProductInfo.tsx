@@ -5,9 +5,10 @@ import { barcodeKey } from "../lib/ean";
 import { formatEur, formatQty } from "../lib/num";
 import { pricingOf, unitPrice, withVat, withoutVat } from "../lib/pricing";
 import { t } from "../lib/i18n";
+import CambiarPrecio from "./CambiarPrecio";
 
 /** Todo lo que se sabe de un código: producto de la caja + líneas de albaranes. */
-export default function ProductInfo({ code }: { code: string }) {
+export default function ProductInfo({ code, onEditing }: { code: string; onEditing?: (editing: boolean) => void }) {
   const product = useLiveQuery(() => db.catalog.get(barcodeKey(code)), [code]);
   const lines = useLiveQuery(() => findLinesByCode(code), [code]);
   if (lines === undefined) return <div className="card text-slate-600">…</div>;
@@ -43,6 +44,7 @@ export default function ProductInfo({ code }: { code: string }) {
             <p className="mt-2 text-sm text-amber-700">{t("No está en los productos de la caja.")}</p>
           </>
         )}
+        {product && <CambiarPrecio key={product.key} product={product} onEditing={onEditing} />}
         {margin != null && (
           <p className="mt-2 text-sm text-slate-600">
             {t("Margen")}: {margin.toFixed(0)}% ({t("PVP sin IVA 21%")})
