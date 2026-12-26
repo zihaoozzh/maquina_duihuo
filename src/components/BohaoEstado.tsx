@@ -81,8 +81,8 @@ export default function BohaoEstado({ doc, lines, full }: { doc: DeliveryDoc; li
     <div className={`space-y-2 rounded-2xl p-4 text-base ${error ? "bg-red-50 text-red-800" : current == null ? "bg-amber-50 text-amber-900" : hecho ? "bg-emerald-50 text-emerald-900" : "bg-white text-slate-700 ring-1 ring-slate-200"}`}>
       {error && (
         <div className="font-semibold">
-          <span className="block text-lg font-bold">{t("No se pudo actualizar Bohao")}</span>
-          {(job?.result?.error || job?.result?.text) && <span className="block">{job.result.error || job.result.text}</span>}
+          <span className="block text-lg font-bold">{t("No se ha podido guardar en Bohao")}</span>
+          {full && (job?.result?.error || job?.result?.text) && <span className="block">{job.result.error || job.result.text}</span>}
         </div>
       )}
       {choosing && (
@@ -95,7 +95,7 @@ export default function BohaoEstado({ doc, lines, full }: { doc: DeliveryDoc; li
       {pideProveedor && (
         <button type="button" disabled={busy} className="flex min-h-14 w-full items-center justify-between gap-3 rounded-2xl border border-slate-300 bg-white px-4 py-2 text-left text-slate-900" onClick={() => setChoosing(true)}>
           <span className="min-w-0">
-            <span className="block text-base text-slate-600">{t("Proveedor en Bohao")}</span>
+            <span className="block text-base text-slate-600">{current == null ? t("¿Qué proveedor es en Bohao?") : t("Proveedor en Bohao")}</span>
             <span className="block text-lg font-bold">{list.find((p) => p.id === current)?.name || t("Falta elegirlo")}</span>
           </span>
           <span className="shrink-0 text-lg font-semibold text-blue-700">{current == null ? t("Elegir") : t("Cambiar")}</span>

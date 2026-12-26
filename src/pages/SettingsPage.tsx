@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { signOut, useCloud } from "../lib/cloud";
 import { syncNow, useSyncState } from "../lib/sync";
-import { getLang, setLang, t } from "../lib/i18n";
+import { getLang, setLang, t, type Lang } from "../lib/i18n";
 import { exportAllToExcel } from "../lib/export";
 import Row, { Group } from "../components/Row";
 import PageTitle from "../components/PageTitle";
@@ -16,7 +16,7 @@ import { isAdmin } from "../lib/sharedFormats";
 import { deviceName } from "../lib/device";
 import { setTextSize, setVoice, useTextSize, useVoice, type TextSize } from "../lib/prefs";
 import { canSpeak, say } from "../lib/voice";
-import Icon from "../components/Icon";
+import Icon, { type IconName } from "../components/Icon";
 
 declare const __VERSION_APP__: string; // vite.config.ts
 
@@ -54,22 +54,9 @@ export default function SettingsPage() {
   const lang = getLang();
   const size = useTextSize();
   const voice = useVoice();
-  const status = sync.status === "syncing" ? t("Sincronizando…") : sync.status === "error" ? t("Sin conexión") : t("Todo guardado");
   return (
     <div className="space-y-4">
       <PageTitle>{t("Ajustes")}</PageTitle>
-      {session && (
-        <div className="flex items-center gap-4 rounded-2xl border border-slate-200 bg-white p-4">
-          <div className="grid h-[60px] w-[60px] shrink-0 place-items-center rounded-2xl bg-blue-700 text-xl font-bold text-white" aria-hidden="true">
-            对货
-          </div>
-          <div className="min-w-0">
-            <p className="text-base text-slate-600">{t("Conectado como")}</p>
-            <p className="break-all text-lg font-bold text-slate-900">{session.user.email}</p>
-            <p className={`text-base font-semibold ${sync.status === "error" ? "text-red-700" : "text-slate-600"}`}>{status}</p>
-          </div>
-        </div>
-      )}
       {message && <p className="card text-base font-semibold text-red-700">{message}</p>}
 
       <section className="card space-y-3">
@@ -83,7 +70,7 @@ export default function SettingsPage() {
               type="button"
               role="radio"
               aria-checked={size === s.id}
-              className={`flex min-h-20 flex-col items-center justify-end gap-1 rounded-2xl px-1 py-2 leading-tight ${size === s.id ? "bg-blue-100 font-bold text-blue-900 ring-3 ring-blue-700" : "bg-white font-semibold text-slate-700 ring-1 ring-slate-300"}`}
+              className={`flex min-h-20 flex-col items-center justify-end gap-1 rounded-2xl px-1 py-2 leading-tight ${size === s.id ? chosen : notChosen}`}
               onClick={() => setTextSize(s.id)}
             >
               <span className={`${s.sample} font-bold leading-none`} aria-hidden="true">{lang === "zh" ? "字" : "A"}</span>
@@ -93,22 +80,31 @@ export default function SettingsPage() {
         </div>
       </section>
 
-      <Group>
-        {canSpeak() && (
-          <Row
-            icon="voice"
-            title={t("Voz")}
-            subtitle={t("Dice la cantidad y el precio al escanear")}
-            value={voice ? t("Sí") : t("No")}
-            onClick={() => {
-              setVoice(!voice);
-              if (!voice) say(t("Voz activada"));
-            }}
-          />
-        )}
-        <Row icon="truck" title={t("Mis proveedores")} to="/mis-proveedores" />
-        <Row icon="globe" title={t("Idioma")} value={lang === "es" ? "Español" : "中文"} onClick={() => setLang(lang === "es" ? "zh" : "es")} />
-      </Group>
+      {canSpeak() && (
+        <Choice
+          icon="voice"
+          title={t("¿Que el móvil hable?")}
+          options={[
+            { id: "si", label: t("Sí") },
+            { id: "no", label: t("No") },
+          ]}
+          value={voice ? "si" : "no"}
+          onPick={(v) => {
+            setVoice(v === "si");
+            say(v === "si" ? t("Voz activada") : "", true);
+          }}
+        />
+      )}
+      <Choice
+        icon="globe"
+        title="Idioma · 语言"
+        options={[
+          { id: "es", label: "Español" },
+          { id: "zh", label: "中文" },
+        ]}
+        value={lang}
+        onPick={(v) => setLang(v as Lang)}
+      />
       {admin && (
         <Group>
           <Row icon="store" title={t("Tiendas")} subtitle={t("Quién puede usar la aplicación. Solo lo ves tú.")} to="/admin" />
@@ -116,6 +112,9 @@ export default function SettingsPage() {
       )}
 
       <MoreOptions>
+        <Link to="/mis-proveedores" className="btn-secondary w-full">
+          {t("Mis proveedores")}
+        </Link>
         <form
           className="space-y-1"
           onSubmit={(e) => {
@@ -162,6 +161,11 @@ export default function SettingsPage() {
           {t("Sincronizar ahora")}
         </button>
         <p className="text-base text-slate-600">
+          {session && (
+            <span className="block break-all">
+              {t("Conectado como")}: <b>{session.user.email}</b>
+            </span>
+          )}
           {t("Este dispositivo")}: <b>{deviceName()}</b>
           <span className="block">
             {t("Sincronización")}:{" "}
@@ -175,26 +179,47 @@ export default function SettingsPage() {
             </span>
           )}
         </p>
+        {session && (
+          <button
+            type="button"
+            className="btn-danger w-full"
+            onClick={async () => {
+              const waiting = (pending ?? 0) > 0 ? `\n${t("Hay cambios que todavía no se han subido. Se subirán cuando vuelvas a entrar.")}` : "";
+              if (!(await ask({ text: t("¿Cerrar la sesión?"), detail: t("Para volver a entrar harán falta el email y la contraseña.") + waiting, yes: t("Sí, cerrar la sesión"), danger: true }))) return;
+              setReviewDraft(null);
+              void signOut();
+            }}
+          >
+            {t("Cerrar sesión")}
+          </button>
+        )}
       </MoreOptions>
 
-      {session && (
-        <button
-          type="button"
-          className="btn-danger w-full"
-          onClick={async () => {
-            const waiting = (pending ?? 0) > 0 ? `\n${t("Hay cambios que todavía no se han subido. Se subirán cuando vuelvas a entrar.")}` : "";
-            if (!(await ask({ text: t("¿Cerrar la sesión?"), detail: t("Para volver a entrar harán falta el email y la contraseña.") + waiting, yes: t("Sí, cerrar la sesión"), danger: true }))) return;
-            setReviewDraft(null);
-            void signOut();
-          }}
-        >
-          {t("Cerrar sesión")}
-        </button>
-      )}
 
       <p className="text-center text-[15px] text-slate-600">
         {t("Versión de la app")}: <b>{__VERSION_APP__}</b>
       </p>
     </div>
+  );
+}
+
+const chosen = "bg-blue-100 font-bold text-blue-900 ring-3 ring-blue-700";
+const notChosen = "bg-white font-semibold text-slate-700 ring-1 ring-slate-300";
+
+/** Dos opciones a la vista, con la elegida marcada: se ve lo que hay sin tener que abrir ni adivinar nada */
+function Choice({ icon, title, options, value, onPick }: { icon: IconName; title: string; options: { id: string; label: string }[]; value: string; onPick: (id: string) => void }) {
+  return (
+    <section className="card space-y-3">
+      <h2 className="flex items-center gap-3 text-lg font-semibold text-slate-900">
+        <Icon name={icon} className="h-7 w-7 text-blue-700" /> {title}
+      </h2>
+      <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={title}>
+        {options.map((o) => (
+          <button key={o.id} type="button" role="radio" aria-checked={value === o.id} className={`min-h-14 rounded-2xl px-2 text-xl ${value === o.id ? chosen : notChosen}`} onClick={() => onPick(o.id)}>
+            {o.label}
+          </button>
+        ))}
+      </div>
+    </section>
   );
 }

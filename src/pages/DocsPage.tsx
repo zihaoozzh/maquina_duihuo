@@ -9,7 +9,7 @@ import { t } from "../lib/i18n";
 import Icon from "../components/Icon";
 import { ask } from "../components/ConfirmDialog";
 import PageTitle from "../components/PageTitle";
-import ProgressRing from "../components/ProgressRing";
+import MoreOptions from "../components/MoreOptions";
 import { isFinished, useDocProgress } from "../lib/progress";
 
 export default function DocsPage() {
@@ -51,6 +51,8 @@ export default function DocsPage() {
       .toArray();
   }, [query]);
 
+  /** Dos del mismo proveedor y el mismo día: solo entonces hace falta el número para distinguirlos */
+  const twin = (d: DeliveryDoc) => !!rawDocs?.some((x) => x.id !== d.id && x.date === d.date && supplierKey(x.supplier) === supplierKey(d.supplier));
   const n = normalizeText(query);
   const docHits = hits ? (docs ?? []).filter((d) => normalizeText(d.supplier).includes(n) || normalizeText(d.number).includes(n)) : [];
 
@@ -71,13 +73,17 @@ export default function DocsPage() {
                   onClick={(e) => { if (selecting) { e.preventDefault(); if (sel.has(d.id) || canMerge(d)) toggle(d.id); } }}
                 >
                   {selecting && <Icon name="check" className={`h-6 w-6 ${chosen ? "text-blue-700" : "text-slate-300"}`} />}
-                  {!selecting && <ProgressRing p={p ?? { done: 0, total: d.lineCount }} />}
+                  {!selecting && isFinished(p) && (
+                    <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-emerald-700 text-white" aria-hidden="true">
+                      <Icon name="check" className="h-6 w-6" />
+                    </span>
+                  )}
                   <span className="min-w-0 flex-1">
                     <span className="line-clamp-2 text-lg font-bold leading-snug text-slate-900">{d.supplier || d.fileName}</span>
                     <span className="block text-base text-slate-600">
                       {isFinished(p) ? `${d.lineCount} ${t("productos")}` : `${t("Quedan")} ${p ? p.total - p.done : d.lineCount}`} · {friendlyDate(d.date)}
                     </span>
-                    {d.number && <span className="block truncate text-base text-slate-600">{d.number}</span>}
+                    {twin(d) && d.number && <span className="block truncate text-base text-slate-600">{d.number}</span>}
                   </span>
                   {!selecting && <Icon name="chevron" className="h-5 w-5 text-slate-500" />}
                 </Link>
@@ -141,14 +147,16 @@ export default function DocsPage() {
         </div>
       ) : (
         <>
-          {section(t("Por comprobar"), docs?.filter((d) => !isFinished(progress?.get(d.id))))}
+          {section(t("Falta por comprobar"), docs?.filter((d) => !isFinished(progress?.get(d.id))))}
           {section(t("Terminados"), docs?.filter((d) => isFinished(progress?.get(d.id))))}
         </>
       )}
       {!hits && !selecting && (docs ?? []).filter((d) => !isFinished(progress?.get(d.id))).length > 1 && (
-        <button type="button" className="min-h-12 w-full text-base font-semibold text-blue-700" onClick={() => setSelecting(true)}>
-          {t("Juntar varios albaranes en uno")}
-        </button>
+        <MoreOptions>
+          <button type="button" className="btn-secondary w-full" onClick={() => setSelecting(true)}>
+            {t("Juntar varios albaranes en uno")}
+          </button>
+        </MoreOptions>
       )}
     </div>
   );

@@ -7,10 +7,12 @@ import { voiceOn } from "./prefs";
 
 export const canSpeak = () => typeof window !== "undefined" && "speechSynthesis" in window;
 
-export function say(text: string) {
-  if (!voiceOn() || !canSpeak() || !text) return;
+/** `always`: se ha pedido oírlo («Escuchar»), aunque la voz esté apagada. Con texto vacío, se calla. */
+export function say(text: string, always = false) {
+  if ((!voiceOn() && !always) || !canSpeak()) return;
   try {
     window.speechSynthesis.cancel(); // si aún hablaba del producto anterior, manda el nuevo
+    if (!text) return;
     const u = new SpeechSynthesisUtterance(text);
     u.lang = getLang() === "zh" ? "zh-CN" : "es-ES";
     window.speechSynthesis.speak(u);

@@ -10,8 +10,6 @@ import { useCloud } from "../lib/cloud";
 import { t } from "../lib/i18n";
 import { setPendingPhotos } from "../lib/pendingPhotos";
 import Icon from "../components/Icon";
-import PageTitle from "../components/PageTitle";
-import Steps from "../components/Steps";
 
 export default function PhotoPage() {
   const navigate = useNavigate();
@@ -32,6 +30,12 @@ export default function PhotoPage() {
   const urls = useMemo(() => photos.map((f) => URL.createObjectURL(f)), [photos]);
   useEffect(() => () => urls.forEach((u) => URL.revokeObjectURL(u)), [urls]);
 
+  // «Otra página» sigue por donde se empezó: con la cámara o con las fotos que ya hay
+  const lastRef = useRef(cameraRef);
+  const pick = (from: typeof cameraRef) => {
+    lastRef.current = from;
+    from.current?.click();
+  };
   const add = (list: FileList | null) => {
     const images = [...(list ?? [])].filter((f) => f.type.startsWith("image/") || /\.(jpe?g|png|webp|heic|heif)$/i.test(f.name));
     setPhotos((prev) => [...prev, ...images].slice(0, MAX_PHOTO_PAGES));
@@ -44,11 +48,7 @@ export default function PhotoPage() {
 
   return (
     <div className="space-y-4">
-      <PageTitle>{t("Foto de albarán")}</PageTitle>
-      <Steps now={1} />
-      <p className="px-1 text-lg text-slate-700">
-        {t("Haz una foto de cada página, bien recta y con luz.")}
-      </p>
+      <h1 className="px-1 text-2xl font-extrabold leading-snug text-slate-900">{photos.length === 0 ? t("Haz una foto del albarán") : t("¿Tiene más páginas?")}</h1>
 
       {status && status.enabled && !noReadsLeft && photoReadsLeft(status) <= 10 && (
         <p className="flex items-center gap-2 rounded-2xl bg-violet-50 px-3 py-2 text-sm font-semibold text-violet-800">
@@ -90,32 +90,38 @@ export default function PhotoPage() {
         </ul>
       )}
 
-      <button type="button" className={`${photos.length === 0 ? "btn-primary min-h-24 text-xl" : "btn-secondary min-h-16 text-lg"} w-full gap-3 rounded-2xl`} disabled={full} onClick={() => cameraRef.current?.click()}>
-        <Icon name="camera" className="h-8 w-8" />
-        {photos.length === 0 ? t("Hacer foto") : t("Foto de otra página")}
-      </button>
-      <button type="button" className="btn-secondary w-full py-4 text-lg" disabled={full} onClick={() => galleryRef.current?.click()}>
-        <Icon name="upload" /> {t("Elegir de la galería")}
-      </button>
-      {full && (
-        <p className="text-center text-sm text-slate-600">
-          {t("Máximo de páginas por albarán")}: {MAX_PHOTO_PAGES}
-        </p>
-      )}
-
-      {photos.length > 0 && (
-        <div className="sticky bottom-[var(--nav-h)] z-10 -mx-4 border-t border-slate-200 bg-[var(--bg)] px-4 py-2">
+      {photos.length === 0 ? (
+        <>
+          <button type="button" className="btn-primary min-h-24 w-full gap-3" onClick={() => pick(cameraRef)}>
+            <Icon name="camera" className="h-8 w-8" />
+            {t("Hacer foto")}
+          </button>
+          <button type="button" className="btn-secondary min-h-15 w-full" onClick={() => pick(galleryRef)}>
+            {t("Ya tengo la foto en el móvil")}
+          </button>
+        </>
+      ) : (
+        <>
+          <button type="button" className="btn-secondary min-h-18 w-full gap-3 text-xl" disabled={full} onClick={() => pick(lastRef.current)}>
+            <Icon name="camera" className="h-8 w-8" />
+            {t("Sí, foto de otra página")}
+          </button>
           <button
             type="button"
-            className="btn-primary w-full !min-h-[52px] !py-2 text-lg"
+            className="btn-primary min-h-18 w-full"
             onClick={() => {
               setPendingPhotos(photos);
               navigate("/subir?fotos=1");
             }}
           >
-            <Icon name="check" /> {t("Leer albarán")} ({photos.length} {photos.length === 1 ? t("foto") : t("fotos")})
+            {t("No, leer el albarán")}
           </button>
-        </div>
+        </>
+      )}
+      {full && (
+        <p className="text-center text-sm text-slate-600">
+          {t("Máximo de páginas por albarán")}: {MAX_PHOTO_PAGES}
+        </p>
       )}
 
       <input

@@ -1,11 +1,11 @@
 import type { ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { t } from "../lib/i18n";
+import HelpButton, { helpFor } from "./Help";
 import Icon, { type IconName } from "./Icon";
 
 const NAV: { to: string; label: string; icon: IconName }[] = [
   { to: "/", label: "Inicio", icon: "home" },
-  { to: "/escanear", label: "Ver precio", icon: "scan" },
   { to: "/albaranes", label: "Albaranes", icon: "file" },
   { to: "/ajustes", label: "Ajustes", icon: "settings" },
 ];
@@ -55,13 +55,15 @@ export default function Layout({ children }: { children: ReactNode }) {
             </span>
           )
         )}
-        <div className={`min-w-0 flex-1 truncate text-slate-900 ${showBack ? "text-right text-lg font-semibold" : "text-2xl font-extrabold"}`}>{titleFor(pathname)}</div>
+        {/* Con «Volver» y «Ayuda» no cabe el título: esas pantallas lo llevan debajo, en grande */}
+        <div className={`min-w-0 flex-1 truncate text-slate-900 ${showBack ? "text-right text-lg font-semibold" : "text-2xl font-extrabold"}`}>{showBack && helpFor(pathname) ? "" : titleFor(pathname)}</div>
+        <HelpButton pathname={pathname} />
       </header>
       <main className="flex-1 px-4 pt-4 pb-[calc(var(--nav-h)+1.5rem)]">{children}</main>
       <nav className="fixed inset-x-0 bottom-0 z-20 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)]">
-        <div className="mx-auto grid max-w-3xl grid-cols-4">
+        <div className="mx-auto grid max-w-3xl grid-cols-3">
           {NAV.map((n) => {
-            const active = n.to === "/" ? ["/", "/subir", "/fotos"].includes(pathname) : pathname.startsWith(n.to);
+            const active = n.to === "/" ? ["/", "/subir", "/fotos", "/escanear"].includes(pathname) : pathname.startsWith(n.to);
             return (
               <Link
                 key={n.to}
@@ -69,7 +71,7 @@ export default function Layout({ children }: { children: ReactNode }) {
                 aria-current={active ? "page" : undefined}
                 className={`flex h-18 flex-col items-center justify-center gap-1 ${active ? "font-bold text-blue-800" : "font-medium text-slate-600"}`}
               >
-                <span className={`grid h-9 w-16 place-items-center rounded-full ${active ? "bg-blue-100" : ""}`}>
+                <span className={`grid h-9 w-18 place-items-center rounded-full ${active ? "bg-blue-100" : ""}`}>
                   <Icon name={n.icon} className="h-7 w-7" />
                 </span>
                 <span className="whitespace-nowrap text-[min(0.9375rem,4.2vw)] leading-none">{t(n.label)}</span>

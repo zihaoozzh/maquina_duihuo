@@ -1,12 +1,10 @@
-/** Un producto del albarán en una fila: nombre, código, cuántas y precio. Se toca para comprobarlo o corregirlo. */
+/** Un producto del albarán en una fila: nombre, código, y cuántas. Los precios salen al tocarlo. Se toca para comprobarlo o corregirlo. */
 import type { DocLine } from "../lib/db";
 import { formatEur, formatQty } from "../lib/num";
-import { unitPrice, type Pricing } from "../lib/pricing";
 import { t } from "../lib/i18n";
 import Icon from "./Icon";
 
-/** `bohaoPvp`: precio de venta que tiene ahora ese producto en Bohao, si existe */
-export default function LineRow({ line: l, pricing, bohaoPvp, onClick }: { line: DocLine; pricing: Pricing; bohaoPvp?: number | null; onClick: () => void }) {
+export default function LineRow({ line: l, onClick }: { line: DocLine; onClick: () => void }) {
   const diff = l.qty == null ? 0 : l.received - l.qty;
   return (
     <li>
@@ -22,14 +20,9 @@ export default function LineRow({ line: l, pricing, bohaoPvp, onClick }: { line:
           {l.checkedAt && diff !== 0 ? (
             <span className="block text-base font-bold text-amber-800">{diff < 0 ? `${t("Faltan")} ${formatQty(-diff)}` : `${t("Sobran")} ${formatQty(diff)}`}</span>
           ) : null}
-          {l.salePrice != null && (
+          {l.checkedAt && l.salePrice != null && (
             <span className="block text-base font-semibold text-blue-700">
-              {t("Precio de venta")}: {formatEur(l.salePrice)}
-            </span>
-          )}
-          {bohaoPvp != null && (
-            <span className="block text-base text-slate-600">
-              {t("Ahora en Bohao")}: {bohaoPvp > 0 ? formatEur(bohaoPvp) : t("Sin precio")}
+              {t("Se vende a")} {formatEur(l.salePrice)}
             </span>
           )}
         </span>
@@ -37,7 +30,6 @@ export default function LineRow({ line: l, pricing, bohaoPvp, onClick }: { line:
           <span className="block text-2xl font-bold leading-tight text-slate-900">
             {formatQty(l.checkedAt ? l.received : l.qty)} <span className="text-base font-semibold text-slate-600">{t("uds")}</span>
           </span>
-          <span className="block text-base text-slate-600">{formatEur(unitPrice(l, pricing))}</span>
         </span>
       </button>
     </li>

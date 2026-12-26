@@ -15,13 +15,15 @@ interface Props {
   paused?: boolean;
   /** Imagen baja: deja sitio en la pantalla para la lista de productos */
   compact?: boolean;
+  /** No se ha podido abrir la cámara */
+  onNoCamera?: () => void;
 }
 
 const FORMATS = ["ean_13", "ean_8", "upc_a", "upc_e", "code_128", "code_39", "itf"];
 
 type Detector = { detect: (src: CanvasImageSource) => Promise<{ rawValue: string }[]> };
 
-export default function Scanner({ onCode, paused, compact }: Props) {
+export default function Scanner({ onCode, paused, compact, onNoCamera }: Props) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const trackRef = useRef<MediaStreamTrack | null>(null);
   const [error, setError] = useState("");
@@ -29,6 +31,8 @@ export default function Scanner({ onCode, paused, compact }: Props) {
   const [cameras, setCameras] = useState<CameraInfo[]>([]);
   const onCodeRef = useRef(onCode);
   onCodeRef.current = onCode;
+  const onNoCameraRef = useRef(onNoCamera);
+  onNoCameraRef.current = onNoCamera;
   const pausedRef = useRef(paused);
   pausedRef.current = paused;
 
@@ -118,7 +122,11 @@ export default function Scanner({ onCode, paused, compact }: Props) {
       }
     }
 
-    start().catch(() => !stopped && setError("No se pudo abrir la cámara. Permite la cámara en el navegador o escribe el código abajo."));
+    start().catch(() => {
+      if (stopped) return;
+      setError("No se pudo abrir la cámara. Permite la cámara en el navegador o escribe el código abajo.");
+      onNoCameraRef.current?.();
+    });
 
     return () => {
       stopped = true;

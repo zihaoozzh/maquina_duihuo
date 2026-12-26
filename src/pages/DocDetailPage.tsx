@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useLiveQuery } from "dexie-react-hooks";
 import Scanner from "../components/Scanner";
 import CheckSheet from "../components/CheckSheet";
@@ -7,8 +7,9 @@ import BohaoEstado from "../components/BohaoEstado";
 import { ask } from "../components/ConfirmDialog";
 import { beep } from "../lib/sound";
 import { say } from "../lib/voice";
+import { useHelp } from "../lib/help";
 import { isDiff, sendShortage, shortageText } from "../lib/shortage";
-import Steps from "../components/Steps";
+import CodeEntry from "../components/CodeEntry";
 import LineRow from "../components/LineRow";
 import SupplierPicker from "../components/SupplierPicker";
 import LinesEditor, { fromEditable, toEditable, type EditableLine } from "../components/LinesEditor";
@@ -31,6 +32,8 @@ import { useWorkerName } from "../lib/worker";
 export default function DocDetailPage() {
   const { id = "" } = useParams();
   const navigate = useNavigate();
+  /** Se acaba de guardar: lo primero que se ve es que ha salido bien */
+  const justSaved = !!(useLocation().state as { nuevo?: boolean } | null)?.nuevo;
   const doc = useLiveQuery(async () => (await db.docs.get(id)) ?? null, [id]);
   const lines = useLiveQuery(() => db.lines.where("docId").equals(id).sortBy("pos"), [id]);
   // Lo que hay ahora en Bohao (catálogo sincronizado) para cada línea
@@ -42,13 +45,14 @@ export default function DocDetailPage() {
   const hasLocalFile = useLiveQuery(async () => !!(await db.files.get(id)), [id]);
   const worker = useWorkerName();
   const [open, setOpen] = useState<DocLine | null>(null);
-  const [flash, setFlash] = useState<{ kind: "ok" | "diff" | "bad"; text: string } | null>(null);
+  const [flash, setFlash] = useState<{ kind: "ok" | "diff" | "bad"; text: string; lineId?: string } | null>(null);
   const [editing, setEditing] = useState<{ meta: { supplier: string; number: string; date: string }; lines: EditableLine[] } | null>(null);
   const [saving, setSaving] = useState(false);
   const [typed, setTyped] = useState("");
   const [error, setError] = useState("");
   const [choosing, setChoosing] = useState(false);
   /** El aviso para el proveedor se ha copiado (este aparato no tiene «Compartir») */
+  const [noCamera, setNoCamera] = useState(false);
   const [sent, setSent] = useState(false);
   /** Se ha entrado con productos por comprobar: al acabar se enseña «Todo comprobado» con el botón de volver */
   const wasPending = useRef(false);
@@ -59,6 +63,9 @@ export default function DocDetailPage() {
   useEffect(() => {
     if (doc && lines) void sincronizarConBohao(doc, lines);
   }, [doc, lines, hayCatalogo]);
+
+  const allChecked = !!lines?.length && lines.every((l) => l.checkedAt);
+  useHelp(allChecked ? ["Este albarán ya está terminado. No tienes que hacer nada más.", "Si te has equivocado en algo, toca el producto y corrígelo."] : null);
 
   /** Ejecuta una acción y, si falla, lo muestra en pantalla en vez de no hacer nada. */
   async function attempt(action: () => Promise<void>) {
@@ -118,6 +125,7 @@ export default function DocDetailPage() {
       const d = line.qty == null ? 0 : received - line.qty;
       setFlash({
         kind: d === 0 ? "ok" : "diff",
+        lineId: line.id,
         text: `${line.description} · ${formatQty(received)} ${t("uds")}${d === 0 ? "" : ` · ${d < 0 ? t("Faltan") : t("Sobran")} ${formatQty(Math.abs(d))}`}`,
       });
     });
@@ -222,7 +230,7 @@ export default function DocDetailPage() {
   const list = "divide-y divide-slate-200 overflow-hidden rounded-2xl border border-slate-200 bg-white";
   const pct = lines.length ? Math.round((done.length / lines.length) * 100) : 0;
   const todoShown = todo.filter(matchesTyped);
-  const doneShown = finished ? [...issues, ...done.filter((l) => !isDiff(l))] : done.filter(matchesTyped);
+  const doneShown = finished ? done.filter((l) => !isDiff(l)) : done;
   const flashStyle = { ok: "bg-emerald-50 text-emerald-900", diff: "bg-amber-50 text-amber-900", bad: "bg-red-50 text-red-800" };
 
   return (
@@ -233,17 +241,13 @@ export default function DocDetailPage() {
         </p>
       )}
 
-      {!finished && lines.length > 0 && <Steps now={3} />}
-
       <div className="space-y-2 px-1">
-        <div className="flex items-baseline justify-between gap-3">
-          <h1 className="min-w-0 truncate text-2xl font-extrabold text-slate-900">{doc.supplier || doc.fileName}</h1>
-          {!finished && lines.length > 0 && (
-            <span className="shrink-0 text-xl font-bold text-blue-700">
-              {t("Quedan")} {todo.length}
-            </span>
-          )}
-        </div>
+        <h1 className="line-clamp-2 text-2xl font-extrabold leading-tight text-slate-900">{doc.supplier || doc.fileName}</h1>
+        {!finished && lines.length > 0 && (
+          <p className="text-xl font-bold text-blue-700">
+            {todo.length === 1 ? t("Queda") : t("Quedan")} {todo.length} {t("de")} {lines.length}
+          </p>
+        )}
         {!finished && (
           <div className="h-3 overflow-hidden rounded-full bg-slate-200" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={t("Comprobado")}>
             <div className="h-full rounded-full bg-blue-700 transition-all" style={{ width: `${pct}%` }} />
@@ -279,26 +283,38 @@ export default function DocDetailPage() {
 
       {!finished && lines.length > 0 && (
         <div className="space-y-2">
-          <Scanner onCode={(code) => openCode(code, (l) => matchesCode(l, code))} paused={!!open} compact />
-          <p role="status" className={`rounded-2xl px-3 py-2.5 text-center text-base font-semibold ${flash ? flashStyle[flash.kind] : "text-slate-700"}`}>
-            {flash ? flash.text : t("Enfoca el código de barras o toca un producto de la lista")}
-          </p>
-          <form
-            className="flex gap-2"
-            onSubmit={(e) => {
-              e.preventDefault();
+          <Scanner onCode={(code) => openCode(code, (l) => matchesCode(l, code))} paused={!!open} onNoCamera={() => setNoCamera(true)} compact />
+          {flash ? (
+            <button type="button" role="status" className={`flex min-h-13 w-full items-center justify-center gap-3 rounded-2xl px-3 py-2.5 text-lg font-semibold ${flashStyle[flash.kind]}`} disabled={!flash.lineId} onClick={() => setOpen(lines.find((l) => l.id === flash.lineId) ?? null)}>
+              <span>{flash.text}</span>
+              {flash.lineId && <span className="shrink-0 text-blue-700">{t("Corregir")}</span>}
+            </button>
+          ) : (
+            <p role="status" className="px-3 py-2 text-center text-lg font-semibold text-slate-700">
+              {justSaved && !done.length && (
+                <span className="mb-1 flex items-center justify-center gap-2 text-emerald-800">
+                  <Icon name="check" className="h-6 w-6" /> {t("Albarán guardado")}: {lines.length} {t("productos")}
+                </span>
+              )}
+              {t("Enfoca el código de barras o toca un producto de la lista")}
+            </p>
+          )}
+          <CodeEntry
+            value={typed}
+            onChange={(v) => {
+              setTyped(v);
+              setFlash(null);
+            }}
+            noCamera={noCamera}
+            label={t("Escribe los últimos números del código")}
+            onSubmit={() => {
               if (!typedCode) return;
               // Con los últimos números puede haber varios: entonces se elige en la lista, que ya está filtrada
               if (todoShown.length > 1 && !lines.some((l) => matchesCode(l, typedCode))) return;
               openCode(typedCode, lines.some((l) => matchesCode(l, typedCode)) ? (l) => matchesCode(l, typedCode) : (l) => typedCode.length >= 3 && matchesTyped(l));
               setTyped("");
             }}
-          >
-            <input className="input" placeholder={t("O escribe el código")} aria-label={t("O escribe el código")} value={typed} onChange={(e) => { setTyped(e.target.value); setFlash(null); }} autoComplete="off" inputMode="numeric" />
-            <button className="btn-secondary shrink-0" type="submit">
-              {t("Buscar")}
-            </button>
-          </form>
+          />
         </div>
       )}
 
@@ -309,12 +325,12 @@ export default function DocDetailPage() {
       {!finished && lines.length > 0 && (
         <section className="space-y-2">
           <h2 className="section-title">
-            {t("Por comprobar")} ({todo.length})
+            {t("Falta por comprobar")}
           </h2>
           {todoShown.length > 0 ? (
             <ul className={list}>
               {todoShown.map((l) => (
-                <LineRow key={l.id} line={l} pricing={pricing} bohaoPvp={bohaoPorClave.get(l.key)?.pvp} onClick={() => setOpen(l)} />
+                <LineRow key={l.id} line={l} onClick={() => setOpen(l)} />
               ))}
             </ul>
           ) : (
@@ -323,17 +339,25 @@ export default function DocDetailPage() {
         </section>
       )}
 
-      {doneShown.length > 0 && (
+      {issues.length > 0 && finished && (
         <section className="space-y-2">
-          <h2 className="section-title">
-            {t("Comprobados")} ({done.length}) · {t("toca uno para corregirlo")}
-          </h2>
+          <h2 className="section-title">{t("No coinciden")}</h2>
           <ul className={list}>
-            {doneShown.map((l) => (
-              <LineRow key={l.id} line={l} pricing={pricing} bohaoPvp={bohaoPorClave.get(l.key)?.pvp} onClick={() => setOpen(l)} />
+            {issues.map((l) => (
+              <LineRow key={l.id} line={l} onClick={() => setOpen(l)} />
             ))}
           </ul>
         </section>
+      )}
+
+      {doneShown.length > 0 && (
+        <MoreOptions key={finished ? "fin" : "a-medias"} title={`${t("Ya comprobados")} (${doneShown.length})`}>
+          <ul className="-m-4 divide-y divide-slate-200">
+            {doneShown.map((l) => (
+              <LineRow key={l.id} line={l} onClick={() => setOpen(l)} />
+            ))}
+          </ul>
+        </MoreOptions>
       )}
 
       {!finished && lines.length > 0 && <p className="px-1 text-center text-base text-slate-600">{t("Se guarda solo. Puedes salir y seguir más tarde.")}</p>}

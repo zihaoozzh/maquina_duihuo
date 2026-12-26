@@ -16,11 +16,9 @@ const AVISO_HECHO_MS = 5 * 60 * 1000;
 
 interface Props {
   product: CatalogProduct;
-  /** Con la ventana abierta no se escanea: el producto no debe cambiar mientras se escribe */
-  onEditing?: (editing: boolean) => void;
 }
 
-export default function CambiarPrecio({ product, onEditing }: Props) {
+export default function CambiarPrecio({ product }: Props) {
   const [open, setOpen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   // Sin el agente de Bohao (productos subidos con un Excel) el precio no llegaría a ninguna caja
@@ -38,10 +36,6 @@ export default function CambiarPrecio({ product, onEditing }: Props) {
     const timer = setInterval(mirar, 4000);
     return () => clearInterval(timer);
   }, [enviando, product.key]);
-  useEffect(() => {
-    onEditing?.(open);
-    return () => onEditing?.(false);
-  }, [open, onEditing]);
 
   if (!conCaja) return null;
   const hecho = cambio?.estado === "hecho" && cambio.pvp === product.pvp && now - cambio.at < AVISO_HECHO_MS;
