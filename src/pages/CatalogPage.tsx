@@ -113,7 +113,7 @@ export default function CatalogPage() {
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead>
-                <tr className="text-slate-500">
+                <tr className="text-slate-600">
                   <th className="p-1">{t("Código de barras")}</th>
                   <th className="p-1">{t("Nombre")}</th>
                   <th className="p-1">{t("PVP")}</th>

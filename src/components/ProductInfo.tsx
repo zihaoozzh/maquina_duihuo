@@ -1,15 +1,25 @@
 import { Link } from "react-router-dom";
 import { useLiveQuery } from "dexie-react-hooks";
+import { useEffect, useRef, type ReactNode } from "react";
+import { say } from "../lib/voice";
 import { catalogProduct, findLinesByCode } from "../lib/db";
-import { formatEur, formatQty } from "../lib/num";
+import { formatDate, formatEur, formatQty } from "../lib/num";
 import { pricingOf, unitPrice, withVat, withoutVat } from "../lib/pricing";
 import { t } from "../lib/i18n";
 import CambiarPrecio from "./CambiarPrecio";
+import MoreOptions from "./MoreOptions";
 
-/** Todo lo que se sabe de un código: producto de la caja + líneas de albaranes. */
-export default function ProductInfo({ code, onEditing }: { code: string; onEditing?: (editing: boolean) => void }) {
+/** Todo lo que se sabe de un código: producto de la caja + líneas de albaranes. `children`: botón que va antes de los detalles. */
+export default function ProductInfo({ code, children }: { code: string; children?: ReactNode }) {
   const product = useLiveQuery(() => catalogProduct(code), [code]);
   const lines = useLiveQuery(() => findLinesByCode(code), [code]);
+  // El precio de venta se dice en voz alta una vez por producto (el de compra nunca: puede haber clientes delante)
+  const said = useRef("");
+  useEffect(() => {
+    if (!product?.pvp || said.current === code) return;
+    said.current = code;
+    say(formatEur(product.pvp));
+  }, [code, product]);
   if (lines === undefined) return <div className="card text-slate-600">…</div>;
 
   const latest = lines[0];
@@ -23,50 +33,38 @@ export default function ProductInfo({ code, onEditing }: { code: string; onEditi
 
   return (
     <div className="space-y-3">
-      <div className="card">
-        <div className="font-mono text-sm text-slate-600">{code}</div>
-        <div className="text-xl font-bold">{name || "—"}</div>
-        {product ? (
-          <div className="mt-3 grid grid-cols-3 gap-2 text-center">
-            <Stat label={t("PVP")} value={product.pvp ? formatEur(product.pvp) : t("Sin precio")} strong />
-            <Stat label={t("Último coste")} value={formatEur(lastCost)} />
-            <Stat label={t("Stock")} value={formatQty(product.stock)} />
+      <div className="card space-y-3">
+        <div>
+          <div className="text-2xl font-bold leading-snug">{name || t("No conozco este producto")}</div>
+          <div className="text-base text-slate-600">{code}</div>
+        </div>
+        {product && (
+          <div className="rounded-2xl bg-blue-50 px-3 py-4 text-center">
+            <div className="text-base font-semibold text-slate-700">{t("Se vende a")}</div>
+            <div className="text-[min(4.5rem,19vw)] font-extrabold leading-tight text-blue-800">{product.pvp ? formatEur(product.pvp) : t("Sin precio")}</div>
           </div>
-        ) : (
-          <>
-            {latest && (
-              <div className="mt-3 grid grid-cols-2 gap-2 text-center">
-                <Stat label={t("Último coste")} value={formatEur(lastCost)} strong />
-                <Stat label={t("Cantidad")} value={formatQty(latest.qty)} />
-              </div>
-            )}
-            <p className="mt-2 text-sm text-amber-700">{t("No está en los productos de la caja.")}</p>
-          </>
         )}
-        {product && <CambiarPrecio key={product.key} product={product} onEditing={onEditing} />}
-        {margin != null && (
-          <p className="mt-2 text-sm text-slate-600">
-            {t("Margen")}: {margin.toFixed(0)}% ({t("PVP sin IVA 21%")})
-          </p>
-        )}
+        {product && <CambiarPrecio key={product.key} product={product} />}
+        {!product && <p className="text-base font-semibold text-amber-800">{t("No está en los productos de la caja.")}</p>}
       </div>
 
-      {(lastCost != null || product?.pvp != null) && (
-        <div className="card">
-          <h3 className="mb-2 font-bold">{t("Precios con IVA")} (21%)</h3>
-          <div className="grid grid-cols-2 gap-2 text-center">
-            <Stat label={t("Último coste con IVA")} value={formatEur(latest ? withVat(lastCost, latestPricing) : withVat(lastCost, {}))} />
-            <Stat label={t("PVP con IVA")} value={formatEur(product?.pvp ?? null)} strong />
-          </div>
-          <p className="mt-2 text-sm text-slate-600">
-            {t("Coste sin IVA")}: {formatEur(costNoIva)} · {t("PVP sin IVA")}:{" "}
-            {formatEur(product?.pvp ? Math.round((product.pvp / 1.21) * 100) / 100 : null)}
-          </p>
-        </div>
+      {children}
+
+      {(product || latest) && (
+        <MoreOptions title="Ver coste, stock e IVA">
+          <dl className="space-y-3 text-lg">
+            <Pair label={t("Último coste")} value={formatEur(lastCost)} />
+            <Pair label={product ? t("Stock") : t("Cantidad")} value={formatQty(product ? product.stock : latest!.qty)} />
+
+            <Pair label={t("Último coste con IVA")} value={formatEur(latest ? withVat(lastCost, latestPricing) : withVat(lastCost, {}))} />
+            <Pair label={t("Coste sin IVA")} value={formatEur(costNoIva)} />
+            <Pair label={t("PVP sin IVA")} value={formatEur(product?.pvp ? Math.round((product.pvp / 1.21) * 100) / 100 : null)} />
+            {margin != null && <Pair label={t("Margen")} value={`${margin.toFixed(0)}%`} />}
+          </dl>
+        </MoreOptions>
       )}
 
-      <div className="card">
-        <h3 className="mb-2 font-bold">{t("En albaranes")}</h3>
+      <MoreOptions title="En qué albaranes está">
         {lines.length === 0 ? (
           <p className="text-slate-600">{t("No aparece en ningún albarán.")}</p>
         ) : (
@@ -76,7 +74,7 @@ export default function ProductInfo({ code, onEditing }: { code: string; onEditi
                 <Link to={`/albaranes/${l.docId}`} className="block">
                   <div className="flex items-baseline justify-between gap-2">
                     <span className="truncate font-semibold">{l.doc?.supplier || "—"}</span>
-                    <span className="shrink-0 text-sm text-slate-600">{l.doc?.date || ""}</span>
+                    <span className="shrink-0 text-sm text-slate-600">{formatDate(l.doc?.date ?? "")}</span>
                   </div>
                   <div className="text-sm text-slate-600">{l.description}</div>
                   <div className="mt-1 flex flex-wrap gap-x-4 text-sm">
@@ -96,16 +94,16 @@ export default function ProductInfo({ code, onEditing }: { code: string; onEditi
             ))}
           </ul>
         )}
-      </div>
+      </MoreOptions>
     </div>
   );
 }
 
-function Stat({ label, value, strong }: { label: string; value: string; strong?: boolean }) {
+function Pair({ label, value }: { label: string; value: string }) {
   return (
-    <div className="rounded-2xl bg-slate-50 p-2">
-      <div className="text-sm font-semibold text-slate-600">{label}</div>
-      <div className={strong ? "text-xl font-bold text-blue-700" : "text-lg font-semibold"}>{value}</div>
+    <div className="flex justify-between gap-3">
+      <dt className="text-slate-600">{label}</dt>
+      <dd className="font-bold">{value}</dd>
     </div>
   );
 }

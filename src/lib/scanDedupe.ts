@@ -1,14 +1,21 @@
-/** Anti-rebote del escáner: el mismo código no se repite hasta pasado `windowMs`. */
+/**
+ * Anti-rebote del escáner: el mismo código no se repite hasta que lleva `windowMs` sin verse. Si el producto
+ * sigue delante de la cámara no vuelve a saltar (antes se reabría la ventana del que se acababa de aceptar).
+ */
 export function createDedupe(windowMs = 2500) {
   let lastCode = "";
-  let lastAt = 0;
+  let lastSeen = 0;
   return {
     /** true si el código debe emitirse ahora. */
     accept(code: string, now: number): boolean {
-      if (code === lastCode && now - lastAt < windowMs) return false;
+      const repeated = code === lastCode && now - lastSeen < windowMs;
       lastCode = code;
-      lastAt = now;
-      return true;
+      lastSeen = now;
+      return !repeated;
+    },
+    /** La cámara lo está viendo mientras hay una ventana abierta: cuenta como visto, pero no se emite. */
+    seen(code: string, now: number): void {
+      if (code === lastCode) lastSeen = now;
     },
   };
 }

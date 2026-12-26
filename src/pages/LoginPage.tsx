@@ -33,7 +33,7 @@ export default function LoginPage() {
         <div className="mx-auto grid h-[88px] w-[88px] place-items-center rounded-3xl bg-blue-700 text-4xl font-bold leading-none text-white" aria-hidden="true">
           对货
         </div>
-        <h1 className="pt-2 text-[26px] font-extrabold text-slate-900">{t("Inicia sesión")}</h1>
+        <h1 className="pt-2 text-3xl font-extrabold text-slate-900">{t("Inicia sesión")}</h1>
         <p className="text-lg text-slate-600">{t("Con tu cuenta de la tienda")}</p>
       </div>
       <form className="space-y-5" onSubmit={login}>
@@ -67,7 +67,7 @@ export default function LoginPage() {
               value={password}
               onChange={(e) => setPassword(e.target.value)}
             />
-            <button type="button" className="min-h-11 shrink-0 px-2 text-base font-semibold text-blue-700" aria-pressed={show} onClick={() => setShow(!show)}>
+            <button type="button" className="min-h-12 shrink-0 px-2 text-base font-semibold text-blue-700" aria-pressed={show} onClick={() => setShow(!show)}>
               {show ? t("Ocultar") : t("Ver")}
             </button>
           </div>
@@ -75,6 +75,7 @@ export default function LoginPage() {
         {error && (
           <p role="alert" className="rounded-2xl bg-red-50 p-4 text-base font-semibold text-red-700">
             {t(error)}
+            <span className="mt-1 block font-normal">{t("Si no recuerdas la contraseña, pídela a quien te dio la aplicación.")}</span>
           </p>
         )}
         <button className="btn-primary min-h-[60px] w-full" type="submit" disabled={busy || !email.trim() || !password}>

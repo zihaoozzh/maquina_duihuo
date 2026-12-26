@@ -1,29 +1,40 @@
-import { useEffect, useState } from "react";
-import { useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { useEffect, useRef, useState } from "react";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useLiveQuery } from "dexie-react-hooks";
 import Scanner from "../components/Scanner";
 import CheckSheet from "../components/CheckSheet";
 import BohaoEstado from "../components/BohaoEstado";
+import { ask } from "../components/ConfirmDialog";
+import { beep } from "../lib/sound";
+import { say } from "../lib/voice";
+import { useHelp } from "../lib/help";
+import { isDiff, sendShortage, shortageText } from "../lib/shortage";
+import CodeEntry from "../components/CodeEntry";
+import LineRow from "../components/LineRow";
+import SupplierPicker from "../components/SupplierPicker";
 import LinesEditor, { fromEditable, toEditable, type EditableLine } from "../components/LinesEditor";
 import MoreOptions from "../components/MoreOptions";
 import PricingControls from "../components/PricingControls";
 import { catalogProduct, checkLine, db, deleteDocument, updateDocument, updatePricing, type DocLine } from "../lib/db";
 import { altaSiProcede, enviarCambiosDePrecio, enviarPvpDeLinea } from "../lib/bohaoAlta";
 import { sincronizarConBohao } from "../lib/bohaoAuto";
+import { normalizeText } from "../lib/parse";
 import type { CatalogProduct } from "../lib/catalog";
 import { barcodeKey } from "../lib/ean";
-import { formatEur, formatQty } from "../lib/num";
-import { docTotal, docTotalWithTax, hasLineTaxes, lineAmount, pricingOf, showsIva, unitPrice } from "../lib/pricing";
+import { formatDate, formatEur, formatQty } from "../lib/num";
+import { docTotalWithTax, pricingOf } from "../lib/pricing";
 import { t } from "../lib/i18n";
 import Icon from "../components/Icon";
 import { exportDocToExcel } from "../lib/export";
 import { originalFileUrl } from "../lib/sync";
-import { setWorkerName, useWorkerName } from "../lib/worker";
+import { useWorkerName } from "../lib/worker";
 
 export default function DocDetailPage() {
   const { id = "" } = useParams();
   const navigate = useNavigate();
-  const doc = useLiveQuery(() => db.docs.get(id), [id]);
+  /** Se acaba de guardar: lo primero que se ve es que ha salido bien */
+  const justSaved = !!(useLocation().state as { nuevo?: boolean } | null)?.nuevo;
+  const doc = useLiveQuery(async () => (await db.docs.get(id)) ?? null, [id]);
   const lines = useLiveQuery(() => db.lines.where("docId").equals(id).sortBy("pos"), [id]);
   // Lo que hay ahora en Bohao (catálogo sincronizado) para cada línea
   const bohaoPorClave = useLiveQuery(async () => {
@@ -33,17 +44,18 @@ export default function DocDetailPage() {
   }, [lines]) ?? new Map<string, CatalogProduct>();
   const hasLocalFile = useLiveQuery(async () => !!(await db.files.get(id)), [id]);
   const worker = useWorkerName();
-  const [nameDraft, setNameDraft] = useState("");
-  const [params] = useSearchParams();
-  const [checking, setChecking] = useState(params.get("comprobar") === "1");
   const [open, setOpen] = useState<DocLine | null>(null);
-  const [flash, setFlash] = useState<{ ok: boolean; text: string } | null>(null);
+  const [flash, setFlash] = useState<{ kind: "ok" | "diff" | "bad"; text: string; lineId?: string } | null>(null);
   const [editing, setEditing] = useState<{ meta: { supplier: string; number: string; date: string }; lines: EditableLine[] } | null>(null);
   const [saving, setSaving] = useState(false);
   const [typed, setTyped] = useState("");
   const [error, setError] = useState("");
-  const [showPricing, setShowPricing] = useState(false);
-  const [filter, setFilter] = useState<"all" | "todo" | "diff">("all");
+  const [choosing, setChoosing] = useState(false);
+  /** El aviso para el proveedor se ha copiado (este aparato no tiene «Compartir») */
+  const [noCamera, setNoCamera] = useState(false);
+  const [sent, setSent] = useState(false);
+  /** Se ha entrado con productos por comprobar: al acabar se enseña «Todo comprobado» con el botón de volver */
+  const wasPending = useRef(false);
 
   // Envío automático a Bohao: alta de productos nuevos y, al terminar de comprobar, el albarán completo
   // (el catálogo puede terminar de bajar con el albarán ya abierto: entonces se vuelve a mirar)
@@ -51,6 +63,9 @@ export default function DocDetailPage() {
   useEffect(() => {
     if (doc && lines) void sincronizarConBohao(doc, lines);
   }, [doc, lines, hayCatalogo]);
+
+  const allChecked = !!lines?.length && lines.every((l) => l.checkedAt);
+  useHelp(allChecked ? ["Este albarán ya está terminado. No tienes que hacer nada más.", "Si te has equivocado en algo, toca el producto y corrígelo."] : null);
 
   /** Ejecuta una acción y, si falla, lo muestra en pantalla en vez de no hacer nada. */
   async function attempt(action: () => Promise<void>) {
@@ -63,20 +78,39 @@ export default function DocDetailPage() {
     }
   }
 
-  if (doc === undefined || lines === undefined) return <div className="card text-slate-600">…</div>;
-  if (!doc) return <div className="card">—</div>;
+  if (doc === undefined || lines === undefined) return <div className="card text-slate-600">{t("Cargando…")}</div>;
+  if (!doc)
+    return (
+      <div className="card space-y-4 text-center">
+        <p className="text-lg font-semibold">{t("Este albarán ya no existe")}</p>
+        <Link to="/albaranes" className="btn-primary w-full">
+          {t("Ver mis albaranes")}
+        </Link>
+      </div>
+    );
 
-  function onScan(code: string) {
+  const matchesCode = (l: DocLine, code: string) => {
     const key = barcodeKey(code);
     const ref = code.trim().toLowerCase();
-    const matches = (l: DocLine) => (key !== "" && l.key === key) || (ref !== "" && l.ref.trim().toLowerCase() === ref);
+    return (key !== "" && l.key === key) || (ref !== "" && l.ref.trim().toLowerCase() === ref);
+  };
+
+  /** Escrito a mano: también valen los últimos números del código (etiqueta rota o borrosa) o parte del nombre */
+  const typedCode = typed.trim().toLowerCase();
+  const matchesTyped = (l: DocLine) => typedCode.length < 3 || matchesCode(l, typedCode) || l.ean.endsWith(typedCode) || l.ref.toLowerCase().endsWith(typedCode) || normalizeText(l.description).includes(normalizeText(typedCode));
+
+  function openCode(code: string, matches: (l: DocLine) => boolean) {
     // La primera línea con ese código (o referencia) que aún no esté comprobada
     const line = lines!.find((l) => matches(l) && !l.checkedAt) ?? lines!.find(matches);
     if (!line) {
       navigator.vibrate?.([80, 60, 80]);
-      setFlash({ ok: false, text: `${code} · ${t("No está en este albarán")}` });
+      beep(false);
+      say(t("No está en este albarán"));
+      setFlash({ kind: "bad", text: `${code} · ${t("No está en este albarán")}` });
       return;
     }
+    beep(true);
+    say(line.checkedAt ? t("Este ya está comprobado") : line.qty == null ? t("¿Cuántas han llegado?") : `${formatQty(line.qty)} ${line.qty === 1 ? t("unidad") : t("unidades")}`);
     setFlash(null);
     setOpen(line);
   }
@@ -87,16 +121,18 @@ export default function DocDetailPage() {
       if (doc) void altaSiProcede(doc, line, salePrice);
       if (doc) void enviarPvpDeLinea(doc, line, salePrice);
       setOpen(null);
+      if (lines!.every((l) => l.id === line.id || l.checkedAt)) say(t("Todo comprobado"));
       const d = line.qty == null ? 0 : received - line.qty;
       setFlash({
-        ok: d === 0,
+        kind: d === 0 ? "ok" : "diff",
+        lineId: line.id,
         text: `${line.description} · ${formatQty(received)} ${t("uds")}${d === 0 ? "" : ` · ${d < 0 ? t("Faltan") : t("Sobran")} ${formatQty(Math.abs(d))}`}`,
       });
     });
   }
 
   async function removeDoc() {
-    if (!window.confirm(t("¿Borrar este albarán?"))) return;
+    if (!(await ask({ text: t("¿Borrar este albarán?"), detail: `${doc?.supplier ?? ""}\n${t("No se puede recuperar.")}`, yes: t("Sí, borrar"), danger: true }))) return;
     await attempt(async () => {
       await deleteDocument(id);
       navigate("/albaranes", { replace: true });
@@ -122,8 +158,11 @@ export default function DocDetailPage() {
         <div className="card space-y-3">
           <h2 className="font-bold">{t("Editar albarán")}</h2>
           <div>
-            <label className="label">{t("Proveedor")}</label>
-            <input className="input" value={editing.meta.supplier} onChange={(e) => setEditing({ ...editing, meta: { ...editing.meta, supplier: e.target.value } })} />
+            <div className="label">{t("Proveedor")}</div>
+            <button type="button" className="input flex items-center justify-between gap-2 text-left" onClick={() => setChoosing(true)}>
+              <span className="min-w-0 truncate">{editing.meta.supplier || "—"}</span>
+              <span className="shrink-0 text-base font-semibold text-blue-700">{t("Cambiar")}</span>
+            </button>
           </div>
           <div className="grid grid-cols-2 gap-2">
             <div>
@@ -136,6 +175,15 @@ export default function DocDetailPage() {
             </div>
           </div>
         </div>
+        {choosing && (
+          <SupplierPicker
+            onClose={() => setChoosing(false)}
+            onPick={(name) => {
+              setEditing({ ...editing, meta: { ...editing.meta, supplier: name } });
+              setChoosing(false);
+            }}
+          />
+        )}
         {error && (
           <p className="card flex gap-2 bg-red-50 font-semibold text-red-700 ring-red-200">
             <Icon name="alert" className="mt-0.5" /> {error}
@@ -144,7 +192,7 @@ export default function DocDetailPage() {
         <PricingControls value={pricingOf(doc)} onChange={(patch) => void attempt(() => updatePricing(doc.id, patch))} />
         <LinesEditor lines={editing.lines} onChange={(l) => setEditing({ ...editing, lines: l })} pricing={pricingOf(doc)} />
         <div className="sticky bottom-[var(--nav-h)] z-10 -mx-4 border-t border-slate-200 bg-[var(--bg)] px-4 py-2 flex gap-2">
-          <button type="button" className="btn-secondary flex-1 !min-h-11 !py-2" onClick={() => setEditing(null)}>
+          <button type="button" className="btn-secondary flex-1 !min-h-12 !py-2" onClick={() => setEditing(null)}>
             {t("Cancelar")}
           </button>
           <button type="button" className="btn-primary flex-[2] !min-h-[52px] !py-2" disabled={saving} onClick={saveEdit}>
@@ -155,10 +203,13 @@ export default function DocDetailPage() {
     );
   }
 
-  const done = lines.filter((l) => l.checkedAt).length;
   const pricing = pricingOf(doc);
-  const total = docTotal(lines, pricing);
-  const lineTaxes = hasLineTaxes(lines, pricing);
+  const todo = lines.filter((l) => !l.checkedAt);
+  // Lo último comprobado arriba, para ver al momento lo que se acaba de hacer
+  const done = lines.filter((l) => l.checkedAt).sort((a, b) => (b.checkedAt ?? 0) - (a.checkedAt ?? 0));
+  const issues = done.filter(isDiff);
+  const finished = lines.length > 0 && todo.length === 0;
+  if (lines.length > 0 && !finished) wasPending.current = true;
 
   async function openOriginal() {
     if (!doc) return;
@@ -176,265 +227,164 @@ export default function DocDetailPage() {
     });
   }
 
-  const pct = lines.length ? Math.round((done / lines.length) * 100) : 0;
-  const issues = lines.filter((l) => l.checkedAt && l.qty != null && l.received !== l.qty).length;
-  const shown = lines.filter((l) => (filter === "todo" ? !l.checkedAt : filter === "diff" ? l.checkedAt && l.qty != null && l.received !== l.qty : true));
+  const list = "divide-y divide-slate-200 overflow-hidden rounded-2xl border border-slate-200 bg-white";
+  const pct = lines.length ? Math.round((done.length / lines.length) * 100) : 0;
+  const todoShown = todo.filter(matchesTyped);
+  const doneShown = finished ? done.filter((l) => !isDiff(l)) : done;
+  const flashStyle = { ok: "bg-emerald-50 text-emerald-900", diff: "bg-amber-50 text-amber-900", bad: "bg-red-50 text-red-800" };
 
   return (
     <div className="space-y-4">
       {error && (
-        <p className="card flex gap-2 bg-red-50 font-semibold text-red-700 ring-red-200">
+        <p role="alert" className="card flex gap-2 bg-red-50 font-semibold text-red-700 ring-red-200">
           <Icon name="alert" className="mt-0.5" /> {error}
         </p>
       )}
 
-      <div className="card space-y-3">
-        <div className="flex items-start justify-between gap-3">
-          <div className="min-w-0">
-            <h1 className="text-xl font-bold leading-tight tracking-tight">{doc.supplier || doc.fileName}</h1>
-            <p className="mt-0.5 text-sm text-slate-600">{[doc.number, doc.date].filter(Boolean).join(" · ") || "—"}</p>
+      <div className="space-y-2 px-1">
+        <h1 className="line-clamp-2 text-2xl font-extrabold leading-tight text-slate-900">{doc.supplier || doc.fileName}</h1>
+        {!finished && lines.length > 0 && (
+          <p className="text-xl font-bold text-blue-700">
+            {todo.length === 1 ? t("Queda") : t("Quedan")} {todo.length} {t("de")} {lines.length}
+          </p>
+        )}
+        {!finished && (
+          <div className="h-3 overflow-hidden rounded-full bg-slate-200" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={t("Comprobado")}>
+            <div className="h-full rounded-full bg-blue-700 transition-all" style={{ width: `${pct}%` }} />
           </div>
-          <button
-            type="button"
-            className="btn-secondary shrink-0 px-4 py-2"
-            onClick={() => setEditing({ meta: { supplier: doc.supplier, number: doc.number, date: doc.date }, lines: lines.map(toEditable) })}
-          >
-            {t("Editar")}
-          </button>
-        </div>
-        <div className={`grid gap-2 text-center ${showsIva(pricing) ? "grid-cols-3" : "grid-cols-2"}`}>
-          <div className="rounded-2xl bg-slate-50 px-2 py-2">
-            <div className="text-sm font-medium text-slate-600">{t("líneas")}</div>
-            <div className="text-lg font-bold">{doc.lineCount}</div>
-          </div>
-          <div className="rounded-2xl bg-slate-50 px-2 py-2">
-            <div className="text-sm font-medium text-slate-600">{t("Total")}</div>
-            <div className="text-lg font-bold">{formatEur(total)}</div>
-          </div>
-          {showsIva(pricing) && (
-            <div className="rounded-2xl bg-blue-50 px-2 py-2">
-              <div className="text-sm font-medium text-blue-800">
-                {t("Total con IVA")}
-                {pricing.pricesWithIva || lineTaxes ? "" : ` (${pricing.ivaRate}%)`}
-              </div>
-              <div className="text-lg font-bold text-[var(--brand)]">{formatEur(docTotalWithTax(lines, pricing))}</div>
-            </div>
-          )}
-        </div>
-        <div>
-          <div className="mb-1 flex items-center justify-between text-sm">
-            <span className="font-medium text-slate-600">
-              {t("Comprobado")} {done}/{lines.length}
-            </span>
-            {issues > 0 && <span className="chip bg-amber-100 text-amber-800">{issues} {t("con diferencias")}</span>}
-          </div>
-          <div className="h-2 overflow-hidden rounded-full bg-slate-100">
-            <div className={`h-full rounded-full transition-all ${pct === 100 && !issues ? "bg-emerald-500" : "bg-[var(--brand)]"}`} style={{ width: `${pct}%` }} />
-          </div>
-        </div>
+        )}
       </div>
 
-      {!checking &&
-        (showPricing ? (
-          <div className="space-y-2">
-            <PricingControls value={pricing} onChange={(patch) => void attempt(() => updatePricing(doc.id, patch))} />
-            <button type="button" className="btn-secondary w-full" onClick={() => setShowPricing(false)}>
-              {t("Cerrar")}
+      {finished && (
+        <div className="card space-y-4 py-6 text-center">
+          <p>
+            <span className="stamp">{t("Comprobado")}</span>
+          </p>
+          <p className={`text-xl font-bold ${issues.length ? "text-amber-800" : "text-slate-900"}`}>
+            {issues.length ? `${t("Productos que no coinciden")}: ${issues.length}` : t("Ha llegado todo bien")}
+          </p>
+          {issues.length > 0 && (
+            <button type="button" className="btn-secondary w-full" onClick={() => void attempt(async () => setSent((await sendShortage(shortageText(doc, issues))) === "copiado"))}>
+              <Icon name="share" /> {t("Avisar al proveedor")}
             </button>
-          </div>
-        ) : (
-          <div className="card flex items-center justify-between gap-3 py-3">
-            <span className="text-base text-slate-700">
-              {pricing.pricesWithIva ? t("Ya llevan IVA") : `${t("No llevan IVA (se suma)")} · ${pricing.ivaRate ?? 21}%`}
-            </span>
-            <button type="button" className="btn-secondary shrink-0 px-4 py-2" onClick={() => setShowPricing(true)}>
-              {t("Cambiar")}
-            </button>
-          </div>
-        ))}
-
-      <button type="button" className={checking ? "btn-secondary w-full py-5 text-lg" : "btn-primary w-full py-6 text-xl"} onClick={() => setChecking(!checking)}>
-        {checking ? (
-          t("Terminar de comprobar")
-        ) : (
-          t("Comprobar mercancía")
-        )}
-      </button>
-
-      {checking && !worker && (
-        <form
-          className="card space-y-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (nameDraft.trim()) setWorkerName(nameDraft);
-          }}
-        >
-          <label className="label flex items-center gap-1.5">
-            <Icon name="user" className="h-4 w-4" /> {t("¿Quién comprueba? Escribe tu nombre")}
-          </label>
-          <div className="flex gap-2">
-            <input className="input" value={nameDraft} onChange={(e) => setNameDraft(e.target.value)} autoFocus />
-            <button className="btn-primary shrink-0" type="submit">
-              {t("Guardar")}
-            </button>
-          </div>
-        </form>
-      )}
-
-      {checking && worker && (
-        <div className="card space-y-3">
-          {done === 0 && <p className="rounded-2xl bg-blue-50 p-3 text-center text-lg font-bold text-blue-900">{t("Ahora coge cada producto de la caja y escanéalo")}</p>}
-          <p className="text-center text-sm text-slate-600">{t("Escanea un producto o toca una línea")}</p>
-          <div className="overflow-hidden rounded-2xl">
-            <Scanner onCode={onScan} paused={!!open} />
-          </div>
-          <form
-            className="flex gap-2"
-            onSubmit={(e) => {
-              e.preventDefault();
-              if (!typed.trim()) return;
-              onScan(typed.trim());
-              setTyped("");
-            }}
-          >
-            <input className="input" placeholder={t("Escribir código")} value={typed} onChange={(e) => setTyped(e.target.value)} autoComplete="off" inputMode="numeric" />
-            <button className="btn-secondary shrink-0 whitespace-nowrap" type="submit" aria-label={t("Buscar")}>
-              <Icon name="search" />
-            </button>
-          </form>
-          {flash && (
-            <p className={`flex items-center justify-center gap-2 rounded-2xl p-3 text-center font-semibold ${flash.ok ? "bg-emerald-50 text-emerald-800" : flash.text.includes(t("No está en este albarán")) ? "bg-red-50 text-red-700" : "bg-amber-50 text-amber-900"}`}>
-              <Icon name={flash.ok ? "check" : "alert"} /> {flash.text}
+          )}
+          {sent && (
+            <p role="status" className="text-base font-semibold text-emerald-800">
+              {t("Mensaje copiado. Pégalo en el chat del proveedor.")}
             </p>
           )}
-          <p className="text-center text-sm text-slate-600">
-            <Icon name="user" className="mr-1 inline h-3.5 w-3.5" />
-            {worker}
-          </p>
+          {wasPending.current && (
+            <Link to="/" className="btn-primary min-h-16 w-full">
+              {t("Volver al inicio")}
+            </Link>
+          )}
         </div>
       )}
 
-      {lines && <BohaoEstado doc={doc} lines={lines} />}
-
-      {!checking && (
-        <MoreOptions title="Más opciones: borrar, exportar, ver original">
-          <button type="button" className="btn-danger w-full" onClick={removeDoc}>
-            {t("Borrar")}
-          </button>
-          {(doc.filePath || hasLocalFile) && (
-            <button type="button" className="btn-secondary w-full" onClick={openOriginal}>
-              {t("Ver documento original")}
+      {!finished && lines.length > 0 && (
+        <div className="space-y-2">
+          <Scanner onCode={(code) => openCode(code, (l) => matchesCode(l, code))} paused={!!open} onNoCamera={() => setNoCamera(true)} compact />
+          {flash ? (
+            <button type="button" role="status" className={`flex min-h-13 w-full items-center justify-center gap-3 rounded-2xl px-3 py-2.5 text-lg font-semibold ${flashStyle[flash.kind]}`} disabled={!flash.lineId} onClick={() => setOpen(lines.find((l) => l.id === flash.lineId) ?? null)}>
+              <span>{flash.text}</span>
+              {flash.lineId && <span className="shrink-0 text-blue-700">{t("Corregir")}</span>}
             </button>
+          ) : (
+            <p role="status" className="px-3 py-2 text-center text-lg font-semibold text-slate-700">
+              {justSaved && !done.length && (
+                <span className="mb-1 flex items-center justify-center gap-2 text-emerald-800">
+                  <Icon name="check" className="h-6 w-6" /> {t("Albarán guardado")}: {lines.length} {t("productos")}
+                </span>
+              )}
+              {t("Enfoca el código de barras o toca un producto de la lista")}
+            </p>
           )}
-          <button type="button" className="btn-secondary w-full" onClick={() => attempt(() => exportDocToExcel(doc, lines))}>
-            {t("Exportar a Excel")}
-          </button>
+          <CodeEntry
+            value={typed}
+            onChange={(v) => {
+              setTyped(v);
+              setFlash(null);
+            }}
+            noCamera={noCamera}
+            label={t("Escribe los últimos números del código")}
+            onSubmit={() => {
+              if (!typedCode) return;
+              // Con los últimos números puede haber varios: entonces se elige en la lista, que ya está filtrada
+              if (todoShown.length > 1 && !lines.some((l) => matchesCode(l, typedCode))) return;
+              openCode(typedCode, lines.some((l) => matchesCode(l, typedCode)) ? (l) => matchesCode(l, typedCode) : (l) => typedCode.length >= 3 && matchesTyped(l));
+              setTyped("");
+            }}
+          />
+        </div>
+      )}
+
+      <BohaoEstado doc={doc} lines={lines} />
+
+      {lines.length === 0 && <p className="card text-center text-base text-slate-600">{t("Este albarán no tiene productos. Añádelos en «Más opciones», «Editar albarán».")}</p>}
+
+      {!finished && lines.length > 0 && (
+        <section className="space-y-2">
+          <h2 className="section-title">
+            {t("Falta por comprobar")}
+          </h2>
+          {todoShown.length > 0 ? (
+            <ul className={list}>
+              {todoShown.map((l) => (
+                <LineRow key={l.id} line={l} onClick={() => setOpen(l)} />
+              ))}
+            </ul>
+          ) : (
+            <p className="px-1 text-base text-slate-600">{t("Ningún producto pendiente con ese código o nombre")}</p>
+          )}
+        </section>
+      )}
+
+      {issues.length > 0 && finished && (
+        <section className="space-y-2">
+          <h2 className="section-title">{t("No coinciden")}</h2>
+          <ul className={list}>
+            {issues.map((l) => (
+              <LineRow key={l.id} line={l} onClick={() => setOpen(l)} />
+            ))}
+          </ul>
+        </section>
+      )}
+
+      {doneShown.length > 0 && (
+        <MoreOptions key={finished ? "fin" : "a-medias"} title={`${t("Ya comprobados")} (${doneShown.length})`}>
+          <ul className="-m-4 divide-y divide-slate-200">
+            {doneShown.map((l) => (
+              <LineRow key={l.id} line={l} onClick={() => setOpen(l)} />
+            ))}
+          </ul>
         </MoreOptions>
       )}
 
-      {lines.length > 8 && (
-        <div className="flex gap-2" role="group" aria-label={t("líneas")}>
-          {([["all", "Todas"], ["todo", "Pendientes"], ["diff", "Con diferencias"]] as const).map(([k, label]) => (
-            <button
-              key={k}
-              type="button"
-              aria-pressed={filter === k}
-              className={`flex-1 rounded-2xl px-2 py-3 text-base font-semibold ${filter === k ? "bg-blue-700 text-white" : "bg-white text-slate-700 ring-1 ring-slate-300"}`}
-              onClick={() => setFilter(k)}
-            >
-              {t(label)}
-            </button>
-          ))}
-        </div>
-      )}
-      <ul className="space-y-2">
-        {shown.length === 0 && (
-          <li className="card text-center text-base text-slate-600">
-            {lines.length === 0 ? t("Este albarán no tiene líneas. Pulsa «Editar» para añadirlas.") : t("No hay líneas en este filtro")}
-          </li>
+      {!finished && lines.length > 0 && <p className="px-1 text-center text-base text-slate-600">{t("Se guarda solo. Puedes salir y seguir más tarde.")}</p>}
+
+      <MoreOptions>
+        <p className="text-base text-slate-700">
+          {[doc.number, formatDate(doc.date)].filter(Boolean).join(" · ")}
+          <span className="block">
+            {t("Total con IVA")}: <b>{formatEur(docTotalWithTax(lines, pricing))}</b>
+          </span>
+        </p>
+        <button type="button" className="btn-secondary w-full" onClick={() => setEditing({ meta: { supplier: doc.supplier, number: doc.number, date: doc.date }, lines: lines.map(toEditable) })}>
+          {t("Editar albarán")}
+        </button>
+        {(doc.filePath || hasLocalFile) && (
+          <button type="button" className="btn-secondary w-full" onClick={openOriginal}>
+            {t("Ver documento original")}
+          </button>
         )}
-        {shown.map((l) => {
-          const diff = l.qty == null ? 0 : l.received - l.qty;
-          const state = !l.checkedAt ? "todo" : diff === 0 ? "ok" : "diff";
-          return (
-            <li key={l.id}>
-              <button
-                type="button"
-                className={`card relative block w-full overflow-hidden p-3 pl-4 text-left transition active:scale-[0.99] ${state === "ok" ? "bg-emerald-50/40" : state === "diff" ? "bg-amber-50/50" : ""}`}
-                onClick={() => setOpen(l)}
-              >
-                <span
-                  className={`absolute inset-y-0 left-0 w-1 ${state === "ok" ? "bg-emerald-500" : state === "diff" ? "bg-amber-400" : "bg-transparent"}`}
-                />
-                <div className="flex items-start justify-between gap-2">
-                  <span className="font-semibold leading-snug">{l.description || "—"}</span>
-                  {state === "ok" && (
-                    <span className="chip shrink-0 bg-emerald-100 text-emerald-800">
-                      <Icon name="check" className="h-3.5 w-3.5" /> {t("Comprobado")}
-                    </span>
-                  )}
-                  {state === "diff" && (
-                    <span className="chip shrink-0 bg-amber-100 text-amber-800">
-                      {diff < 0 ? `${t("Faltan")} ${formatQty(-diff)}` : `${t("Sobran")} ${formatQty(diff)}`}
-                    </span>
-                  )}
-                </div>
-                <div className="font-mono text-sm text-slate-600">
-                  {l.ean || t("Sin código")} {l.ref && `· ${l.ref}`}
-                </div>
-                <div className={`mt-2 grid gap-2 text-sm grid-cols-2`}>
-                  <div>
-                    <div className="text-sm text-slate-600">{t("Cantidad")}</div>
-                    <div className="font-semibold">
-                      {l.checkedAt ? (
-                        <>
-                          {formatQty(l.received)}
-                          <span className="font-normal text-slate-600"> / {formatQty(l.qty)}</span>
-                          <span className="block text-sm font-normal text-slate-600">{t("Toca para corregir")}</span>
-                        </>
-                      ) : (
-                        formatQty(l.qty)
-                      )}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-sm text-slate-600">{t("Precio")}</div>
-                    <div className="font-semibold">{formatEur(unitPrice(l, pricing))}</div>
-                  </div>
-                </div>
-                {(
-                  <div className="mt-1 flex flex-wrap gap-x-3 text-sm text-slate-600">
-                    {l.discount ? (
-                      <span>
-                        {t("Dto %")}: {l.discount}
-                      </span>
-                    ) : null}
-                    {l.salePrice != null && (
-                      <span className="text-sm font-semibold text-blue-700">
-                        {t("PVP")} {formatEur(l.salePrice)}
-                      </span>
-                    )}
-                    {bohaoPorClave.get(l.key)?.pvp != null && (
-                      <span className="text-sm text-slate-700">
-                        {t("Ahora en Bohao")}: {bohaoPorClave.get(l.key)!.pvp! > 0 ? formatEur(bohaoPorClave.get(l.key)!.pvp) : t("Sin precio")}
-                      </span>
-                    )}
-                    <span>
-                      {t("Importe")}: {formatEur(lineAmount(l, pricing))}
-                    </span>
-                    {l.checkedBy && (
-                      <span>
-                        <Icon name="user" className="mr-0.5 inline h-3 w-3" />
-                        {l.checkedBy}
-                      </span>
-                    )}
-                  </div>
-                )}
-              </button>
-            </li>
-          );
-        })}
-      </ul>
+        <button type="button" className="btn-secondary w-full" onClick={() => attempt(() => exportDocToExcel(doc, lines))}>
+          {t("Exportar a Excel")}
+        </button>
+        <BohaoEstado doc={doc} lines={lines} full />
+        <button type="button" className="btn-danger w-full" onClick={removeDoc}>
+          {t("Borrar albarán")}
+        </button>
+      </MoreOptions>
 
       {open && (
         <CheckSheet
