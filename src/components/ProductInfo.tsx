@@ -5,6 +5,7 @@ import { formatEur, formatQty } from "../lib/num";
 import { pricingOf, unitPrice, withVat, withoutVat } from "../lib/pricing";
 import { t } from "../lib/i18n";
 import CambiarPrecio from "./CambiarPrecio";
+import { CheaperForCode } from "./Cheaper";
 
 /** Todo lo que se sabe de un código: producto de la caja + líneas de albaranes. */
 export default function ProductInfo({ code, onEditing }: { code: string; onEditing?: (editing: boolean) => void }) {
@@ -50,6 +51,8 @@ export default function ProductInfo({ code, onEditing }: { code: string; onEditi
           </p>
         )}
       </div>
+
+      <CheaperForCode code={code} />
 
       {(lastCost != null || product?.pvp != null) && (
         <div className="card">

@@ -6,11 +6,13 @@ import { useDocProgress } from "../lib/progress";
 import { useSyncState } from "../lib/sync";
 import PageTitle from "../components/PageTitle";
 import Row, { Group } from "../components/Row";
+import { useCheaperCount } from "../components/Cheaper";
 
 export default function HomePage() {
   const docs = useLiveQuery(() => db.docs.orderBy("createdAt").reverse().toArray(), []);
   const progress = useDocProgress();
   const sync = useSyncState();
+  const cheaper = useCheaperCount();
   // Albaranes sin terminar de comprobar (los más nuevos primero)
   const pending = (docs ?? []).filter((d) => {
     const p = progress?.get(d.id);
@@ -57,6 +59,8 @@ export default function HomePage() {
 
       <Group>
         <Row icon="scan" title={t("Escanear producto")} to="/escanear" />
+        {/* Solo aparece cuando hay productos con precio en dos o más proveedores */}
+        {cheaper > 0 && <Row icon="store" title={t("Dónde es más barato")} subtitle={t("Mismo producto, otro proveedor")} value={cheaper} to="/mas-barato" />}
       </Group>
     </div>
   );

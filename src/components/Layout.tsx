@@ -27,6 +27,7 @@ function titleFor(pathname: string): string {
     ["/productos", "Productos de la tienda"],
     ["/proveedores", "Proveedores"],
     ["/admin", "Administración"],
+    ["/mas-barato", "Dónde es más barato"],
   ];
   const hit = map.find(([p]) => pathname.startsWith(p));
   return hit ? t(hit[1]) : "对货";

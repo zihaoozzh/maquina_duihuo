@@ -21,6 +21,7 @@ const MySuppliersPage = lazy(() => import("./pages/MySuppliersPage"));
 const SupplierPage = lazy(() => import("./pages/SupplierPage"));
 const AdminPage = lazy(() => import("./pages/AdminPage"));
 const PhotoPage = lazy(() => import("./pages/PhotoPage"));
+const CheaperPage = lazy(() => import("./pages/CheaperPage"));
 
 /** Al cambiar de pantalla se vuelve arriba (si no, el albarán se abría a mitad de la lista de la pantalla anterior). */
 function ScrollToTop() {
@@ -58,6 +59,7 @@ export default function App() {
           <Route path="/mis-proveedores" element={<MySuppliersPage />} />
           <Route path="/proveedores" element={<AdminOnly><SuppliersPage /></AdminOnly>} />
           <Route path="/proveedores/:id" element={<AdminOnly><SupplierPage /></AdminOnly>} />
+          <Route path="/mas-barato" element={<CheaperPage />} />
           <Route path="/ajustes" element={<SettingsPage />} />
           <Route path="/admin" element={<AdminPage />} />
           <Route path="*" element={<HomePage />} />
