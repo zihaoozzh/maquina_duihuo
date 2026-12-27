@@ -2,7 +2,7 @@
  * «Dónde es más barato»: avisos sencillos (letra grande, pocas palabras) cuando el mismo producto
  * tiene precio en dos o más proveedores. Si no hay nada que comparar, no se muestra nada.
  */
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { cheaperElsewhere, type Comparison, type Doubt } from "../lib/compareSuppliers";
 import { barcodeKey } from "../lib/ean";
@@ -50,64 +50,64 @@ function OfferList({ c }: { c: Comparison }) {
   );
 }
 
-/** En «Escanear producto»: dónde es más barato este código. */
+/** Una línea tranquila que se abre al tocarla: los precios de compra no se ven sin pedirlos (puede haber clientes delante) */
+function Fold({ title, children }: { title: string; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <section className="overflow-hidden rounded-2xl bg-white">
+      <button type="button" className="flex min-h-15 w-full items-center gap-3 px-4 py-3 text-left active:bg-slate-50" onClick={() => setOpen(!open)} aria-expanded={open}>
+        <span className="min-w-0 flex-1 text-lg font-semibold leading-snug text-emerald-800">{title}</span>
+        <Icon name="chevron" className={`h-6 w-6 shrink-0 text-slate-400 transition ${open ? "-rotate-90" : "rotate-90"}`} />
+      </button>
+      {open && <div className="space-y-2 px-4 pb-4">{children}</div>}
+    </section>
+  );
+}
+
+/** En «Ver un precio»: dónde es más barato este código. */
 export function CheaperForCode({ code }: { code: string }) {
   const data = useComparisons();
   const key = barcodeKey(code);
   const c = data?.comparisons.find((x) => x.key === key);
   if (!c) return null;
   return (
-    <div className="card bg-emerald-50 ring-emerald-200">
-      <p className="text-base font-semibold text-emerald-900">{t("Más barato en")}</p>
-      <p className="text-2xl font-bold leading-tight text-emerald-900">{c.offers[0].supplier}</p>
-      <p className="mt-1 text-sm text-slate-600">{t("Precio por unidad, sin IVA, del último albarán de cada proveedor")}</p>
+    <Fold title={`${t("Más barato en")} ${c.offers[0].supplier}`}>
       <OfferList c={c} />
       <DoubtNote doubts={c.doubts} />
-    </div>
+      <p className="text-base text-slate-600">{t("Precio por unidad, sin IVA, del último albarán de cada proveedor")}</p>
+    </Fold>
   );
 }
 
-/** En un albarán: un solo aviso «Hay N productos más baratos en otro proveedor»; al tocarlo se ve cuáles. */
+/** En un albarán terminado: una sola línea; al tocarla se ve qué productos. */
 export function CheaperInDoc({ docId }: { docId: string }) {
   const data = useComparisons();
-  const [open, setOpen] = useState(false);
   if (!data) return null;
   const items = cheaperElsewhere(docId, data.lines, data.docs, data.comparisons);
   if (items.length === 0) return null;
   return (
-    <div className="card bg-emerald-50 ring-emerald-200">
-      <button type="button" data-cheaper-toggle className="flex w-full items-center gap-3 text-left" onClick={() => setOpen(!open)} aria-expanded={open}>
-        <span className="grid h-11 w-11 shrink-0 place-items-center rounded-full bg-emerald-600 text-xl font-bold text-white">€</span>
-        <span className="min-w-0 flex-1 text-lg font-bold leading-snug text-emerald-900">
-          {items.length === 1 ? t("Hay 1 producto más barato en otro proveedor") : `${t("Productos más baratos en otro proveedor")}: ${items.length}`}
-        </span>
-        <Icon name="chevron" className={`h-6 w-6 shrink-0 text-emerald-800 transition ${open ? "rotate-90" : ""}`} />
-      </button>
-      {open && (
-        <ul className="mt-3 space-y-2">
-          {items.map((it) => (
-            <li key={it.comparison.key} className="rounded-2xl bg-white p-3">
-              <div className="text-lg font-semibold leading-snug">{it.comparison.name || it.comparison.ean}</div>
-              <div className="mt-1 text-base text-slate-700">
-                {t("Aquí")}: <b>{formatEur(it.paid)}</b>
-              </div>
-              <div className="text-lg font-bold text-emerald-800">
-                {it.best.supplier}: {formatEur(it.best.price)} <span className="whitespace-nowrap">({minus(it.diff)})</span>
-              </div>
-              <DoubtNote doubts={it.comparison.doubts} />
-            </li>
-          ))}
-          <li className="text-center text-sm text-slate-600">{t("Precio por unidad, sin IVA")}</li>
-          {data.comparisons.length > items.length && (
-            <li>
-              <Link to="/mas-barato" className="btn-secondary w-full">
-                {t("Dónde es más barato")}: {t("Ver todos").toLowerCase()} ({data.comparisons.length})
-              </Link>
-            </li>
-          )}
-        </ul>
+    <Fold title={items.length === 1 ? t("Hay 1 producto más barato en otro proveedor") : `${t("Productos más baratos en otro proveedor")}: ${items.length}`}>
+      <ul className="divide-y divide-slate-100">
+        {items.map((it) => (
+          <li key={it.comparison.key} className="py-3 first:pt-0">
+            <div className="text-lg font-semibold leading-snug">{it.comparison.name || it.comparison.ean}</div>
+            <div className="text-lg text-slate-700">
+              {t("Aquí")}: {formatEur(it.paid)}
+            </div>
+            <div className="text-lg font-bold text-emerald-800">
+              {it.best.supplier}: {formatEur(it.best.price)} <span className="whitespace-nowrap">({minus(it.diff)})</span>
+            </div>
+            <DoubtNote doubts={it.comparison.doubts} />
+          </li>
+        ))}
+      </ul>
+      <p className="text-base text-slate-600">{t("Precio por unidad, sin IVA")}</p>
+      {data.comparisons.length > items.length && (
+        <Link to="/mas-barato" className="btn-text">
+          {t("Ver todos")} ({data.comparisons.length})
+        </Link>
       )}
-    </div>
+    </Fold>
   );
 }
 

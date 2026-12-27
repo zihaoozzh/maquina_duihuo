@@ -7,6 +7,7 @@ import HomePage from "./pages/HomePage";
 import { t, useLang } from "./lib/i18n";
 import { useCloud } from "./lib/cloud";
 import DeviceBlocked from "./components/DeviceBlocked";
+import ConfirmHost from "./components/ConfirmDialog";
 import AdminOnly from "./components/AdminOnly";
 import LoginPage from "./pages/LoginPage";
 import AppLogo from "./components/AppLogo";
@@ -53,9 +54,10 @@ export default function App() {
     );
   return (
     <Layout>
+      <ConfirmHost />
       <ScrollToTop />
       <ErrorBoundary screen={pathname}>
-      <Suspense fallback={<div className="p-8 text-center text-slate-500">…</div>}>
+      <Suspense fallback={<div className="p-8 text-center text-slate-600">…</div>}>
         <Routes>
           <Route path="/" element={<HomePage />} />
           <Route path="/escanear" element={<ScanPage />} />

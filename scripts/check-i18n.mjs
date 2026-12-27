@@ -19,7 +19,7 @@ const missing = new Set();
 for (const f of files) {
   const src = readFileSync(f, "utf8");
   // t("..."), avisos (warnings.push("...")), mensajes de error que se muestran con t(e.message)
-  const patterns = [/\bt\(\s*"((?:[^"\\]|\\.)*)"/g, /warnings\.push\("((?:[^"\\]|\\.)*)"\)/g, /(?:new (?:Read|AiNotAvailable)?Error|json)\(\s*\{?\s*(?:error:\s*)?"((?:[^"\\]|\\.)*)"/g, /setError\("((?:[^"\\]|\\.)*)"\)/g, /label: "((?:[^"\\]|\\.)*)"/g];
+  const patterns = [/\bt\(\s*"((?:[^"\\]|\\.)*)"/g, /warnings\.push\("((?:[^"\\]|\\.)*)"\)/g, /(?:new (?:Read|AiNotAvailable)?Error|json)\(\s*\{?\s*(?:error:\s*)?"((?:[^"\\]|\\.)*)"/g, /setError\("((?:[^"\\]|\\.)*)"\)/g, /label: "((?:[^"\\]|\\.)*)"/g, /<MoreOptions title="((?:[^"\\]|\\.)*)"/g];
   for (const re of patterns) for (const m of src.matchAll(re)) if (!keys.has(m[1]) && /[a-záéíóúñ]/i.test(m[1])) missing.add(`${f}: ${m[1]}`);
 }
 if (missing.size) {

@@ -1,8 +1,8 @@
 /**
- * 对货: ventana que sale al escanear un producto del albarán. Pregunta cuántas han llegado.
- * La cantidad se SUMA a lo que ya se lleva (caja a caja: 24 y luego 24 = 48; un negativo resta),
- * y se puede pasar a «Corregir el total» para escribir el total directamente.
- * Un número largo (la pistola de códigos escribiendo aquí) no se guarda nunca como cantidad: se abre ese producto.
+ * 对货: ventana que sale al escanear un producto del albarán. Pregunta si ha llegado lo que pone el papel.
+ * Si ya estaba contado, hay dos casos: al escanearlo otra vez ha llegado otra caja y se SUMA (24 + 24 = 48);
+ * al tocarlo en la lista se quiere corregir y se escribe el total.
+ * Un número largo (la pistola de códigos) no se guarda nunca como cantidad: se abre ese producto.
  */
 import { useEffect, useRef, useState } from "react";
 import type { DocLine } from "../lib/db";
@@ -11,12 +11,16 @@ import { parseSalePrice, pvpInicial } from "../lib/salePrice";
 import { formatEur, formatQty, parseNumber } from "../lib/num";
 import { interpretCount, MAX_TYPED_QTY, suggestedAdd, type CountMode } from "../lib/countInput";
 import { looksLikeScannedCode } from "../lib/gun";
+import { cambioRaro } from "../lib/precioCaja";
+import { ask } from "./ConfirmDialog";
+import { lastSalePrice } from "../lib/lookups";
+import { canRemember } from "../lib/boxCodes";
 import { unitPrice, type Pricing } from "../lib/pricing";
 import { t } from "../lib/i18n";
-import { canRemember } from "../lib/boxCodes";
-import { KnownProduct } from "./MissingCode";
+import { useBackToClose } from "../lib/backToClose";
 import Icon from "./Icon";
-import { lastSalePrice } from "../lib/lookups";
+import KeyboardScan from "./KeyboardScan";
+import { KnownProduct } from "./MissingCode";
 
 interface Props {
   line: DocLine;
@@ -24,8 +28,10 @@ interface Props {
   pricing: Pricing;
   /** Lo que hay ahora en Bohao para este producto (catálogo sincronizado), si existe */
   bohao?: CatalogProduct | null;
-  /** received = total nuevo; delta = lo que ha añadido (o quitado) esta persona */
-  onConfirm: (received: number, salePrice: number | null, delta: number) => void;
+  /** Ya contado: «add» = ha llegado otra caja (se ha escaneado otra vez); «total» = se viene a corregir */
+  start: CountMode;
+  /** delta = lo que ha añadido (o quitado) esta persona */
+  onConfirm: (salePrice: number | null, delta: number) => void;
   onUncheck: () => void;
   onClose: () => void;
   /** Se ha escaneado (o escrito) un código en vez de una cantidad. «same» = es este mismo producto. */
@@ -40,34 +46,37 @@ interface Props {
   onWrongCode: () => void;
 }
 
-export default function CheckSheet({ line, pricing, bohao, onConfirm, onUncheck, onClose, onScanned, notice: initialNotice, viaCode, onRemember, onWrongCode }: Props) {
+export default function CheckSheet({ line, pricing, bohao, start, onConfirm, onUncheck, onClose, onScanned, notice: initialNotice, viaCode, onRemember, onWrongCode }: Props) {
+  useBackToClose(onClose);
   const checked = !!line.checkedAt;
   const already = checked ? line.received : 0;
   // Si el albarán ya trae más de 999 de este producto, una cantidad así no es un código
   const big = Math.max(line.qty ?? 0, already) > MAX_TYPED_QTY;
-  const [mode, setMode] = useState<CountMode>("add");
+  const [mode, setMode] = useState<CountMode>(checked ? start : "total");
+  const adding = checked && mode === "add";
+  const initial = (m: CountMode) => (checked && m === "total" ? String(already).replace(".", ",") : suggestedAdd(line.qty, already, checked));
   /** Lo que la app deja escrito en la casilla (la pistola escribe detrás si no está seleccionado) */
-  const [preset, setPreset] = useState(() => suggestedAdd(line.qty, already, checked));
+  const [preset, setPreset] = useState(() => initial(mode));
   const [value, setValue] = useState(preset);
+  // Lo normal es que llegue lo que pone el papel: se contesta con un toque. Contar solo sale si hace falta
+  const [counting, setCounting] = useState(checked || line.qty == null);
   const [notice, setNotice] = useState<{ tone: "info" | "error"; text: string; missing?: string } | null>(initialNotice ? { tone: "info", text: initialNotice } : null);
+  const [editPvp, setEditPvp] = useState(false);
   // Lo que escribe la persona; null = no ha tocado el precio de venta
   const [typedPvp, setTypedPvp] = useState<string | null>(null);
   // Último precio de venta de este producto en otros albaranes (se precarga si ni esta línea ni Bohao tienen)
   const [last, setLast] = useState<number | null>(null);
   useEffect(() => {
     let cancelled = false;
-    (async () => {
-      const v = await lastSalePrice(line);
-      if (!cancelled && v != null) setLast(v);
-    })().catch(console.error);
+    lastSalePrice(line)
+      .then((v) => !cancelled && v != null && setLast(v))
+      .catch(console.error);
     return () => {
       cancelled = true;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [line.id, line.key, line.ref]);
   const inputRef = useRef<HTMLInputElement>(null);
-  useEffect(() => {
-    inputRef.current?.select();
-  }, []);
 
   // La pistola escribe detrás de lo que ya había («2» + código): se quita para quedarse con el código
   const codeIn = (typed: string, before: string) => {
@@ -76,10 +85,8 @@ export default function CheckSheet({ line, pricing, bohao, onConfirm, onUncheck,
   };
   const qtyCode = codeIn(value, preset);
   // Ya contado y casilla vacía: no se añade nada (para poder cambiar solo el precio de venta)
-  const typedQty = checked && mode === "add" && !value.trim() ? "0" : value;
-  const result = qtyCode ? ({ kind: "barcode", code: qtyCode } as const) : interpretCount(typedQty, already, mode, big);
-  const valid = result.kind === "ok";
-  const newTotal = result.kind === "ok" ? result.total : null;
+  const result = qtyCode ? ({ kind: "barcode", code: qtyCode } as const) : interpretCount(adding && !value.trim() ? "0" : value, already, mode, big);
+  const total = result.kind === "ok" ? result.total : null;
   const prefilled = String(pvpInicial(line.salePrice, bohao?.pvp, last) ?? "").replace(".", ",");
   const pvp = typedPvp ?? prefilled;
   // Enseñar el precio de Bohao no es escribirlo: sin tocarlo, no se guarda ni se manda
@@ -88,20 +95,29 @@ export default function CheckSheet({ line, pricing, bohao, onConfirm, onUncheck,
   // Un precio con muchos decimales que viene de Bohao no es un código: solo se mira lo escrito
   const pvpParsed = typedPvp == null ? { ok: true as const, value: parseNumber(pvp) } : parseSalePrice(typedPvp);
   const pvpOk = pvpParsed.ok || !!pvpCode;
-  const diff = newTotal != null && line.qty != null ? newTotal - line.qty : 0;
+  const showPvpInput = editPvp || typedPvp != null;
+  async function confirmar(delta: number) {
+    if (!pvpParsed.ok) return;
+    const pvpNuevo = pvpParsed.value;
+    // «350» en vez de «3,50» iba derecho a la caja: si el precio escrito es raro, se pregunta antes
+    if (typedPvp != null && pvpNuevo != null && pvpNuevo > 0 && pvpNuevo !== line.salePrice) {
+      const coste = unitPrice(line, pricing);
+      const raro = coste != null && pvpNuevo < coste ? "Es menos de lo que cuesta." : cambioRaro(line.salePrice || bohao?.pvp || last, pvpNuevo) || (coste != null && coste > 0 && pvpNuevo > coste * 20) ? "Es muy distinto del precio de ahora." : "";
+      if (raro && !(await ask({ text: `${t("¿Seguro que se vende a")} ${formatEur(pvpNuevo)}?`, detail: raro.startsWith("Es menos") || line.salePrice || bohao?.pvp || last ? t(raro) : undefined, yes: t("Sí, está bien ese precio"), no: t("Volver a escribirlo"), preferNo: true }))) return;
+    }
+    onConfirm(soloDeBohao ? null : pvpNuevo, delta);
+  }
+  const diff = total != null && line.qty != null ? total - line.qty : 0;
   const step = (d: number) => {
-    const n = parseNumber(value) ?? 0;
     // Sumando se puede bajar hasta quitar todo lo que se lleva; corrigiendo, hasta 0
-    const min = mode === "add" ? -already : 0;
-    setValue(String(Math.round(Math.max(min, n + d) * 1000) / 1000).replace(".", ","));
+    const n = Math.max(adding ? -already : 0, (parseNumber(value) ?? 0) + d);
+    setValue(String(Math.round(n * 1000) / 1000).replace(".", ","));
   };
   /** Deja la casilla como al abrirla: lo que falta (sumando) o lo que ya se lleva (corrigiendo) */
   const refill = (m: CountMode) => {
-    const v = m === "total" ? String(already).replace(".", ",") : suggestedAdd(line.qty, already, checked);
-    setPreset(v);
-    setValue(v);
+    setPreset(initial(m));
+    setValue(initial(m));
   };
-  const focusQty = () => setTimeout(() => inputRef.current?.select(), 0);
 
   /** Un código en lugar de una cantidad: abrir ese producto (lo escrito aquí no se guarda) */
   function handleCode(code: string) {
@@ -111,59 +127,52 @@ export default function CheckSheet({ line, pricing, bohao, onConfirm, onUncheck,
     if (pvpCode) setTypedPvp(null);
     setNotice(
       r === "same"
-        ? { tone: "info", text: t("Ya estás en este producto: escribe cuántas.") }
-        : { tone: "error", text: `${code} · ${t("No está en este albarán")}. ${t("Un número tan largo es un código de barras, no una cantidad.")}`, missing: code },
+        ? counting
+          ? { tone: "info", text: t("Ya estás en este producto: escribe cuántas.") }
+          : null
+        : { tone: "error", text: `${code} · ${t("No está en este albarán")}`, missing: code },
     );
-    focusQty();
+    setTimeout(() => inputRef.current?.select(), 0);
   }
+  const question = adding ? t("¿Cuántas han llegado ahora?") : t("¿Cuántas han llegado?");
 
-  function switchMode(next: CountMode) {
-    setMode(next);
-    refill(next);
-    setNotice(null);
-    focusQty();
-  }
+  const enBohao = bohao && (bohao.pvp != null || bohao.cost != null) && (
+    <p className="text-base text-slate-600">
+      {t("Ahora en Bohao")}: {bohao.pvp != null && <>{t("PVP")} {bohao.pvp > 0 ? formatEur(bohao.pvp) : t("Sin precio")}</>}
+      {bohao.pvp != null && bohao.cost != null && " · "}
+      {bohao.cost != null && <>{t("Coste")} {formatEur(bohao.cost)}</>}
+    </p>
+  );
 
   return (
-    <div className="fixed inset-0 z-40 flex items-end justify-center bg-black/40" onClick={onClose}>
+    <div className="fixed inset-0 z-40 !m-0 flex items-end justify-center bg-black/40" onClick={onClose}>
       <form
         role="dialog"
         aria-modal="true"
         aria-label={line.description || t("Comprobar mercancía")}
-        className="w-full max-h-[100dvh] max-w-3xl overflow-y-auto space-y-3 rounded-t-3xl bg-white p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl"
+        className="w-full max-h-[100dvh] max-w-3xl overflow-y-auto space-y-5 rounded-t-3xl bg-white p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
         onSubmit={(e) => {
           e.preventDefault();
           if (result.kind === "barcode") return handleCode(result.code);
           if (pvpCode) return handleCode(pvpCode);
-          if (result.kind === "ok" && pvpParsed.ok) onConfirm(result.total, soloDeBohao ? null : pvpParsed.value, result.delta);
+          if (result.kind === "ok") void confirmar(result.delta);
         }}
       >
-        <div className="mx-auto -mt-2 h-1.5 w-10 rounded-full bg-slate-200" />
-        <div>
-          <div className="text-xl font-bold">{line.description || "—"}</div>
-          <div className="font-mono text-sm text-slate-600">
-            {line.ean || t("Sin código")} {line.ref && `· ${line.ref}`}
+        <KeyboardScan onCode={handleCode} />
+        <div className="flex items-start gap-3">
+          <div className="min-w-0 flex-1">
+            <div className="text-2xl font-bold leading-snug text-slate-900">{line.description || "—"}</div>
+            <div className="text-base text-slate-600">
+              {line.ean || line.ref || t("Sin código")}
+            </div>
           </div>
+          <button type="button" className="-mr-3 -mt-2 grid h-12 w-12 shrink-0 place-items-center text-slate-500" aria-label={t("Cerrar")} onClick={onClose}>
+            <Icon name="x" className="h-7 w-7" />
+          </button>
         </div>
-        <div className="grid grid-cols-2 gap-2 text-center">
-          <div className="rounded-2xl bg-slate-50 p-2">
-            <div className="text-sm font-semibold text-slate-600">{t("Precio")}</div>
-            <div className="text-2xl font-bold text-blue-700">{formatEur(unitPrice(line, pricing))}</div>
-            {line.discount ? (
-              <div className="text-sm text-slate-600">
-                {t("Dto %")}: {line.discount}
-              </div>
-            ) : null}
-          </div>
-          <div className="rounded-2xl bg-slate-50 p-2">
-            <div className="text-sm font-semibold text-slate-600">{t("Cantidad en el albarán")}</div>
-            <div className="text-2xl font-bold">{formatQty(line.qty)}</div>
-          </div>
-        </div>
-
         {notice && (
-          <p role="alert" className={`rounded-2xl p-3 text-center text-base font-semibold ${notice.tone === "error" ? "bg-red-50 text-red-700" : "bg-blue-50 text-blue-900"}`}>
+          <p role="alert" className={`rounded-2xl p-3 text-center text-lg font-semibold ${notice.tone === "error" ? "bg-red-50 text-red-800" : "bg-blue-50 text-blue-900"}`}>
             {notice.text}
           </p>
         )}
@@ -176,116 +185,153 @@ export default function CheckSheet({ line, pricing, bohao, onConfirm, onUncheck,
               onClick={async () => {
                 await onRemember(notice.missing!);
                 setNotice(null);
-                focusQty();
               }}
             >
               {t("Es este producto")}
             </button>
           </>
         )}
-        {viaCode && !notice?.missing && (
-          <div className="rounded-2xl bg-blue-50 px-3 pt-3 text-center text-blue-900">
-            <p className="text-base font-semibold">
-              {t("Código recordado")}: <span className="font-mono">{viaCode}</span>
+
+        {counting ? (
+          <div className="space-y-2">
+            {adding && (
+              <p className="text-center text-xl text-slate-700">
+                {t("Ya llevas")} <b>{formatQty(already)}</b>
+                {line.checkedBy && ` (${line.checkedBy})`}
+              </p>
+            )}
+            <p className="text-center text-2xl font-bold text-slate-900">{question}</p>
+            <div className="flex items-center gap-3">
+              <button type="button" aria-label={t("Una menos")} className="btn-secondary h-18 w-18 shrink-0 text-4xl" onClick={() => step(-1)}>
+                −
+              </button>
+              <input
+                ref={inputRef}
+                aria-label={question}
+                autoComplete="off"
+                className="input h-18 min-w-0 text-center text-4xl font-bold"
+                inputMode="decimal"
+                onFocus={(e) => e.target.select()}
+                value={value}
+                onChange={(e) => {
+                  setValue(e.target.value);
+                  if (notice?.tone === "error") setNotice(null);
+                }}
+              />
+              <button type="button" aria-label={t("Una más")} className="btn-secondary h-18 w-18 shrink-0 text-4xl" onClick={() => step(1)}>
+                +
+              </button>
+            </div>
+            {result.kind === "barcode" && (
+              <p className="text-center text-lg font-bold text-amber-800">
+                {t("Esto es un código de barras, no una cantidad")}
+              </p>
+            )}
+            {result.kind === "negative" && <p className="text-center text-lg font-bold text-red-700">{t("No puede quedar menos de 0")}</p>}
+            {adding && result.kind === "ok" && result.delta !== 0 && already !== 0 && (
+              <p className="text-center text-2xl font-bold text-slate-900" aria-live="polite">
+                {formatQty(already)} {result.delta < 0 ? "−" : "+"} {formatQty(Math.abs(result.delta))} = {formatQty(result.total)}
+              </p>
+            )}
+            <p className={`text-center text-lg ${diff === 0 ? "text-slate-600" : "font-bold text-amber-800"}`}>
+              {t("En el albarán pone")} {formatQty(line.qty)}
+              {diff !== 0 && ` · ${diff < 0 ? t("Faltan") : t("Sobran")} ${formatQty(Math.abs(diff))}`}
             </p>
-            <button type="button" className="min-h-11 text-base font-semibold underline" onClick={onWrongCode}>
-              {t("No es este producto")}
-            </button>
           </div>
-        )}
-
-        {checked && (
-          <div className="flex items-center justify-between rounded-2xl bg-emerald-50 px-4 py-3">
-            <span className="text-lg font-semibold text-emerald-900">{t("Ya llevas")}</span>
-            <span className="text-3xl font-bold text-emerald-900">
-              {formatQty(already)}
-              {line.checkedBy && <span className="ml-2 align-middle text-sm font-normal text-emerald-800">({line.checkedBy})</span>}
-            </span>
-          </div>
-        )}
-
-        <label className="block">
-          <span className="label">{checked ? (mode === "add" ? t("¿Cuántas añades ahora?") : t("Total contado")) : t("¿Cuántas han llegado?")}</span>
-          <div className="flex items-center gap-2">
-            <button type="button" aria-label={t("Una menos")} className="btn-secondary w-14 text-2xl" onClick={() => step(-1)}>
-              −
-            </button>
-            <input
-              ref={inputRef}
-              aria-label={checked ? (mode === "add" ? t("¿Cuántas añades ahora?") : t("Total contado")) : t("¿Cuántas han llegado?")}
-              className="input text-center text-3xl font-bold"
-              inputMode="decimal"
-              autoComplete="off"
-              value={value}
-              onChange={(e) => {
-                setValue(e.target.value);
-                if (notice?.tone === "error") setNotice(null);
-              }}
-            />
-            <button type="button" aria-label={t("Una más")} className="btn-secondary w-14 text-2xl" onClick={() => step(1)}>
-              +
-            </button>
-          </div>
-        </label>
-        {result.kind === "barcode" && (
-          <p className="text-center text-base font-semibold text-amber-800">
-            {t("Esto es un código de barras, no una cantidad")} {!big && `(${t("máximo")} ${MAX_TYPED_QTY})`}
+        ) : (
+          <p className="text-center text-2xl font-bold text-slate-900">
+            {line.qty === 1 ? t("¿Ha llegado?") : t("¿Han llegado?")}
+            <span className="block text-8xl font-extrabold leading-none">{formatQty(line.qty)}</span>
           </p>
         )}
-        {result.kind === "negative" && <p className="text-center text-base font-semibold text-red-700">{t("No puede quedar menos de 0")}</p>}
-        {checked && mode === "add" && value.trim() !== "" && result.kind === "ok" && (
-          <p className="rounded-2xl bg-slate-50 p-3 text-center text-2xl font-bold" aria-live="polite">
-            {formatQty(already)} {result.delta < 0 ? "−" : "+"} {formatQty(Math.abs(result.delta))} = <span className="text-blue-700">{formatQty(result.total)}</span>
-          </p>
-        )}
-        {valid && line.qty != null && diff !== 0 && (
-          <p className={`text-center font-semibold ${diff < 0 ? "text-red-600" : "text-amber-700"}`}>
-            {diff < 0 ? `${t("Faltan")} ${formatQty(-diff)}` : `${t("Sobran")} ${formatQty(diff)}`}
-          </p>
-        )}
-        {checked && (
-          <div className="space-y-1 text-center">
-            {mode === "add" && <p className="text-sm text-slate-600">{t("Escribe lo que hay en esta caja. Para quitar, pulsa − o pon un número negativo, por ejemplo -6.")}</p>}
-            <button type="button" className="min-h-11 text-base font-semibold text-blue-700 underline" onClick={() => switchMode(mode === "add" ? "total" : "add")}>
-              {mode === "add" ? t("Corregir el total") : t("Volver a sumar caja a caja")}
-            </button>
-          </div>
-        )}
 
-        <label className="block">
-          <span className="label">{t("Precio de venta (€)")}</span>
-          <input
-            aria-label={t("Precio de venta (€)")}
-            className={`input text-lg ${pvpOk ? "" : "border-red-500"}`}
-            inputMode="decimal"
-            placeholder={t("Opcional")}
-            value={pvp}
-            onChange={(e) => setTypedPvp(e.target.value)}
-          />
-          {!pvpOk && <span role="alert" className="mt-1 block text-base font-semibold text-red-700">{t("Escribe un precio válido, por ejemplo 3,50, o déjalo vacío.")}</span>}
-          {bohao && (bohao.pvp != null || bohao.cost != null) && (
-            <span className="mt-1 block text-base font-semibold text-blue-700">
-              {t("Ahora en Bohao")}: {bohao.pvp != null && <>{t("PVP")} {bohao.pvp > 0 ? formatEur(bohao.pvp) : t("Sin precio")}</>}
-              {bohao.pvp != null && bohao.cost != null && " · "}
-              {bohao.cost != null && <>{t("Coste")} {formatEur(bohao.cost)}</>}
-            </span>
+        <div className="text-lg">
+          {showPvpInput ? (
+            <div className="space-y-2 py-3">
+              <label className="flex items-center justify-between gap-3">
+                <span className="font-semibold text-slate-900">{t("Precio de venta (€)")}</span>
+                <input
+                  aria-label={t("Precio de venta (€)")}
+                  className={`input max-w-32 text-right text-xl font-bold ${pvpOk ? "" : "border-red-600"}`}
+                  inputMode="decimal"
+                  autoFocus
+                  value={pvp}
+                  onFocus={(e) => e.target.select()}
+                  onChange={(e) => setTypedPvp(e.target.value)}
+                />
+              </label>
+              {!pvpOk && <p role="alert" className="text-base font-semibold text-red-700">{t("Escribe un precio válido, por ejemplo 3,50, o déjalo vacío.")}</p>}
+              <p className="text-base text-slate-600">
+                {t("Precio de compra")}: {formatEur(unitPrice(line, pricing))}
+                {line.discount ? ` · ${t("Dto %")}: ${line.discount}` : ""}
+              </p>
+              {enBohao}
+            </div>
+          ) : (
+            <button type="button" className="flex min-h-12 w-full flex-wrap items-center justify-center gap-x-3 text-center" onClick={() => setEditPvp(true)}>
+              <span className="text-slate-600">
+                {pvpParsed.ok && pvpParsed.value != null ? (
+                  <>
+                    {t("Se vende a")} <b className="whitespace-nowrap">{formatEur(pvpParsed.value)}</b>
+                  </>
+                ) : (
+                  t("Sin precio de venta")
+                )}
+              </span>
+              <span className="shrink-0 font-semibold text-blue-700">{pvp === "" ? t("Poner") : t("Cambiar")}</span>
+            </button>
           )}
-          {pvpOk && last != null && <span className="mt-1 block text-sm text-slate-600">{t("Último precio de venta")}: {formatEur(last)}</span>}
-        </label>
-
-        <div className="flex gap-2">
-          <button type="button" className="btn-secondary flex-1" onClick={onClose}>
-            {t("Cancelar")}
-          </button>
-          <button type="submit" className="btn-primary flex-[2] py-4 text-lg" disabled={!(valid || result.kind === "barcode" || pvpCode) || !pvpOk}>
-            <Icon name="check" /> {t("Aceptar")}
-          </button>
+          {/* Si el precio que se enseña no es el de la caja, se dice */}
+          {!showPvpInput && !soloDeBohao && enBohao && <div className="text-center">{enBohao}</div>}
         </div>
-        {line.checkedAt ? (
-          <button type="button" className="min-h-11 w-full text-base font-semibold text-slate-700 underline" onClick={onUncheck}>
-            {t("Quitar la marca de comprobado")}
+
+        {counting ? (
+          <>
+            <button type="submit" className="btn-primary min-h-18 w-full text-2xl" disabled={!(total != null || result.kind === "barcode") || !pvpOk}>
+              {result.kind === "barcode" || pvpCode ? t("Buscar") : total == null || (checked && result.kind === "ok" && result.delta === 0) ? t("Aceptar") : `${total === 1 ? t("Ha llegado") : t("Han llegado")} ${formatQty(total)}`}
+            </button>
+            {!checked && (
+              <button type="button" className="btn-text disabled:opacity-50" disabled={!pvpOk} onClick={() => void confirmar(0)}>
+                {t("No ha llegado nada")}
+              </button>
+            )}
+          </>
+        ) : (
+          <>
+            <button type="submit" className="btn-primary min-h-18 w-full text-2xl" disabled={!pvpOk}>
+              {t("Sí")}
+            </button>
+            <button type="button" className="btn-secondary min-h-18 w-full text-2xl" onClick={() => setCounting(true)}>
+              {t("No")}
+            </button>
+          </>
+        )}
+        {checked && (
+          <div className="!mt-2">
+            <button
+              type="button"
+              className="btn-text"
+              onClick={() => {
+                const next = adding ? "total" : "add";
+                setMode(next);
+                refill(next);
+                setNotice(null);
+              }}
+            >
+              {adding ? t("Corregir el total") : t("Ha llegado otra caja")}
+            </button>
+            {!adding && (
+              <button type="button" className="btn-text" onClick={onUncheck}>
+                {t("Dejarlo sin comprobar")}
+              </button>
+            )}
+          </div>
+        )}
+        {viaCode && !notice?.missing && (
+          <button type="button" className="btn-text !mt-2" onClick={onWrongCode}>
+            {t("No es este producto")}
           </button>
-        ) : null}
+        )}
       </form>
     </div>
   );
