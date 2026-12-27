@@ -132,6 +132,26 @@ describe("envío del albarán al terminar", () => {
     await reintentarEnvio(nuevo(), ls);
     expect(albaranes).toHaveBeenCalledTimes(1);
   });
+  it("espera a que lo contado esté subido: el agente lee la cantidad de la base de datos compartida", async () => {
+    const l = linea("8435216529809");
+    await db.counts.put({ id: "c1", lineId: l.id, kind: "sumar", qty: 6, at: 1, by: null, dirty: 1 });
+    await sincronizarConBohao(nuevo(), [l]);
+    expect(albaranes).not.toHaveBeenCalled();
+    await db.counts.update("c1", { dirty: 0 });
+    await sincronizarConBohao(nuevo(), [l]);
+    expect(albaranes).toHaveBeenCalledTimes(1);
+  });
+  it("caja a caja: con 2 de 6 aún comprobando no se da por terminado; al terminar sí", async () => {
+    const l = { ...linea("8435216529809"), received: 2 };
+    await sincronizarConBohao(nuevo(), [l], undefined, false, true);
+    expect(albaranes).not.toHaveBeenCalled();
+    await sincronizarConBohao(nuevo(), [l]);
+    expect(albaranes).toHaveBeenCalledTimes(1);
+  });
+  it("si ha llegado todo, se envía sin esperar a «Terminar de comprobar»", async () => {
+    await sincronizarConBohao(nuevo(), [linea("8435216529809")], undefined, false, true);
+    expect(albaranes).toHaveBeenCalledTimes(1);
+  });
   it("ya hecho no se repite ni con «Reintentar»: el stock se sumaría dos veces", async () => {
     ultimo.mockResolvedValue({ status: "hecho", options: { auto: true } });
     await reintentarEnvio(nuevo(), [linea("8435216529809")]);

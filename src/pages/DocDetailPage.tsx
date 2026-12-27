@@ -1,24 +1,28 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useLiveQuery } from "dexie-react-hooks";
 import Scanner from "../components/Scanner";
+import KeyboardScan from "../components/KeyboardScan";
 import CheckSheet from "../components/CheckSheet";
+import MissingCode from "../components/MissingCode";
 import BohaoEstado from "../components/BohaoEstado";
 import LinesEditor, { fromEditable, toEditable, type EditableLine } from "../components/LinesEditor";
 import MoreOptions from "../components/MoreOptions";
 import PricingControls from "../components/PricingControls";
-import { catalogProduct, checkLine, db, deleteDocument, updateDocument, updatePricing, type DocLine } from "../lib/db";
+import { addCount, catalogProduct, countsPending, db, deleteDocument, uncheckLine, updateDocument, updatePricing, type DocLine } from "../lib/db";
 import { altaSiProcede, enviarCambiosDePrecio, enviarPvpDeLinea } from "../lib/bohaoAlta";
 import { sincronizarConBohao } from "../lib/bohaoAuto";
 import type { CatalogProduct } from "../lib/catalog";
-import { barcodeKey } from "../lib/ean";
+import { findScannedLine, forgetBoxCode, loadBoxCodes, rememberBoxCode } from "../lib/boxCodes";
 import { formatEur, formatQty } from "../lib/num";
 import { docTotal, docTotalWithTax, hasLineTaxes, lineAmount, pricingOf, showsIva, unitPrice } from "../lib/pricing";
 import { t } from "../lib/i18n";
 import Icon from "../components/Icon";
+import { CheaperInDoc } from "../components/Cheaper";
 import { exportDocToExcel } from "../lib/export";
 import { originalFileUrl } from "../lib/sync";
 import { setWorkerName, useWorkerName } from "../lib/worker";
+import { useHoldReload } from "../lib/appReload";
 
 export default function DocDetailPage() {
   const { id = "" } = useParams();
@@ -32,25 +36,42 @@ export default function DocDetailPage() {
     return new Map(claves.flatMap((k, i) => (prods[i] ? [[k, prods[i]!] as const] : [])));
   }, [lines]) ?? new Map<string, CatalogProduct>();
   const hasLocalFile = useLiveQuery(async () => !!(await db.files.get(id)), [id]);
+  const boxCodes = useLiveQuery(loadBoxCodes, []);
   const worker = useWorkerName();
   const [nameDraft, setNameDraft] = useState("");
   const [params] = useSearchParams();
   const [checking, setChecking] = useState(params.get("comprobar") === "1");
   const [open, setOpen] = useState<DocLine | null>(null);
+  /** Aviso para la ventana de cantidad que se acaba de abrir */
+  const [sheetNotice, setSheetNotice] = useState("");
+  /** Código recordado («Es este producto») con el que se ha abierto la ventana; "" = se abrió con su propio código */
+  const [viaCode, setViaCode] = useState("");
+  /** Código escaneado que no está en el albarán */
+  const [missing, setMissing] = useState<{ code: string; picking: boolean } | null>(null);
   const [flash, setFlash] = useState<{ ok: boolean; text: string } | null>(null);
   const [editing, setEditing] = useState<{ meta: { supplier: string; number: string; date: string }; lines: EditableLine[] } | null>(null);
   const [saving, setSaving] = useState(false);
   const [typed, setTyped] = useState("");
   const [error, setError] = useState("");
   const [showPricing, setShowPricing] = useState(false);
-  const [filter, setFilter] = useState<"all" | "todo" | "diff">("all");
+  const [filter, setFilter] = useState<"all" | "todo" | "diff">(params.get("filtro") === "diferencias" ? "diff" : "all");
+
+  useHoldReload("albaran", !!editing || !!open);
 
   // Envío automático a Bohao: alta de productos nuevos y, al terminar de comprobar, el albarán completo
   // (el catálogo puede terminar de bajar con el albarán ya abierto: entonces se vuelve a mirar)
   const hayCatalogo = useLiveQuery(async () => !!(await db.meta.get("catalog")), []);
+  // Lo contado aquí y aún sin subir: el agente lee el total de la base de datos compartida, así que se espera a que suba
+  const porSubir = useLiveQuery(async () => countsPending((lines ?? []).map((l) => l.id)), [lines]);
   useEffect(() => {
-    if (doc && lines) void sincronizarConBohao(doc, lines);
-  }, [doc, lines, hayCatalogo]);
+    if (doc && lines && porSubir === false) void sincronizarConBohao(doc, lines, undefined, false, checking);
+  }, [doc, lines, hayCatalogo, porSubir, checking]);
+  // Al salir de la pantalla se da por terminado de comprobar
+  const alSalir = useRef<() => void>(() => {});
+  alSalir.current = () => {
+    if (doc && lines && checking) void sincronizarConBohao(doc, lines);
+  };
+  useEffect(() => () => alSalir.current(), []);
 
   /** Ejecuta una acción y, si falla, lo muestra en pantalla en vez de no hacer nada. */
   async function attempt(action: () => Promise<void>) {
@@ -63,34 +84,87 @@ export default function DocDetailPage() {
     }
   }
 
-  if (doc === undefined || lines === undefined) return <div className="card text-slate-600">…</div>;
+  if (doc === undefined || lines === undefined || boxCodes === undefined) return <div className="card text-slate-600">…</div>;
   if (!doc) return <div className="card">—</div>;
 
-  function onScan(code: string) {
-    const key = barcodeKey(code);
-    const ref = code.trim().toLowerCase();
-    const matches = (l: DocLine) => (key !== "" && l.key === key) || (ref !== "" && l.ref.trim().toLowerCase() === ref);
-    // La primera línea con ese código (o referencia) que aún no esté comprobada
-    const line = lines!.find((l) => matches(l) && !l.checkedAt) ?? lines!.find(matches);
-    if (!line) {
-      navigator.vibrate?.([80, 60, 80]);
-      setFlash({ ok: false, text: `${code} · ${t("No está en este albarán")}` });
-      return;
-    }
+  const findLine = (code: string) => findScannedLine(code, lines, doc.supplier, boxCodes);
+
+  /** Abre la ventana de cantidad. `via` = código recordado con el que se ha llegado (para poder corregirlo) */
+  function openLine(line: DocLine, via = "", notice = "") {
     setFlash(null);
+    setMissing(null);
+    setSheetNotice(notice);
+    setViaCode(via);
     setOpen(line);
   }
 
-  async function confirmLine(line: DocLine, received: number, salePrice: number | null) {
+  function onScan(code: string) {
+    const found = findLine(code);
+    if (!found) {
+      navigator.vibrate?.([80, 60, 80]);
+      setFlash(null);
+      setMissing({ code, picking: false });
+      return;
+    }
+    openLine(found.line, found.remembered ? code : "");
+  }
+
+  /** «Es este producto»: se recuerda el código y se sigue contando con normalidad */
+  async function rememberAs(code: string, line: DocLine) {
     await attempt(async () => {
-      await checkLine(line.id, received, worker, salePrice);
+      await rememberBoxCode(code, line, doc!.supplier);
+      openLine(line, code);
+    });
+  }
+
+  /** «No es este producto»: se olvida y se vuelve a preguntar cuál es */
+  async function correctCode(code: string) {
+    await attempt(async () => {
+      await forgetBoxCode(code);
+      setOpen(null);
+      setMissing({ code, picking: true });
+    });
+  }
+
+  /** Con la ventana de cantidad abierta llega un código (la pistola escribió en la casilla) */
+  function onScanInSheet(current: DocLine, code: string): "opened" | "same" | "missing" {
+    const found = findLine(code);
+    if (!found) {
+      navigator.vibrate?.([80, 60, 80]);
+      return "missing";
+    }
+    const { line } = found;
+    const via = found.remembered ? code : "";
+    // Mismo producto: si tiene varias líneas, se sigue en la que está abierta
+    if (line.id === current.id || (line.key !== "" && line.key === current.key)) {
+      setViaCode(via);
+      return "same";
+    }
+    // Otro producto: lo escrito para el anterior NO se guarda (no se sabe si era una cantidad de verdad)
+    const name = `«${current.description || current.ean}»`;
+    openLine(
+      line,
+      via,
+      current.checkedAt
+        ? `${t("Lo escrito para")} ${name} ${t("no se ha guardado")} (${t("se queda en")} ${formatQty(current.received)}). ${t("Ahora estás en este producto.")}`
+        : `${name} ${t("sigue sin comprobar.")} ${t("Ahora estás en este producto.")}`,
+    );
+    return "opened";
+  }
+
+  async function confirmLine(line: DocLine, salePrice: number | null, delta: number) {
+    await attempt(async () => {
+      // Se guarda lo que ha contado esta persona (+24); si otro móvil cuenta a la vez, se suman
+      const received = await addCount(line.id, delta, worker, salePrice);
       if (doc) void altaSiProcede(doc, line, salePrice);
       if (doc) void enviarPvpDeLinea(doc, line, salePrice);
       setOpen(null);
       const d = line.qty == null ? 0 : received - line.qty;
+      // Si ya se llevaba algo, se enseña la suma: «+24 → 48 uds»
+      const sum = line.checkedAt && delta !== received ? `${delta < 0 ? "−" : "+"}${formatQty(Math.abs(delta))} → ` : "";
       setFlash({
         ok: d === 0,
-        text: `${line.description} · ${formatQty(received)} ${t("uds")}${d === 0 ? "" : ` · ${d < 0 ? t("Faltan") : t("Sobran")} ${formatQty(Math.abs(d))}`}`,
+        text: `${line.description} · ${sum}${formatQty(received)} ${t("uds")}${d === 0 ? "" : ` · ${d < 0 ? t("Faltan") : t("Sobran")} ${formatQty(Math.abs(d))}`}`,
       });
     });
   }
@@ -234,6 +308,9 @@ export default function DocDetailPage() {
         </div>
       </div>
 
+      {/* Un solo aviso, y no mientras se comprueba la mercancía (para no estorbar el 对货) */}
+      {!checking && <CheaperInDoc docId={doc.id} />}
+
       {!checking &&
         (showPricing ? (
           <div className="space-y-2">
@@ -285,8 +362,9 @@ export default function DocDetailPage() {
         <div className="card space-y-3">
           {done === 0 && <p className="rounded-2xl bg-blue-50 p-3 text-center text-lg font-bold text-blue-900">{t("Ahora coge cada producto de la caja y escanéalo")}</p>}
           <p className="text-center text-sm text-slate-600">{t("Escanea un producto o toca una línea")}</p>
+          {!open && <KeyboardScan onCode={onScan} />}
           <div className="overflow-hidden rounded-2xl">
-            <Scanner onCode={onScan} paused={!!open} />
+            <Scanner onCode={onScan} paused={!!open || !!missing?.picking} />
           </div>
           <form
             className="flex gap-2"
@@ -302,8 +380,18 @@ export default function DocDetailPage() {
               <Icon name="search" />
             </button>
           </form>
+          {missing && (
+            <MissingCode
+              key={missing.code}
+              code={missing.code}
+              lines={lines}
+              picking={missing.picking}
+              onPicking={(picking) => setMissing({ code: missing.code, picking })}
+              onPick={(line) => void rememberAs(missing.code, line)}
+            />
+          )}
           {flash && (
-            <p className={`flex items-center justify-center gap-2 rounded-2xl p-3 text-center font-semibold ${flash.ok ? "bg-emerald-50 text-emerald-800" : flash.text.includes(t("No está en este albarán")) ? "bg-red-50 text-red-700" : "bg-amber-50 text-amber-900"}`}>
+            <p className={`flex items-center justify-center gap-2 rounded-2xl p-3 text-center font-semibold ${flash.ok ? "bg-emerald-50 text-emerald-800" : "bg-amber-50 text-amber-900"}`}>
               <Icon name={flash.ok ? "check" : "alert"} /> {flash.text}
             </p>
           )}
@@ -332,7 +420,7 @@ export default function DocDetailPage() {
         </MoreOptions>
       )}
 
-      {lines.length > 8 && (
+      {(lines.length > 8 || filter !== "all") && (
         <div className="flex gap-2" role="group" aria-label={t("líneas")}>
           {([["all", "Todas"], ["todo", "Pendientes"], ["diff", "Con diferencias"]] as const).map(([k, label]) => (
             <button
@@ -361,7 +449,7 @@ export default function DocDetailPage() {
               <button
                 type="button"
                 className={`card relative block w-full overflow-hidden p-3 pl-4 text-left transition active:scale-[0.99] ${state === "ok" ? "bg-emerald-50/40" : state === "diff" ? "bg-amber-50/50" : ""}`}
-                onClick={() => setOpen(l)}
+                onClick={() => openLine(l)}
               >
                 <span
                   className={`absolute inset-y-0 left-0 w-1 ${state === "ok" ? "bg-emerald-500" : state === "diff" ? "bg-amber-400" : "bg-transparent"}`}
@@ -443,10 +531,20 @@ export default function DocDetailPage() {
           pricing={pricing}
           bohao={bohaoPorClave.get(open.key) ?? null}
           onClose={() => setOpen(null)}
-          onConfirm={(n, pvp) => confirmLine(open, n, pvp)}
+          onConfirm={(_total, pvp, delta) => confirmLine(open, pvp, delta)}
+          onScanned={(code) => onScanInSheet(open, code)}
+          notice={sheetNotice}
+          viaCode={viaCode}
+          onRemember={(code) =>
+            attempt(async () => {
+              await rememberBoxCode(code, open, doc.supplier);
+              setViaCode(code);
+            })
+          }
+          onWrongCode={() => void correctCode(viaCode)}
           onUncheck={() =>
             attempt(async () => {
-              await checkLine(open.id, null);
+              await uncheckLine(open.id, worker);
               setOpen(null);
             })
           }

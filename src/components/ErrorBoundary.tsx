@@ -10,7 +10,7 @@ interface State {
   error: Error | null;
 }
 
-export default class ErrorBoundary extends Component<{ children: ReactNode }, State> {
+export default class ErrorBoundary extends Component<{ children: ReactNode; screen: string }, State> {
   state: State = { error: null };
 
   static getDerivedStateFromError(error: Error): State {
@@ -19,6 +19,11 @@ export default class ErrorBoundary extends Component<{ children: ReactNode }, St
 
   componentDidCatch(error: Error) {
     console.error(error);
+  }
+
+  // Al ir a otra pantalla se vuelve a intentar: el fallo de una no debe tapar las demás
+  componentDidUpdate(prev: { screen: string }) {
+    if (this.state.error && prev.screen !== this.props.screen) this.setState({ error: null });
   }
 
   render() {

@@ -149,3 +149,30 @@ describe("mapeo de columnas", () => {
     });
   });
 });
+
+describe("títulos de mayoristas chinos", () => {
+  const read = (titles: string, row: string) => {
+    const matrix = [titles.split("|"), row.split("|")];
+    const [l] = applyMapping(matrix, guessMapping({ name: "Hoja", matrix })).lines;
+    return { ean: l.ean, ref: l.ref, name: l.description, qty: l.qty, price: l.price };
+  };
+  const cup = { ean: "8412345678905", ref: "", name: "杯子", qty: 48, price: 1.5 };
+
+  it("el precio de venta al público no se toma como el de compra, esté donde esté", () => {
+    expect(read("条码|品名|零售价格|数量|单价|金额", "8412345678905|杯子|3|48|1.5|72")).toEqual(cup);
+    expect(read("条码|品名|数量|零售价|进货价", "8412345678905|杯子|48|3|1.5")).toEqual(cup);
+    expect(read("EAN|Descripción|Cantidad|Precio venta|Precio", "8412345678905|杯子|48|3|1.5")).toEqual(cup);
+    expect(read("EAN|Descripción|Cantidad|Precio PVP recomendado|Precio compra", "8412345678905|杯子|48|3|1.5")).toEqual(cup);
+  });
+  it("si es el único precio, sí se usa", () => {
+    expect(read("条码|品名|数量|售价", "8412345678905|杯子|48|1.5")).toEqual(cup);
+    expect(read("EAN|Descripción|Cantidad|Precio de venta", "8412345678905|杯子|48|1.5")).toEqual(cup);
+  });
+  it("«商品编码» con códigos de barras es el código, no el nombre", () => {
+    expect(read("商品编码|商品名称|数量|单价|金额", "8412345678905|杯子|48|1.5|72")).toEqual(cup);
+  });
+  it("«件数» (cajas) no gana a «数量», pero vale si está sola", () => {
+    expect(read("条码|品名|件数|数量|单价", "8412345678905|杯子|2|48|1.5")).toEqual(cup);
+    expect(read("条码|品名|件数|单价|金额", "8412345678905|杯子|48|1.5|72")).toEqual(cup);
+  });
+});

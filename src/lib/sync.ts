@@ -4,11 +4,14 @@
  * - La app siempre lee y escribe en el móvil, así funciona sin cobertura.
  * - Lo modificado aquí queda marcado (dirty) y se sube en cuanto hay conexión.
  * - Se bajan los cambios de los demás móviles cada poco tiempo.
- * - Si dos móviles cambian lo mismo, gana el último en subirlo.
+ * - Si dos móviles cambian lo mismo, gana el último en subirlo. Excepto lo contado en 对货:
+ *   cada cantidad es una fila de la lista de sumas (counts.ts) y los móviles suman entre sí.
  */
 import { useSyncExternalStore } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { db, getMeta, onLocalChange, type CatalogMeta, type DeliveryDoc, type DocLine, type SavedMapping } from "./db";
+import { db, getMeta, onLocalChange, recomputeFromCounts, touched, type CatalogMeta, type DeliveryDoc, type DocLine, type SavedMapping } from "./db";
+import type { CountEvent } from "./counts";
+import { BOX_PREFIX, type BoxCode } from "./boxCodes";
 import { getClient, getUserId, isReady, subscribeCloud } from "./cloud";
 import type { CatalogProduct } from "./catalog";
 import { syncCommonSuppliers } from "./commonSuppliers";
@@ -16,6 +19,8 @@ import { addMissingSuppliers } from "./suppliers";
 
 const BATCH = 500;
 const PAGE = 1000;
+/** Los borrados llevan los identificadores en la dirección web, que no puede ser muy larga: van de pocos en pocos */
+const DELETE_BATCH = 100;
 /** Margen al pedir cambios: transacciones que terminaron tarde con una hora anterior */
 const OVERLAP_MS = 2 * 60 * 1000;
 
@@ -57,23 +62,40 @@ type RemoteLine = {
   precio_venta?: number | null;
   iva?: number | null;
   recargo?: number | null;
+  /** true = lo comprobado lo calcula el servidor con la lista de sumas (columna nueva: puede no existir) */
+  con_lista?: boolean;
   deleted: boolean;
   updated_at?: string;
 };
 
+/** Una fila de la lista de sumas de 对货 (tabla `recuentos`, ver counts.ts) */
+type RemoteCount = {
+  id: string;
+  line_id: string;
+  tipo: "sumar" | "quitar";
+  cantidad: number;
+  en: number;
+  por: string | null;
+  updated_at?: string;
+};
+
+export const countToRemote = (c: CountEvent): RemoteCount => ({ id: c.id, line_id: c.lineId, tipo: c.kind, cantidad: c.qty, en: c.at, por: c.by ?? null });
+export const countFromRemote = (r: RemoteCount): CountEvent => ({ id: r.id, lineId: r.line_id, kind: r.tipo === "quitar" ? "quitar" : "sumar", qty: Number(r.cantidad), at: Number(r.en), by: r.por ?? null, dirty: 0 });
+
 /** Ajustes de precios de cada albarán: van en la tabla `meta` (clave `docopts:<id>`), que ya existe
  *  en todas las tiendas, así que no hace falta cambiar la base de datos. */
-const OPTS_PREFIX = "docopts:";
-type DocOpts = Pick<DeliveryDoc, "pricesWithIva" | "ivaRate" | "discountOff"> & { bohaoId?: number | null };
+const OPTS_PREFIX = "docopts:"; // también si se quitó el aviso «No llegó todo» (shortagesSeenAt)
+type DocOpts = Pick<DeliveryDoc, "pricesWithIva" | "ivaRate" | "discountOff" | "shortagesSeenAt"> & { bohaoId?: number | null };
 export const docOptsOf = (d: DeliveryDoc): Required<DocOpts> => ({
   bohaoId: d.bohaoId ?? null,
   pricesWithIva: !!d.pricesWithIva,
   ivaRate: d.ivaRate ?? 21,
   discountOff: !!d.discountOff,
+  shortagesSeenAt: d.shortagesSeenAt ?? null,
 });
 const optsFromRemote = (v: unknown): DocOpts => {
   const o = (v ?? {}) as Partial<DocOpts>;
-  return { bohaoId: typeof o.bohaoId === "number" ? o.bohaoId : null, pricesWithIva: !!o.pricesWithIva, ivaRate: typeof o.ivaRate === "number" ? o.ivaRate : 21, discountOff: !!o.discountOff };
+  return { bohaoId: typeof o.bohaoId === "number" ? o.bohaoId : null, pricesWithIva: !!o.pricesWithIva, ivaRate: typeof o.ivaRate === "number" ? o.ivaRate : 21, discountOff: !!o.discountOff, shortagesSeenAt: typeof o.shortagesSeenAt === "number" ? o.shortagesSeenAt : null };
 };
 
 const num = (v: unknown): number | null => (v == null ? null : Number(v));
@@ -164,6 +186,7 @@ export const lineFromRemote = (r: RemoteLine): DocLine => ({
   received: Number(r.received ?? 0),
   checkedAt: r.checked_at == null ? null : Number(r.checked_at),
   checkedBy: r.checked_by ?? null,
+  ...(r.con_lista ? { fromList: true } : {}),
   dirty: 0,
 });
 
@@ -219,13 +242,13 @@ async function clearDirty(table: typeof db.docs | typeof db.lines, sent: { id: s
   });
 }
 
-async function push(sb: SupabaseClient) {
+async function pushDocsAndLines(sb: SupabaseClient) {
   // Borrados
   const tombs = await db.tombstones.toArray();
   for (const table of ["docs", "lines"] as const) {
     const ids = tombs.filter((t) => t.table === table).map((t) => t.id);
-    for (let i = 0; i < ids.length; i += BATCH) {
-      const chunk = ids.slice(i, i + BATCH);
+    for (let i = 0; i < ids.length; i += DELETE_BATCH) {
+      const chunk = ids.slice(i, i + DELETE_BATCH);
       check(await sb.from(table).update({ deleted: true }).in("id", chunk));
       await db.tombstones.bulkDelete(chunk);
     }
@@ -240,6 +263,10 @@ async function push(sb: SupabaseClient) {
     await clearDirty(db.docs, chunk);
   }
 
+  await pushLines(sb);
+}
+
+async function pushLines(sb: SupabaseClient) {
   const lines = await db.lines.where("dirty").equals(1).toArray();
   for (let i = 0; i < lines.length; i += BATCH) {
     const chunk = lines.slice(i, i + BATCH);
@@ -251,9 +278,49 @@ async function push(sb: SupabaseClient) {
     if (withoutCheck.length) await upsertLines(sb, withoutCheck);
     await clearDirty(db.lines, chunk);
   }
+}
 
-  await pushFiles(sb);
+/** ¿Existe la tabla de la lista de sumas en el servidor? Se desactiva sola si el servidor responde que no. */
+let countsTable = true;
+const missingCountsTable = (msg: string) => /recuentos/i.test(msg) && /(does not exist|not find|schema cache|no existe)/i.test(msg);
+
+/**
+ * Sube la lista de sumas de 对货 (después de las líneas). Cada fila tiene su identificador: si se
+ * reintenta tras un corte, el servidor la ignora (no suma dos veces).
+ * Si el servidor todavía no tiene la tabla (migración sin aplicar), la app funciona como antes:
+ * el total de cada línea se sube como siempre y la lista de este móvil se descarta.
+ */
+async function pushCounts(sb: SupabaseClient) {
+  const pending = await db.counts.where("dirty").equals(1).toArray();
+  if (pending.length === 0) return;
+  if (countsTable) {
+    for (let i = 0; i < pending.length; i += BATCH) {
+      const chunk = pending.slice(i, i + BATCH);
+      const res = await sb.from("recuentos").upsert(chunk.map(countToRemote), { onConflict: "id", ignoreDuplicates: true });
+      if (res.error && missingCountsTable(res.error.message)) {
+        countsTable = false;
+        break;
+      }
+      check(res);
+      await db.counts.bulkUpdate(chunk.map((c) => ({ key: c.id, changes: { dirty: 0 } })));
+    }
+    if (countsTable) return;
+  }
+  // Sin tabla: se sube el total de cada línea (como antes) y se olvida la lista de este móvil
+  const lineIds = [...new Set(pending.map((c) => c.lineId))];
+  await db.transaction("rw", db.lines, db.counts, async () => {
+    await db.counts.where("lineId").anyOf(lineIds).delete();
+    for (const id of lineIds) if (await db.lines.get(id)) await db.lines.update(id, { checkDirty: 1, ...touched() });
+  });
+  await pushLines(sb);
+}
+
+async function push(sb: SupabaseClient) {
+  await pushDocsAndLines(sb);
+  await pushCounts(sb);
+
   await pushMappings(sb);
+  await pushBoxCodes(sb);
 
   // Productos de la caja (importación de Bohao hecha en este móvil)
   const cat = await getMeta<CatalogMeta>("catalog");
@@ -278,6 +345,9 @@ async function push(sb: SupabaseClient) {
 
 export const FILES_BUCKET = "albaranes";
 
+/** Tamaño máximo que admite la nube. Un archivo mayor se queda en este dispositivo (el albarán sí se sube). */
+const MAX_FILE_BYTES = 20 * 1024 * 1024;
+
 /** Ruta en el bucket: <id de la tienda>/<id del albarán>/<nombre del archivo> */
 export function filePathFor(shopId: string, docId: string, name: string): string {
   const clean = name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^\w.-]+/g, "_").replace(/^_+|_+$/g, "") || "albaran";
@@ -287,18 +357,26 @@ export function filePathFor(shopId: string, docId: string, name: string): string
 async function pushFiles(sb: SupabaseClient) {
   const shop = getUserId();
   if (!shop) return;
-  for (const f of await db.files.toArray()) {
+  let failed = "";
+  // De uno en uno, sin cargar todos los archivos en memoria a la vez
+  for (const docId of await db.files.toCollection().primaryKeys()) {
+    const f = await db.files.get(docId);
+    if (!f || f.blob.size > MAX_FILE_BYTES) continue;
     const doc = await db.docs.get(f.docId);
     if (!doc || doc.dirty) continue; // primero tiene que estar subido el albarán
     const path = filePathFor(shop, f.docId, f.name);
     const up = await sb.storage.from(FILES_BUCKET).upload(path, f.blob, { contentType: f.type, upsert: true });
-    if (up.error) throw new Error(up.error.message);
+    if (up.error) {
+      failed = up.error.message; // se sigue con los demás
+      continue;
+    }
     check(await sb.from("docs").update({ file_path: path }).eq("id", f.docId));
     await db.transaction("rw", db.docs, db.files, async () => {
       await db.docs.update(f.docId, { filePath: path });
       await db.files.delete(f.docId); // ya está en la nube: se libera espacio en el móvil
     });
   }
+  if (failed) throw new Error(failed);
 }
 
 /** Abre el archivo original: el del móvil si aún no se ha subido, o el de la nube. */
@@ -364,6 +442,45 @@ async function pullBohaoSuppliers(sb: SupabaseClient) {
 }
 
 // ---------------------------------------------------------------------------
+// Códigos recordados con «Es este producto» (tabla meta, «boxcode:<código>»; ver boxCodes.ts)
+
+async function pushBoxCodes(sb: SupabaseClient) {
+  const dirty = (await db.meta.where("key").startsWith(BOX_PREFIX).toArray()).filter((r) => (r.value as BoxCode).dirty);
+  for (let i = 0; i < dirty.length; i += BATCH) {
+    const chunk = dirty.slice(i, i + BATCH);
+    const rows = chunk.map((r) => {
+      const { dirty: _dirty, rev: _rev, ...value } = r.value as BoxCode;
+      void _dirty;
+      void _rev;
+      return { key: r.key, value };
+    });
+    check(await sb.from("meta").upsert(rows, { onConflict: "shop_id,key" }));
+    await db.transaction("rw", db.meta, async () => {
+      for (const r of chunk) {
+        const cur = (await db.meta.get(r.key))?.value as BoxCode | undefined;
+        // Solo si no ha vuelto a cambiar mientras se subía
+        if (cur && cur.rev === (r.value as BoxCode).rev) await db.meta.put({ key: r.key, value: { ...cur, dirty: 0 } });
+      }
+    });
+  }
+}
+
+async function pullBoxCodes(sb: SupabaseClient) {
+  const rows: { key: string; value: BoxCode }[] = [];
+  for (let from = 0; ; from += PAGE) {
+    const page = check(await sb.from("meta").select("key,value").like("key", `${BOX_PREFIX}%`).order("key", { ascending: true }).range(from, from + PAGE - 1)) as { key: string; value: BoxCode }[];
+    rows.push(...page);
+    if (page.length < PAGE) break;
+  }
+  if (rows.length === 0) return;
+  await db.transaction("rw", db.meta, async () => {
+    const local = await db.meta.bulkGet(rows.map((r) => r.key));
+    // Lo cambiado aquí y sin subir no se pisa: se subirá y ganará
+    await db.meta.bulkPut(rows.filter((_, i) => !(local[i]?.value as BoxCode | undefined)?.dirty).map((r) => ({ key: r.key, value: r.value })));
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Bajar
 
 async function fetchSince<T extends { updated_at?: string }>(sb: SupabaseClient, table: string, since: string | null): Promise<T[]> {
@@ -382,10 +499,20 @@ const maxUpdated = (rows: { updated_at?: string }[], prev: string | null) =>
   rows.reduce<string | null>((m, r) => (r.updated_at && (!m || r.updated_at > m) ? r.updated_at : m), prev);
 
 async function pull(sb: SupabaseClient) {
-  const marks = (await getMeta<{ docs: string | null; lines: string | null }>("pulledAt")) ?? { docs: null, lines: null };
+  const marks = (await getMeta<{ docs: string | null; lines: string | null; counts?: string | null }>("pulledAt")) ?? { docs: null, lines: null, counts: null };
 
   const remoteDocs = await fetchSince<RemoteDoc>(sb, "docs", marks.docs);
   const remoteLines = await fetchSince<RemoteLine>(sb, "lines", marks.lines);
+  // Lista de sumas de 对货 (si el servidor ya tiene la tabla)
+  let remoteCounts: RemoteCount[] = [];
+  if (countsTable) {
+    try {
+      remoteCounts = await fetchSince<RemoteCount>(sb, "recuentos", marks.counts ?? null);
+    } catch (e) {
+      if (!(e instanceof Error && missingCountsTable(e.message))) throw e;
+      countsTable = false;
+    }
+  }
 
   await db.transaction("rw", [db.docs, db.lines, db.tombstones], async () => {
     for (const r of remoteDocs) {
@@ -396,7 +523,7 @@ async function pull(sb: SupabaseClient) {
       }
       if (local?.dirty) continue; // lo de este móvil se subirá y ganará
       if (await db.tombstones.get(r.id)) continue;
-      await db.docs.put({ ...docFromRemote(r), ...(local ? { pricesWithIva: local.pricesWithIva, ivaRate: local.ivaRate, discountOff: local.discountOff, bohaoId: local.bohaoId } : {}) });
+      await db.docs.put({ ...docFromRemote(r), ...(local ? { pricesWithIva: local.pricesWithIva, ivaRate: local.ivaRate, discountOff: local.discountOff, bohaoId: local.bohaoId, shortagesSeenAt: local.shortagesSeenAt } : {}) });
     }
     for (const r of remoteLines) {
       const local = await db.lines.get(r.id);
@@ -427,15 +554,28 @@ async function pull(sb: SupabaseClient) {
         const local = await db.docs.get(r.key.slice(OPTS_PREFIX.length));
         if (!local || local.dirty) continue; // lo de este móvil se subirá y ganará
         const o = optsFromRemote(r.value);
-        if (o.pricesWithIva !== !!local.pricesWithIva || o.ivaRate !== (local.ivaRate ?? 21) || o.discountOff !== !!local.discountOff || (o.bohaoId ?? null) !== (local.bohaoId ?? null)) await db.docs.update(local.id, o);
+        if (o.pricesWithIva !== !!local.pricesWithIva || o.ivaRate !== (local.ivaRate ?? 21) || o.discountOff !== !!local.discountOff || (o.bohaoId ?? null) !== (local.bohaoId ?? null) || (o.shortagesSeenAt ?? null) !== (local.shortagesSeenAt ?? null)) await db.docs.update(local.id, o);
       }
     });
   }
-  await db.meta.put({ key: "pulledAt", value: { docs: maxUpdated(remoteDocs, marks.docs), lines: maxUpdated(remoteLines, marks.lines) } });
+  if (remoteCounts.length) {
+    await db.transaction("rw", db.counts, async () => {
+      // Las filas no cambian nunca: las que ya hay aquí se quedan como están
+      const have = new Set((await db.counts.bulkGet(remoteCounts.map((c) => c.id))).filter(Boolean).map((c) => c!.id));
+      await db.counts.bulkPut(remoteCounts.filter((c) => !have.has(c.id)).map(countFromRemote));
+    });
+  }
+  // Lo comprobado de cada línea sale de su lista de sumas (lo que trae la línea del servidor puede ir por detrás)
+  await recomputeFromCounts([...remoteLines.map((r) => r.id), ...remoteCounts.map((c) => c.line_id)]);
+  await db.meta.put({
+    key: "pulledAt",
+    value: { docs: maxUpdated(remoteDocs, marks.docs), lines: maxUpdated(remoteLines, marks.lines), counts: maxUpdated(remoteCounts, marks.counts ?? null) },
+  });
 
   await pullMappings(sb);
   await pullBohaoSuppliers(sb); // después de lo recordado, para no repetir los que ya están
   await syncCommonSuppliers(sb); // nombres de proveedor de las demás tiendas
+  await pullBoxCodes(sb);
 
   // Productos de la caja: si otro móvil (o el agente de Bohao) ha subido un catálogo más nuevo, bajarlo
   const metaRow = check(await sb.from("meta").select("value").eq("key", "catalog").maybeSingle()) as { value: Omit<CatalogMeta, "pushed"> } | null;
@@ -521,8 +661,8 @@ export async function ensureAccount(): Promise<boolean> {
     await db.meta.put({ key: "accountId", value: id });
     return false;
   }
-  await db.transaction("rw", [db.docs, db.lines, db.catalog, db.tombstones, db.meta, db.files, db.mappings], async () => {
-    await Promise.all([db.docs.clear(), db.lines.clear(), db.catalog.clear(), db.tombstones.clear(), db.meta.clear(), db.files.clear(), db.mappings.clear()]);
+  await db.transaction("rw", [db.docs, db.lines, db.catalog, db.tombstones, db.meta, db.files, db.mappings, db.counts], async () => {
+    await Promise.all([db.docs.clear(), db.lines.clear(), db.catalog.clear(), db.tombstones.clear(), db.meta.clear(), db.files.clear(), db.mappings.clear(), db.counts.clear()]);
     await db.meta.put({ key: "accountId", value: id });
   });
   return true;
@@ -556,6 +696,8 @@ export function syncNow(): Promise<void> {
         await ensureAccount();
         await push(sb);
         await pull(sb);
+        // Lo último: si un archivo no se puede subir, los albaranes ya han subido y bajado igual
+        await pushFiles(sb);
         setState({ status: "idle", lastSync: Date.now() });
       } catch (e) {
         console.error(e);
