@@ -4,6 +4,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { db, mergeDocuments, type DeliveryDoc } from "../lib/db";
 import { formatEur, friendlyDate } from "../lib/num";
 import { normalizeText } from "../lib/parse";
+import { docMatches } from "../lib/lookups";
 import { supplierKey } from "../lib/excelMapping";
 import { t } from "../lib/i18n";
 import Icon from "../components/Icon";
@@ -53,8 +54,7 @@ export default function DocsPage() {
 
   /** Dos del mismo proveedor y el mismo día: solo entonces hace falta el número para distinguirlos */
   const twin = (d: DeliveryDoc) => !!rawDocs?.some((x) => x.id !== d.id && x.date === d.date && supplierKey(x.supplier) === supplierKey(d.supplier));
-  const n = normalizeText(query);
-  const docHits = hits ? (docs ?? []).filter((d) => normalizeText(d.supplier).includes(n) || normalizeText(d.number).includes(n)) : [];
+  const docHits = hits ? (docs ?? []).filter((d) => docMatches(d, query)) : [];
 
   const section = (title: string, list: DeliveryDoc[] | undefined) =>
     !!list?.length && (

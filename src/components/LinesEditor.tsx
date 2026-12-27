@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { parseNumber, formatEur, round } from "../lib/num";
+import { parseDiscount, parseNumber, formatEur, round } from "../lib/num";
+import { totalAfterEdit } from "../lib/lineTotal";
 import { parseSalePrice } from "../lib/salePrice";
 import { docTotal, type Pricing } from "../lib/pricing";
 import { t } from "../lib/i18n";
@@ -66,12 +67,15 @@ export function emptyLine(): EditableLine {
 export function fromEditable(l: EditableLine) {
   const qty = parseNumber(l.qty);
   const price = parseNumber(l.price);
-  const discount = parseNumber(l.discount);
+  const discount = parseDiscount(l.discount);
   let total = parseNumber(l.total);
   if (total == null && qty != null && price != null) total = round(qty * price * (1 - (discount ?? 0) / 100));
   const sp = parseSalePrice(l.salePrice);
   return { id: l.id, ean: cleanBarcode(l.ean), ref: l.ref.trim(), description: l.description.trim(), qty, price, discount, total, salePrice: sp.ok ? sp.value : null, iva: l.iva ?? null, recargo: l.recargo ?? null };
 }
+
+/** Escrito algo que no es un número: se marca, porque al guardar se perdería */
+const notNumber = (s: string) => s.trim() !== "" && parseNumber(s) == null;
 
 interface Props {
   lines: EditableLine[];
@@ -86,7 +90,7 @@ export default function LinesEditor({ lines, onChange, pricing, summary }: Props
   const [showAll, setShowAll] = useState(false);
 
   const update = (i: number, patch: Partial<EditableLine>) =>
-    onChange(lines.map((l, j) => (j === i ? { ...l, ...patch, warnings: [], open: true } : l)));
+    onChange(lines.map((l, j) => (j === i ? { ...l, ...patch, total: totalAfterEdit(l, patch), warnings: [], open: true } : l)));
   const remove = (i: number) => onChange(lines.filter((_, j) => j !== i));
 
   const toReview = lines.filter((l) => l.warnings.length > 0).length;
@@ -153,10 +157,10 @@ export default function LinesEditor({ lines, onChange, pricing, summary }: Props
               <Field label={t("Referencia")} value={l.ref} onChange={(v) => update(i, { ref: v })} mono />
             </div>
             <div className="grid grid-cols-2 gap-2 pl-8 min-[420px]:grid-cols-4">
-              <Field label={t("Cantidad")} value={l.qty} onChange={(v) => update(i, { qty: v })} inputMode="decimal" />
-              <Field label={t("Precio")} value={l.price} onChange={(v) => update(i, { price: v })} inputMode="decimal" />
-              <Field label={t("Dto %")} value={l.discount} onChange={(v) => update(i, { discount: v })} inputMode="decimal" />
-              <Field label={t("Importe")} value={l.total} onChange={(v) => update(i, { total: v })} inputMode="decimal" />
+              <Field label={t("Cantidad")} value={l.qty} onChange={(v) => update(i, { qty: v })} inputMode="decimal" bad={notNumber(l.qty)} />
+              <Field label={t("Precio")} value={l.price} onChange={(v) => update(i, { price: v })} inputMode="decimal" bad={notNumber(l.price)} />
+              <Field label={t("Dto %")} value={l.discount} onChange={(v) => update(i, { discount: v })} inputMode="decimal" bad={l.discount.trim() !== "" && parseDiscount(l.discount) == null} />
+              <Field label={t("Importe")} value={l.total} onChange={(v) => update(i, { total: v })} inputMode="decimal" bad={notNumber(l.total)} />
             </div>
             <div className="grid grid-cols-2 gap-2 pl-8">
               <Field label={t("Precio de venta")} value={l.salePrice} onChange={(v) => update(i, { salePrice: v })} inputMode="decimal" placeholder={t("Opcional")} bad={!parseSalePrice(l.salePrice).ok} />

@@ -10,6 +10,7 @@ import DeviceBlocked from "./components/DeviceBlocked";
 import ConfirmHost from "./components/ConfirmDialog";
 import AdminOnly from "./components/AdminOnly";
 import LoginPage from "./pages/LoginPage";
+import AppLogo from "./components/AppLogo";
 
 const ScanPage = lazy(() => import("./pages/ScanPage"));
 const UploadPage = lazy(() => import("./pages/UploadPage"));
@@ -22,6 +23,7 @@ const MySuppliersPage = lazy(() => import("./pages/MySuppliersPage"));
 const SupplierPage = lazy(() => import("./pages/SupplierPage"));
 const AdminPage = lazy(() => import("./pages/AdminPage"));
 const PhotoPage = lazy(() => import("./pages/PhotoPage"));
+const CheaperPage = lazy(() => import("./pages/CheaperPage"));
 
 /** Al cambiar de pantalla se vuelve arriba (si no, el albarán se abría a mitad de la lista de la pantalla anterior). */
 function ScrollToTop() {
@@ -33,8 +35,15 @@ function ScrollToTop() {
 export default function App() {
   useLang(); // volver a pintar al cambiar de idioma
   const { session, device, loaded } = useCloud();
+  const { pathname } = useLocation();
   // Arranque: se mira si hay una sesión guardada (sin parpadear el inicio de sesión)
-  if (!loaded) return <div className="grid min-h-dvh place-items-center text-xl font-semibold text-slate-600">{t("Cargando…")}</div>;
+  if (!loaded)
+    return (
+      <div className="grid min-h-dvh place-content-center gap-4 text-center text-xl font-semibold text-slate-600">
+        <AppLogo />
+        {t("Cargando…")}
+      </div>
+    );
   // Lo primero es iniciar sesión: sin sesión no se puede usar ninguna otra pantalla
   if (!session) return <LoginPage />;
   if (session && device.status === "bloqueado")
@@ -47,7 +56,7 @@ export default function App() {
     <Layout>
       <ConfirmHost />
       <ScrollToTop />
-      <ErrorBoundary>
+      <ErrorBoundary screen={pathname}>
       <Suspense fallback={<div className="p-8 text-center text-slate-600">…</div>}>
         <Routes>
           <Route path="/" element={<HomePage />} />
@@ -60,6 +69,7 @@ export default function App() {
           <Route path="/mis-proveedores" element={<MySuppliersPage />} />
           <Route path="/proveedores" element={<AdminOnly><SuppliersPage /></AdminOnly>} />
           <Route path="/proveedores/:id" element={<AdminOnly><SupplierPage /></AdminOnly>} />
+          <Route path="/mas-barato" element={<CheaperPage />} />
           <Route path="/ajustes" element={<SettingsPage />} />
           <Route path="/admin" element={<AdminPage />} />
           <Route path="*" element={<HomePage />} />

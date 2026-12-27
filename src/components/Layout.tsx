@@ -10,6 +10,9 @@ const NAV: { to: string; label: string; icon: IconName }[] = [
   { to: "/ajustes", label: "Ajustes", icon: "settings" },
 ];
 
+/** Pantallas que se abren desde los botones del Inicio: su pestaña es «Inicio» */
+const FROM_HOME = ["/", "/subir", "/escanear", "/fotos"];
+
 const ROOTS = NAV.map((n) => n.to);
 
 /** Título de la cabecera según la pantalla */
@@ -26,6 +29,7 @@ function titleFor(pathname: string): string {
     ["/productos", "Productos de la tienda"],
     ["/proveedores", "Cómo se lee cada proveedor"],
     ["/admin", "Tiendas"],
+    ["/mas-barato", "Dónde es más barato"],
   ];
   const hit = map.find(([p]) => pathname.startsWith(p));
   return hit ? t(hit[1]) : "对货";
@@ -57,7 +61,7 @@ export default function Layout({ children }: { children: ReactNode }) {
       <nav className="fixed inset-x-0 bottom-0 z-20 bg-white pb-[env(safe-area-inset-bottom)]">
         <div className="mx-auto grid max-w-3xl grid-cols-3">
           {NAV.map((n) => {
-            const active = n.to === "/" ? ["/", "/subir", "/fotos", "/escanear"].includes(pathname) : pathname.startsWith(n.to);
+            const active = n.to === "/" ? FROM_HOME.includes(pathname) : pathname.startsWith(n.to);
             return (
               <Link
                 key={n.to}

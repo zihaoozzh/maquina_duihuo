@@ -7,12 +7,13 @@
  * 3. Sin IA (sin internet, desactivada o con error): la detección de siempre.
  */
 import { askAiExcel, sheetFromAiDocument, type AiDocument } from "./ai";
-import { applyMapping, guessMapping, headerFingerprint, supplierKey, toRows, type ExcelMapping, type Sheet } from "./excelMapping";
+import { applyMapping, guessMapping, headerFingerprint, metaFromColumns, supplierKey, toRows, type ExcelMapping, type Sheet } from "./excelMapping";
 import { findSavedDocChoice, findSavedMapping } from "./mappings";
 import { applySupplierMapping, type Supplier } from "./suppliers";
 import { findSharedFormats, type SharedFormat } from "./sharedFormats";
 import { parseDocument } from "./parse";
 import { checkTotals } from "./totals";
+import { localDate } from "./localDate";
 
 /** De dónde salen las columnas que se muestran: de la tienda, del catálogo común, de la IA o detectadas */
 export type MapSource = "recordado" | "comun" | "ia" | "auto";
@@ -39,7 +40,7 @@ export interface ExcelRead {
   shared?: SharedFormat;
 }
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => localDate();
 
 /** Cuánto se fía uno de unas columnas: 3 = cuadra con el total, 2 = no hay total, 1 = no cuadra, 0 = no sale nada */
 export function scoreMapping(matrix: string[][], mapping: ExcelMapping, footerTotals: number[]): number {
@@ -48,6 +49,18 @@ export function scoreMapping(matrix: string[][], mapping: ExcelMapping, footerTo
   const check = checkTotals(lines, footerTotals);
   if (!check) return 2;
   return check.kind === "mismatch" ? 1 : 3;
+}
+
+/**
+ * La fila de los títulos recordada puede no ser la de este archivo (una línea más o menos de dirección arriba): se usa
+ * la detectada aquí si con ella salen más productos. Si no, se comía los primeros o no encontraba ninguno.
+ */
+function fitHeader(sheets: Sheet[], mapping: ExcelMapping, guess: ExcelMapping): ExcelMapping {
+  if (guess.headerRow < 0 || mapping.headerRow === guess.headerRow || mapping.sheet !== guess.sheet) return mapping;
+  const matrix = (sheets.find((x) => x.name === mapping.sheet) ?? sheets[0]).matrix;
+  const here = { ...mapping, headerRow: guess.headerRow };
+  const count = (m: ExcelMapping) => applyMapping(matrix, { ...m, excluded: [] }).lines.length;
+  return count(here) > count(mapping) ? here : mapping;
 }
 
 /**
@@ -61,8 +74,9 @@ export async function prepareExcel(
   if (sheets.length === 0) throw new Error("No se ha encontrado ninguna línea de producto.");
   // La hoja con más líneas de producto
   const { s: sheet, doc } = sheets.map((s) => ({ s, doc: parseDocument(toRows(s.matrix)) })).sort((a, b) => b.doc.lines.length - a.doc.lines.length)[0];
-  const meta: ImportMeta = { supplier: doc.supplier, number: doc.number, date: doc.date || today() };
   const guess = guessMapping(sheet);
+  const fromCols = metaFromColumns(sheet.matrix, guess.headerRow, doc.supplier);
+  const meta: ImportMeta = { supplier: fromCols.supplier, number: doc.number || fromCols.number, date: doc.date || fromCols.date || today() };
   const base = { sheets, auto: guess, footerTotals: doc.footerTotals };
 
   const names = sheets.map((x) => x.name);
@@ -71,22 +85,22 @@ export async function prepareExcel(
   const ex = options.supplier?.excel;
   const chosen = ex && (Object.keys(ex.mapping.columns ?? {}).length > 0 || (ex.mapping.ivaMode ?? "auto") !== "auto") ? ex : undefined;
   if (options.supplier && chosen) {
-    const mapping = applySupplierMapping(chosen.mapping, guess, names);
+    const mapping = fitHeader(sheets, applySupplierMapping(chosen.mapping, guess, names), guess);
     return { ...base, mapping, source: "recordado", meta: { ...meta, supplier: options.supplier.name } };
   }
   // Proveedor elegido pero sin Excel guardado todavía: se detecta como siempre y se guarda con su nombre
   const withName = options.supplier ? { ...meta, supplier: options.supplier.name } : meta;
 
-  const saved = options.supplier ? undefined : await findSavedMapping(sheet.matrix, guess.headerRow, doc.supplier);
+  const saved = options.supplier ? undefined : await findSavedMapping(sheet.matrix, guess.headerRow, meta.supplier);
   if (saved) {
-    const mapping = applySupplierMapping(saved.mapping, guess, names);
+    const mapping = fitHeader(sheets, applySupplierMapping(saved.mapping, guess, names), guess);
     return { ...base, mapping, source: "recordado", meta: meta.supplier ? meta : { ...meta, supplier: saved.supplier } };
   }
 
   // Catálogo común: otra tienda ya importó este formato. Se usa el más confirmado que cuadre.
-  const shared = await (options.findShared ?? findSharedFormats)("excel", headerFingerprint(sheet.matrix, guess.headerRow), supplierKey(withName.supplier || doc.supplier));
+  const shared = await (options.findShared ?? findSharedFormats)("excel", headerFingerprint(sheet.matrix, guess.headerRow), supplierKey(withName.supplier || meta.supplier));
   for (const f of shared) {
-    const mapping = applySupplierMapping(f.mapping, guess, names);
+    const mapping = fitHeader(sheets, applySupplierMapping(f.mapping, guess, names), guess);
     const target = sheets.find((x) => x.name === mapping.sheet) ?? sheet;
     if (scoreMapping(target.matrix, mapping, doc.footerTotals) >= 2)
       return { ...base, mapping, source: "comun", shared: { ...f, mapping }, meta: withName.supplier ? withName : { ...withName, supplier: f.name } };

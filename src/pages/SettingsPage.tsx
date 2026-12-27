@@ -16,6 +16,7 @@ import { isAdmin } from "../lib/sharedFormats";
 import { deviceName } from "../lib/device";
 import { setTextSize, setVoice, useTextSize, useVoice, type TextSize } from "../lib/prefs";
 import { canSpeak, say } from "../lib/voice";
+import { syncStatusKey } from "../lib/syncStatus";
 
 declare const __VERSION_APP__: string; // vite.config.ts
 
@@ -53,6 +54,7 @@ export default function SettingsPage() {
   const lang = getLang();
   const size = useTextSize();
   const voice = useVoice();
+  const status = t(syncStatusKey(sync, pending ?? 0));
   return (
     <div className="space-y-4">
       <PageTitle>{t("Ajustes")}</PageTitle>
@@ -167,7 +169,7 @@ export default function SettingsPage() {
           <span className="block">
             {t("Sincronización")}:{" "}
             <b className={sync.status === "error" ? "text-red-700" : ""}>
-              {sync.status === "syncing" ? t("sincronizando…") : sync.status === "error" ? `${t("error")}: ${t(sync.error)}` : sync.lastSync ? new Date(sync.lastSync).toLocaleTimeString() : "—"}
+              {[status, sync.status === "error" && status !== t("Sin conexión") ? t(sync.error) : "", sync.lastSync ? new Date(sync.lastSync).toLocaleTimeString() : ""].filter(Boolean).join(" · ")}
             </b>
           </span>
           {(pending ?? 0) > 0 && (

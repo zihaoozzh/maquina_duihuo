@@ -14,8 +14,9 @@ import { t } from "../lib/i18n";
 /**
  * Envío automático a Bohao. En la pantalla del albarán solo sale una línea con cómo va; pide algo únicamente si
  * no se sabe qué proveedor es en la caja o si ha fallado. `full`: para «Más opciones», con el proveedor siempre a la vista.
+ * `waiting`: falta algo y puede venir otra caja; se manda al salir de la pantalla.
  */
-export default function BohaoEstado({ doc, lines, full }: { doc: DeliveryDoc; lines: DocLine[]; full?: boolean }) {
+export default function BohaoEstado({ doc, lines, full, waiting }: { doc: DeliveryDoc; lines: DocLine[]; full?: boolean; waiting?: boolean }) {
   const { session } = useCloud();
   const [job, setJob] = useState<BohaoJob | null>(null);
   const [list, setList] = useState<BohaoSupplier[]>([]);
@@ -107,7 +108,7 @@ export default function BohaoEstado({ doc, lines, full }: { doc: DeliveryDoc; li
           <span className="shrink-0 text-lg font-semibold text-blue-700">{current == null ? t("Elegir") : t("Cambiar")}</span>
         </button>
       )}
-      {!error && (job || listo) && <div className="text-center text-lg">{hecho ? `✓ ${t("Actualizado en Bohao")}` : t("Actualizando Bohao…")}</div>}
+      {!error && (job || listo) && <div className="text-center text-lg">{hecho ? `✓ ${t("Actualizado en Bohao")}` : waiting && !job ? t("Se mandará a Bohao al volver al inicio") : t("Actualizando Bohao…")}</div>}
       {full && !job && !esAlbaranNuevo(doc) && (
         <p>{t("Este albarán es anterior al envío automático: a Bohao solo van los productos que confirmes con precio de venta. El stock no se suma.")}</p>
       )}

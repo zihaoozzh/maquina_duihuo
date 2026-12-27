@@ -2,17 +2,20 @@ import { Link } from "react-router-dom";
 import { useLiveQuery } from "dexie-react-hooks";
 import { useEffect, useRef, type ReactNode } from "react";
 import { say } from "../lib/voice";
-import { catalogProduct, findLinesByCode } from "../lib/db";
+import { catalogProduct, db, findLinesByCode } from "../lib/db";
 import { formatDate, formatEur, formatQty } from "../lib/num";
 import { pricingOf, unitPrice, withVat, withoutVat } from "../lib/pricing";
 import { t } from "../lib/i18n";
 import CambiarPrecio from "./CambiarPrecio";
 import MoreOptions from "./MoreOptions";
+import { CheaperForCode } from "./Cheaper";
 
 /** Todo lo que se sabe de un código: producto de la caja + líneas de albaranes. `children`: botón que va antes de los detalles. */
 export default function ProductInfo({ code, children }: { code: string; children?: ReactNode }) {
   const product = useLiveQuery(() => catalogProduct(code), [code]);
   const lines = useLiveQuery(() => findLinesByCode(code), [code]);
+  // Muchas tiendas no tienen los productos de la caja en la app: ahí este aviso saldría siempre y no dice nada
+  const hasCatalog = useLiveQuery(async () => (await db.catalog.count()) > 0, []);
   // El precio de venta se dice en voz alta una vez por producto (el de compra nunca: puede haber clientes delante)
   const said = useRef("");
   useEffect(() => {
@@ -45,10 +48,11 @@ export default function ProductInfo({ code, children }: { code: string; children
           </div>
         )}
         {product && <CambiarPrecio key={product.key} product={product} />}
-        {!product && <p className="text-base font-semibold text-amber-800">{t("No está en los productos de la caja.")}</p>}
+        {!product && hasCatalog && <p className="text-base font-semibold text-amber-800">{t("No está en los productos de la caja.")}</p>}
       </div>
 
       {children}
+      <CheaperForCode code={code} />
 
       {(product || latest) && (
         <MoreOptions title="Más detalles">

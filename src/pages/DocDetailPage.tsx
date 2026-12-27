@@ -2,7 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { useLiveQuery } from "dexie-react-hooks";
 import Scanner from "../components/Scanner";
+import KeyboardScan from "../components/KeyboardScan";
 import CheckSheet from "../components/CheckSheet";
+import MissingCode, { PickProduct } from "../components/MissingCode";
+import { CheaperInDoc } from "../components/Cheaper";
 import BohaoEstado from "../components/BohaoEstado";
 import { ask } from "../components/ConfirmDialog";
 import { beep } from "../lib/sound";
@@ -15,12 +18,15 @@ import SupplierPicker from "../components/SupplierPicker";
 import LinesEditor, { fromEditable, toEditable, type EditableLine } from "../components/LinesEditor";
 import MoreOptions from "../components/MoreOptions";
 import PricingControls from "../components/PricingControls";
-import { catalogProduct, checkLine, db, deleteDocument, updateDocument, updatePricing, type DocLine } from "../lib/db";
+import { addCount, catalogProduct, countsPending, db, deleteDocument, dismissShortages, uncheckLine, updateDocument, updatePricing, type DocLine } from "../lib/db";
 import { altaSiProcede, enviarCambiosDePrecio, enviarPvpDeLinea } from "../lib/bohaoAlta";
 import { sincronizarConBohao } from "../lib/bohaoAuto";
 import { normalizeText } from "../lib/parse";
 import type { CatalogProduct } from "../lib/catalog";
-import { barcodeKey } from "../lib/ean";
+import { findScannedLine, forgetBoxCode, loadBoxCodes, rememberBoxCode } from "../lib/boxCodes";
+import type { CountMode } from "../lib/countInput";
+import { hasShortageNotice } from "../lib/home";
+import { useHoldReload } from "../lib/appReload";
 import { formatDate, formatEur, formatQty } from "../lib/num";
 import { docTotalWithTax, pricingOf } from "../lib/pricing";
 import { t } from "../lib/i18n";
@@ -43,9 +49,13 @@ export default function DocDetailPage() {
     return new Map(claves.flatMap((k, i) => (prods[i] ? [[k, prods[i]!] as const] : [])));
   }, [lines]) ?? new Map<string, CatalogProduct>();
   const hasLocalFile = useLiveQuery(async () => !!(await db.files.get(id)), [id]);
+  const boxCodes = useLiveQuery(loadBoxCodes, []);
   const worker = useWorkerName();
-  const [open, setOpen] = useState<DocLine | null>(null);
-  const [flash, setFlash] = useState<{ kind: "ok" | "diff" | "bad"; text: string; lineId?: string } | null>(null);
+  /** Producto abierto. via: código recordado con el que se ha llegado (para poder corregirlo) */
+  const [open, setOpen] = useState<{ line: DocLine; start: CountMode; via: string; notice: string } | null>(null);
+  /** Código escaneado que no está en el albarán; picking: se está diciendo qué producto es */
+  const [missing, setMissing] = useState<{ code: string; picking: boolean } | null>(null);
+  const [flash, setFlash] = useState<{ kind: "ok" | "diff"; text: string; lineId: string } | null>(null);
   const [editing, setEditing] = useState<{ meta: { supplier: string; number: string; date: string }; lines: EditableLine[] } | null>(null);
   const [saving, setSaving] = useState(false);
   const [typed, setTyped] = useState("");
@@ -60,11 +70,23 @@ export default function DocDetailPage() {
   // Envío automático a Bohao: alta de productos nuevos y, al terminar de comprobar, el albarán completo
   // (el catálogo puede terminar de bajar con el albarán ya abierto: entonces se vuelve a mirar)
   const hayCatalogo = useLiveQuery(async () => !!(await db.meta.get("catalog")), []);
-  useEffect(() => {
-    if (doc && lines) void sincronizarConBohao(doc, lines);
-  }, [doc, lines, hayCatalogo]);
-
+  // Lo contado aquí y aún sin subir: el agente lee el total de la base de datos compartida, así que se espera a que suba
+  const porSubir = useLiveQuery(async () => countsPending((lines ?? []).map((l) => l.id)), [lines]);
   const allChecked = !!lines?.length && lines.every((l) => l.checkedAt);
+  if (lines?.length && !allChecked) wasPending.current = true;
+  // Se ha estado comprobando ahora: si falta algo (24 de 48), puede venir otra caja. Bohao solo recibe un envío, así
+  // que espera a que se salga de esta pantalla («Volver al inicio»)
+  const counting = wasPending.current;
+  useEffect(() => {
+    if (doc && lines && porSubir === false) void sincronizarConBohao(doc, lines, undefined, false, counting);
+  }, [doc, lines, hayCatalogo, porSubir, counting]);
+  const onLeave = useRef<() => void>(() => {});
+  onLeave.current = () => {
+    if (doc && lines && counting) void sincronizarConBohao(doc, lines);
+  };
+  useEffect(() => () => onLeave.current(), []);
+
+  useHoldReload("albaran", !!editing || !!open);
   useHelp(allChecked ? ["Este albarán ya está terminado. No tienes que hacer nada más.", "Si te has equivocado en algo, búscalo en «Más opciones» y corrígelo."] : null);
 
   /** Ejecuta una acción y, si falla, lo muestra en pantalla en vez de no hacer nada. */
@@ -78,7 +100,7 @@ export default function DocDetailPage() {
     }
   }
 
-  if (doc === undefined || lines === undefined) return <div className="card text-slate-600">{t("Cargando…")}</div>;
+  if (doc === undefined || lines === undefined || boxCodes === undefined) return <div className="card text-slate-600">{t("Cargando…")}</div>;
   if (!doc)
     return (
       <div className="card space-y-4 text-center">
@@ -89,35 +111,60 @@ export default function DocDetailPage() {
       </div>
     );
 
-  const matchesCode = (l: DocLine, code: string) => {
-    const key = barcodeKey(code);
-    const ref = code.trim().toLowerCase();
-    return (key !== "" && l.key === key) || (ref !== "" && l.ref.trim().toLowerCase() === ref);
-  };
+  const findLine = (code: string) => findScannedLine(code, lines, doc.supplier, boxCodes);
 
   /** Escrito a mano: también valen los últimos números del código (etiqueta rota o borrosa) o parte del nombre */
   const typedCode = typed.trim().toLowerCase();
-  const matchesTyped = (l: DocLine) => typedCode.length < 3 || matchesCode(l, typedCode) || l.ean.endsWith(typedCode) || l.ref.toLowerCase().endsWith(typedCode) || normalizeText(l.description).includes(normalizeText(typedCode));
+  const matchesTyped = (l: DocLine) => typedCode.length < 3 || l.ean.endsWith(typedCode) || l.ref.toLowerCase().endsWith(typedCode) || normalizeText(l.description).includes(normalizeText(typedCode));
 
-  function openCode(code: string, matches: (l: DocLine) => boolean) {
-    // La primera línea con ese código (o referencia) que aún no esté comprobada
-    const line = lines!.find((l) => matches(l) && !l.checkedAt) ?? lines!.find(matches);
+  /** Tocar un producto ya contado es corregirlo; escanearlo otra vez es que ha llegado otra caja */
+  function openLine(line: DocLine, start: CountMode = "total", via = "", notice = "") {
+    setFlash(null);
+    setMissing(null);
+    setOpen({ line, start, via, notice });
+  }
+
+  function notHere() {
+    navigator.vibrate?.([80, 60, 80]);
+    beep(false);
+    say(t("No está en este albarán"));
+  }
+
+  /** `typedToo`: escrito a mano, vale también una parte del código o del nombre */
+  function onCode(code: string, typedToo = false) {
+    const found = findLine(code);
+    const line = found?.line ?? (typedToo && code.length >= 3 ? (lines!.find((l) => matchesTyped(l) && !l.checkedAt) ?? lines!.find(matchesTyped)) : undefined);
     if (!line) {
-      navigator.vibrate?.([80, 60, 80]);
-      beep(false);
-      say(t("No está en este albarán"));
-      setFlash({ kind: "bad", text: `${code} · ${t("No está en este albarán")}` });
+      notHere();
+      setFlash(null);
+      setMissing({ code, picking: false });
       return;
     }
     beep(true);
-    say(line.checkedAt ? t("Este ya está comprobado") : line.qty == null ? t("¿Cuántas han llegado?") : `${formatQty(line.qty)} ${line.qty === 1 ? t("unidad") : t("unidades")}`);
-    setFlash(null);
-    setOpen(line);
+    say(line.checkedAt ? `${t("Ya llevas")} ${formatQty(line.received)}` : line.qty == null ? t("¿Cuántas han llegado?") : `${formatQty(line.qty)} ${line.qty === 1 ? t("unidad") : t("unidades")}`);
+    openLine(line, "add", found?.remembered ? code : "");
   }
 
-  async function confirmLine(line: DocLine, received: number, salePrice: number | null) {
+  /** Con un producto abierto llega otro código (la pistola del ordenador) */
+  function onCodeInSheet(current: DocLine, code: string): "opened" | "same" | "missing" {
+    const found = findLine(code);
+    if (!found) {
+      notHere();
+      return "missing";
+    }
+    const { line } = found;
+    beep(true);
+    // Mismo producto: si tiene varias líneas, se sigue en la que está abierta
+    if (line.id === current.id || (line.key !== "" && line.key === current.key)) return "same";
+    // Otro producto: lo escrito para el anterior NO se guarda (no se sabe si era una cantidad de verdad)
+    openLine(line, "add", found.remembered ? code : "", `«${current.description || current.ean}» ${current.checkedAt ? t("se queda como estaba.") : t("sigue sin comprobar.")}`);
+    return "opened";
+  }
+
+  async function confirmLine(line: DocLine, salePrice: number | null, delta: number) {
     await attempt(async () => {
-      await checkLine(line.id, received, worker, salePrice);
+      // Se guarda lo que ha contado esta persona (+24); si otro móvil cuenta a la vez, se suman
+      const received = await addCount(line.id, delta, worker, salePrice);
       if (doc) void altaSiProcede(doc, line, salePrice);
       if (doc) void enviarPvpDeLinea(doc, line, salePrice);
       setOpen(null);
@@ -208,8 +255,7 @@ export default function DocDetailPage() {
   // Lo último comprobado arriba, para ver al momento lo que se acaba de hacer
   const done = lines.filter((l) => l.checkedAt).sort((a, b) => (b.checkedAt ?? 0) - (a.checkedAt ?? 0));
   const issues = done.filter(isDiff);
-  const finished = lines.length > 0 && todo.length === 0;
-  if (lines.length > 0 && !finished) wasPending.current = true;
+  const finished = allChecked;
 
   async function openOriginal() {
     if (!doc) return;
@@ -230,10 +276,26 @@ export default function DocDetailPage() {
   const list = "divide-y divide-slate-100 overflow-hidden rounded-2xl bg-white";
   const todoShown = todo.filter(matchesTyped);
   const doneShown = finished ? done.filter((l) => !isDiff(l)) : done;
-  const flashStyle = { ok: "bg-emerald-50 text-emerald-900", diff: "bg-amber-50 text-amber-900", bad: "bg-red-50 text-red-800" };
+  const flashStyle = { ok: "bg-emerald-50 text-emerald-900", diff: "bg-amber-50 text-amber-900" };
+
+  if (missing?.picking)
+    return (
+      <PickProduct
+        code={missing.code}
+        lines={lines}
+        onClose={() => setMissing(null)}
+        onPick={(line) =>
+          void attempt(async () => {
+            await rememberBoxCode(missing.code, line, doc.supplier);
+            openLine(line, "add", missing.code);
+          })
+        }
+      />
+    );
 
   return (
     <div className="space-y-4">
+      {!open && <KeyboardScan onCode={onCode} />}
       {error && (
         <p role="alert" className="card flex gap-2 bg-red-50 font-semibold text-red-700 ring-red-200">
           <Icon name="alert" className="mt-0.5" /> {error}
@@ -268,6 +330,17 @@ export default function DocDetailPage() {
               {t("Mensaje copiado. Pégalo en el chat del proveedor.")}
             </p>
           )}
+          {!wasPending.current && hasShortageNotice(doc, lines) && (
+            <button
+              type="button"
+              className="btn-text"
+              onClick={async () => {
+                if (await ask({ text: t("¿Quitar el aviso de Inicio?"), detail: t("Se quita en todos los móviles. El albarán no se borra."), yes: t("Quitar aviso") })) await attempt(() => dismissShortages(doc.id));
+              }}
+            >
+              {t("Quitar el aviso de Inicio")}
+            </button>
+          )}
           {wasPending.current && (
             <Link to="/" className="btn-primary min-h-16 w-full">
               {t("Volver al inicio")}
@@ -278,11 +351,16 @@ export default function DocDetailPage() {
 
       {!finished && lines.length > 0 && (
         <div className="space-y-2">
-          <Scanner onCode={(code) => openCode(code, (l) => matchesCode(l, code))} paused={!!open} onNoCamera={() => setNoCamera(true)} compact />
-          {flash ? (
-            <button type="button" role="status" className={`flex min-h-13 w-full items-center justify-center gap-3 rounded-2xl px-3 py-2.5 text-lg font-semibold ${flashStyle[flash.kind]}`} disabled={!flash.lineId} onClick={() => setOpen(lines.find((l) => l.id === flash.lineId) ?? null)}>
+          <Scanner onCode={onCode} paused={!!open} onNoCamera={() => setNoCamera(true)} compact />
+          {missing ? (
+            <MissingCode code={missing.code} onChoose={() => setMissing({ code: missing.code, picking: true })} />
+          ) : flash ? (
+            <button type="button" role="status" className={`flex min-h-13 w-full items-center justify-center gap-3 rounded-2xl px-3 py-2.5 text-lg font-semibold ${flashStyle[flash.kind]}`} onClick={() => {
+              const l = lines.find((x) => x.id === flash.lineId);
+              if (l) openLine(l);
+            }}>
               <span>{flash.text}</span>
-              {flash.lineId && <span className="shrink-0 text-blue-700">{t("Corregir")}</span>}
+              <span className="shrink-0 text-blue-700">{t("Corregir")}</span>
             </button>
           ) : (
             <p role="status" className="px-3 py-2 text-center text-lg text-slate-700">
@@ -295,21 +373,23 @@ export default function DocDetailPage() {
             onChange={(v) => {
               setTyped(v);
               setFlash(null);
+              setMissing(null);
             }}
             noCamera={noCamera}
             label={t("Escribe los últimos números del código")}
             onSubmit={() => {
               if (!typedCode) return;
               // Con los últimos números puede haber varios: entonces se elige en la lista, que ya está filtrada
-              if (todoShown.length > 1 && !lines.some((l) => matchesCode(l, typedCode))) return;
-              openCode(typedCode, lines.some((l) => matchesCode(l, typedCode)) ? (l) => matchesCode(l, typedCode) : (l) => typedCode.length >= 3 && matchesTyped(l));
+              if (todoShown.length > 1 && !findLine(typedCode)) return;
+              onCode(typedCode, true);
               setTyped("");
             }}
           />
         </div>
       )}
 
-      <BohaoEstado doc={doc} lines={lines} />
+      <BohaoEstado doc={doc} lines={lines} waiting={counting && lines.some((l) => l.qty != null && l.received < l.qty)} />
+      {finished && missing && <MissingCode code={missing.code} onChoose={() => setMissing({ code: missing.code, picking: true })} />}
 
       {lines.length === 0 && <p className="card text-center text-base text-slate-600">{t("Este albarán no tiene productos. Añádelos en «Más opciones», «Editar albarán».")}</p>}
 
@@ -319,7 +399,7 @@ export default function DocDetailPage() {
           {todoShown.length > 0 ? (
             <ul className={list}>
               {todoShown.map((l) => (
-                <LineRow key={l.id} line={l} onClick={() => setOpen(l)} />
+                <LineRow key={l.id} line={l} onClick={() => openLine(l)} />
               ))}
             </ul>
           ) : (
@@ -333,11 +413,14 @@ export default function DocDetailPage() {
           <h2 className="sr-only">{t("No coinciden")}</h2>
           <ul className={list}>
             {issues.map((l) => (
-              <LineRow key={l.id} line={l} onClick={() => setOpen(l)} />
+              <LineRow key={l.id} line={l} onClick={() => openLine(l)} />
             ))}
           </ul>
         </section>
       )}
+
+      {/* No mientras se comprueba la mercancía, para no estorbar */}
+      {finished && <CheaperInDoc docId={doc.id} />}
 
       <MoreOptions>
         {doneShown.length > 0 && (
@@ -345,7 +428,7 @@ export default function DocDetailPage() {
             <h2 className="text-lg font-bold text-slate-900">{t("Ya comprobados")}</h2>
             <ul className="-mx-4 divide-y divide-slate-100">
               {doneShown.map((l) => (
-                <LineRow key={l.id} line={l} onClick={() => setOpen(l)} />
+                <LineRow key={l.id} line={l} onClick={() => openLine(l)} />
               ))}
             </ul>
           </div>
@@ -375,15 +458,32 @@ export default function DocDetailPage() {
 
       {open && (
         <CheckSheet
-          key={open.id}
-          line={open}
+          key={open.line.id}
+          line={open.line}
           pricing={pricing}
-          bohao={bohaoPorClave.get(open.key) ?? null}
+          bohao={bohaoPorClave.get(open.line.key) ?? null}
+          start={open.start}
+          notice={open.notice}
+          viaCode={open.via}
           onClose={() => setOpen(null)}
-          onConfirm={(n, pvp) => confirmLine(open, n, pvp)}
+          onConfirm={(pvp, delta) => confirmLine(open.line, pvp, delta)}
+          onScanned={(code) => onCodeInSheet(open.line, code)}
+          onRemember={(code) =>
+            attempt(async () => {
+              await rememberBoxCode(code, open.line, doc.supplier);
+              setOpen({ ...open, via: code });
+            })
+          }
+          onWrongCode={() =>
+            attempt(async () => {
+              await forgetBoxCode(open.via);
+              setOpen(null);
+              setMissing({ code: open.via, picking: true });
+            })
+          }
           onUncheck={() =>
             attempt(async () => {
-              await checkLine(open.id, null);
+              await uncheckLine(open.line.id, worker);
               setOpen(null);
             })
           }

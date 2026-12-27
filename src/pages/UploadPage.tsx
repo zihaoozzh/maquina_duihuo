@@ -14,6 +14,9 @@ import { ask } from "../components/ConfirmDialog";
 import { getReviewDraft, setReviewDraft } from "../lib/reviewDraft";
 import { normalizeText } from "../lib/parse";
 import { useHelp } from "../lib/help";
+import { useHoldReload } from "../lib/appReload";
+import { localDate } from "../lib/localDate";
+import { findDuplicate } from "../lib/lookups";
 import PageTitle from "../components/PageTitle";
 import MoreOptions from "../components/MoreOptions";
 import ColumnMapper, { type IvaQuestion, type MapperMeta } from "../components/ColumnMapper";
@@ -128,6 +131,8 @@ export default function UploadPage() {
   const [lines, setLines] = useState<EditableLine[]>([]);
   const [meta, setMeta] = useState({ supplier: "", number: "", date: "" });
   const [saving, setSaving] = useState(false);
+  /** Dos toques seguidos en «Guardar» no deben guardar dos albaranes */
+  const savingRef = useRef(false);
   /** Excel importado con columnas elegidas: su IVA y el mapeo para recordarlo al guardar */
   /** Lectura del Excel de la pantalla de revisión: para volver a «Cambiar columnas» */
   const [excelRead, setExcelRead] = useState<ExcelRead | null>(null);
@@ -205,7 +210,7 @@ export default function UploadPage() {
     if (notice) setNotice(notice);
     setFooter({ totals: doc.footerTotals, adjustments: doc.adjustments });
     setLines(doc.lines.length ? doc.lines.map(toEditable) : [emptyLine()]);
-    setMeta({ supplier: supplierRef.current?.name || doc.supplier, number: doc.number, date: doc.date || new Date().toISOString().slice(0, 10) });
+    setMeta({ supplier: supplierRef.current?.name || doc.supplier, number: doc.number, date: doc.date || localDate() });
     setPricingEdit(null);
     setIvaQuestion(null);
     setFresh(true);
@@ -346,9 +351,10 @@ export default function UploadPage() {
 
   // Si se sale de la revisión sin guardar, lo leído queda en Inicio para seguir
   const savedRef = useRef(false);
-  const reviewState = { files, notice, footer, lines, meta, excelRead, excelChoice, confirmedSupplier, guessed, ivaQuestion, pricingEdit };
+  const reviewState = { step, files, notice, footer, lines, meta, excelRead, excelChoice, confirmedSupplier, guessed, ivaQuestion, pricingEdit };
+  useHoldReload("leyendo", step.kind !== "pick");
   const latest = useRef({ reviewing: false, state: reviewState });
-  latest.current = { reviewing: step.kind === "review", state: reviewState };
+  latest.current = { reviewing: step.kind === "review" || step.kind === "map", state: reviewState };
   useEffect(
     () => () => {
       const { reviewing, state } = latest.current;
@@ -373,16 +379,15 @@ export default function UploadPage() {
     setGuessed(d.guessed);
     setIvaQuestion(d.ivaQuestion);
     setPricingEdit(d.pricingEdit);
-    setStep({ kind: "review" });
+    setStep(d.step);
     setReviewDraft(null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resume]);
 
   /** ¿Ya se ha subido este albarán? (mismo proveedor y número; sin número: misma fecha y los mismos productos y cantidades): dos veces sumaría el stock dos veces */
   async function alreadyUploaded(m: { supplier: string; number: string; date: string }, read: { ean: string; qty: number | null }[]): Promise<string | null> {
-    const n = m.number.trim().toLowerCase();
-    const same = (await db.docs.toArray()).filter((d) => supplierKey(d.supplier) === supplierKey(m.supplier) && d.number.trim().toLowerCase() === n);
-    if (n) return same[0]?.id ?? null;
+    if (m.number.trim()) return (await findDuplicate(m.supplier, m.number))?.id ?? null;
+    const same = (await db.docs.toArray()).filter((d) => supplierKey(d.supplier) === supplierKey(m.supplier) && !d.number.trim());
     const products = (ls: { ean: string; qty: number | null }[]) => ls.map((l) => `${l.ean}×${l.qty}`).sort().join("|");
     for (const d of same) if (d.date === m.date && products(await db.lines.where("docId").equals(d.id).toArray()) === products(read)) return d.id;
     return null;
@@ -402,9 +407,11 @@ export default function UploadPage() {
 
   /** Excel con las columnas elegidas: se guarda directamente (y se recuerdan las columnas) */
   async function importExcel(mapping: ExcelMapping, parsed: ParsedLine[], m: MapperMeta, matrix: string[][], fromDocument?: boolean, shared?: SharedFormat) {
-    if (!(await notRepeated(m, parsed))) return;
+    if (savingRef.current) return;
+    savingRef.current = true;
     setSaving(true);
     try {
+      if (!(await notRepeated(m, parsed))) return;
       await saveMapping(matrix, mapping, m.supplier, fromDocument, shared);
       const id = await saveDocument(
         { ...m, ...fileMeta(), ...(mapping.pricesWithIva ? { pricesWithIva: true } : {}), ivaRate: mapping.ivaRate },
@@ -418,6 +425,7 @@ export default function UploadPage() {
       console.error(e);
       setNotice(`${t("No se pudo guardar. Inténtalo de nuevo.")} ${e instanceof Error ? e.message : ""}`);
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   }
@@ -426,10 +434,12 @@ export default function UploadPage() {
     const clean = lines.map(fromEditable).filter((l) => l.description || l.ean || l.ref);
     if (clean.length === 0 || files.length === 0) return;
     if (asking) return;
-    if (!(await notRepeated(meta, clean))) return;
-    if (check?.kind === "mismatch" && !(await ask({ text: t("Las cuentas no cuadran con el papel"), detail: t("Mira si falta algún producto o hay algún precio mal."), yes: t("Guardar igualmente"), no: t("Volver a mirarlo"), preferNo: true }))) return;
-    setSaving(true);
+    if (savingRef.current) return;
+    savingRef.current = true;
     try {
+      if (!(await notRepeated(meta, clean))) return;
+      if (check?.kind === "mismatch" && !(await ask({ text: t("Las cuentas no cuadran con el papel"), detail: t("Mira si falta algún producto o hay algún precio mal."), yes: t("Guardar igualmente"), no: t("Volver a mirarlo"), preferNo: true }))) return;
+      setSaving(true);
       if (excelChoice) {
         // Las filas que se han quitado a mano se recuerdan: la próxima vez de este proveedor se quitan solas
         const kept = new Set(clean.map((l) => lineKey(l)));
@@ -449,6 +459,7 @@ export default function UploadPage() {
       console.error(e);
       setNotice(`${t("No se pudo guardar. Inténtalo de nuevo.")} ${e instanceof Error ? e.message : ""}`);
     } finally {
+      savingRef.current = false;
       setSaving(false);
     }
   }

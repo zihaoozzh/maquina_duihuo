@@ -50,11 +50,13 @@ export default function Scanner({ onCode, paused, compact, onNoCamera }: Props) 
       onCodeRef.current(code);
     };
 
+    const closeCamera = () => stream?.getTracks().forEach((tr) => tr.stop());
+
     async function start() {
       const video = videoRef.current!;
       setError("");
       stream = await openCamera(deviceId);
-      if (stopped) return;
+      if (stopped) return closeCamera(); // se salió de la pantalla mientras se abría
 
       // Con el permiso ya dado, las cámaras tienen nombre: si Chrome abrió otra lente, cambiar a la principal
       const list = await listBackCameras().catch(() => [] as CameraInfo[]);
@@ -62,9 +64,9 @@ export default function Scanner({ onCode, paused, compact, onNoCamera }: Props) 
       setCameras(list);
       const openedId = stream.getVideoTracks()[0]?.getSettings().deviceId;
       if (!deviceId && list.length > 1 && list[0].deviceId && openedId !== list[0].deviceId) {
-        stream.getTracks().forEach((tr) => tr.stop());
+        closeCamera();
         stream = await openCamera(list[0].deviceId);
-        if (stopped) return;
+        if (stopped) return closeCamera();
       }
       const track = stream.getVideoTracks()[0];
       trackRef.current = track;
@@ -132,7 +134,7 @@ export default function Scanner({ onCode, paused, compact, onNoCamera }: Props) 
       stopped = true;
       cancelAnimationFrame(raf);
       zxingControls?.stop();
-      stream?.getTracks().forEach((tr) => tr.stop());
+      closeCamera();
       trackRef.current = null;
     };
   }, [deviceId]);
