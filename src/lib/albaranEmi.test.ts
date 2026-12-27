@@ -42,7 +42,7 @@ describe("marcas de agua", () => {
 });
 
 describe("Excel con «Uds/E» y «CNT»", () => {
-  it("cantidad = CNT, precio con descuento y descripción local", () => {
+  it("cantidad = CNT, el precio más alto y descripción local", () => {
     const matrix = [
       ["Serie", "Ref", "Código Barras", "Local Descripción", "Uds/E", "Uds/C", "Caja", "CNT", "Precio", "DTO", "DTO 2", "DTO 3", "CIVA", "IMP(€)"],
       ["1", "8000401", "8052533004019", "Emi EMBUDO", "12", "48", "1", "12", "0.75", "", "", "", "0.69", "8.28"],
@@ -50,8 +50,10 @@ describe("Excel con «Uds/E» y «CNT»", () => {
       ["3", "8001335", "8052533013356", "Emi FUNDA", "4", "12", "1", "4", "2.75", "", "", "", "2.53", "10.12"],
     ];
     const m = guessMapping({ name: "h", matrix });
-    expect(m.columns).toMatchObject({ qty: 7, price: 12, description: 3, total: 13 });
+    expect(m.columns).toMatchObject({ qty: 7, price: 8, description: 3, total: 13 });
     const { lines } = applyMapping(matrix, m);
+    // Se guarda «Precio»; «CIVA» es el que cuadra con el importe y da el descuento
+    expect(lines.map((l) => [l.price, l.discount])).toEqual([[0.75, 8], [13.5, 8], [2.75, 8]]);
     expect(lines.map((l) => [l.description, l.qty, l.total])).toEqual([["Emi EMBUDO", 12, 8.28], ["Emi BOMBA", 3, 37.26], ["Emi FUNDA", 4, 10.12]]);
     expect(lines.every((l) => l.warnings.length === 0)).toBe(true);
   });
