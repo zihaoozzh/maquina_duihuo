@@ -22,6 +22,7 @@ import { CheaperInDoc } from "../components/Cheaper";
 import { exportDocToExcel } from "../lib/export";
 import { originalFileUrl } from "../lib/sync";
 import { setWorkerName, useWorkerName } from "../lib/worker";
+import { useHoldReload } from "../lib/appReload";
 
 export default function DocDetailPage() {
   const { id = "" } = useParams();
@@ -54,6 +55,8 @@ export default function DocDetailPage() {
   const [error, setError] = useState("");
   const [showPricing, setShowPricing] = useState(false);
   const [filter, setFilter] = useState<"all" | "todo" | "diff">(params.get("filtro") === "diferencias" ? "diff" : "all");
+
+  useHoldReload("albaran", !!editing || !!open);
 
   // Envío automático a Bohao: alta de productos nuevos y, al terminar de comprobar, el albarán completo
   // (el catálogo puede terminar de bajar con el albarán ya abierto: entonces se vuelve a mirar)

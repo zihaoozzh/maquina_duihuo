@@ -7,6 +7,7 @@
  * 2) La cantidad se suma: se escribe lo que hay en cada caja (24, luego 24) y la app lleva el total.
  *    Un número negativo resta (−6).
  */
+import { looksLikeScannedCode } from "./gun";
 import { parseNumber } from "./num";
 
 /** La mayor cantidad que se puede escribir de una vez. 1000 o más se trata como código de barras. */
@@ -25,11 +26,6 @@ export function looksLikeBarcode(raw: string): boolean {
   if (s.length >= 5) return true;
   if (s.length > 1 && s.startsWith("0")) return true;
   return Number(s) > MAX_TYPED_QTY;
-}
-
-/** ¿Lo escrito en la casilla del precio de venta es un código escaneado? (8 cifras o más, como un EAN-8) */
-export function looksLikeScannedCode(raw: string): boolean {
-  return /^\d{8,}$/.test(raw.replace(/\s+/g, ""));
 }
 
 export type CountMode = "add" | "total";
@@ -79,29 +75,4 @@ export function suggestedAdd(qty: number | null, already: number, checked: boole
   if (qty == null) return "";
   const missing = round(qty - already);
   return missing > 0 ? String(missing).replace(".", ",") : "";
-}
-
-/**
- * Pistola de códigos con el foco fuera de cualquier casilla (p. ej. justo después de aceptar):
- * junta las teclas que llegan y, al pulsar Intro, devuelve el código. Si pasa mucho rato entre
- * teclas, empieza de nuevo (así unas teclas sueltas no se mezclan con el siguiente código).
- */
-export function createKeyBuffer(maxGapMs = 1000, minLength = 4) {
-  let buf = "";
-  let last = 0;
-  return {
-    /** Devuelve el código al pulsar Intro, o null. */
-    feed(key: string, now: number): string | null {
-      if (now - last > maxGapMs) buf = "";
-      last = now;
-      if (key === "Enter") {
-        const code = buf;
-        buf = "";
-        return code.length >= minLength ? code : null;
-      }
-      // Las teclas especiales (Mayúsculas que manda la pistola en códigos con letras, etc.) se ignoran
-      if (key.length === 1) buf = /[0-9A-Za-z-]/.test(key) ? buf + key : "";
-      return null;
-    },
-  };
 }

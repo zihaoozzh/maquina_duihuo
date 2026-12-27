@@ -1,6 +1,6 @@
 import { Link } from "react-router-dom";
 import { useLiveQuery } from "dexie-react-hooks";
-import { catalogProduct, findLinesByCode } from "../lib/db";
+import { catalogProduct, db, findLinesByCode } from "../lib/db";
 import { formatEur, formatQty } from "../lib/num";
 import { pricingOf, unitPrice, withVat, withoutVat } from "../lib/pricing";
 import { t } from "../lib/i18n";
@@ -11,6 +11,8 @@ import { CheaperForCode } from "./Cheaper";
 export default function ProductInfo({ code, onEditing }: { code: string; onEditing?: (editing: boolean) => void }) {
   const product = useLiveQuery(() => catalogProduct(code), [code]);
   const lines = useLiveQuery(() => findLinesByCode(code), [code]);
+  // Muchas tiendas no tienen los productos de la caja en la app: ahí este aviso saldría siempre y no dice nada
+  const hasCatalog = useLiveQuery(async () => (await db.catalog.count()) > 0, []);
   if (lines === undefined) return <div className="card text-slate-600">…</div>;
 
   const latest = lines[0];
@@ -41,7 +43,7 @@ export default function ProductInfo({ code, onEditing }: { code: string; onEditi
                 <Stat label={t("Cantidad")} value={formatQty(latest.qty)} />
               </div>
             )}
-            <p className="mt-2 text-sm text-amber-700">{t("No está en los productos de la caja.")}</p>
+            {hasCatalog && <p className="mt-2 text-sm text-amber-700">{t("No está en los productos de la caja.")}</p>}
           </>
         )}
         {product && <CambiarPrecio key={product.key} product={product} onEditing={onEditing} />}

@@ -1,11 +1,13 @@
 /** Precio de venta (PVP, con IVA) que se escribe al comprobar la mercancía. Opcional. */
+import { looksLikeScannedCode } from "./gun";
 import { parseNumber } from "./num";
 
 export type SalePriceInput = { ok: true; value: number | null } | { ok: false };
 
-/** Vacío = sin precio (válido). Acepta coma o punto. Negativo o texto raro = no válido. */
+/** Vacío = sin precio (válido). Acepta coma o punto. Negativo, texto raro o un código de la pistola = no válido. */
 export function parseSalePrice(raw: string): SalePriceInput {
   if (raw.trim() === "") return { ok: true, value: null };
+  if (looksLikeScannedCode(raw)) return { ok: false };
   const n = parseNumber(raw);
   if (n == null || !Number.isFinite(n) || n < 0) return { ok: false };
   return { ok: true, value: Math.round(n * 100) / 100 };

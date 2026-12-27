@@ -5,16 +5,18 @@
  * Un número largo (la pistola de códigos escribiendo aquí) no se guarda nunca como cantidad: se abre ese producto.
  */
 import { useEffect, useRef, useState } from "react";
-import { db, type DocLine } from "../lib/db";
+import type { DocLine } from "../lib/db";
 import type { CatalogProduct } from "../lib/catalog";
-import { parseSalePrice, pickLastSalePrice, pvpInicial } from "../lib/salePrice";
+import { parseSalePrice, pvpInicial } from "../lib/salePrice";
 import { formatEur, formatQty, parseNumber } from "../lib/num";
-import { interpretCount, looksLikeScannedCode, MAX_TYPED_QTY, suggestedAdd, type CountMode } from "../lib/countInput";
+import { interpretCount, MAX_TYPED_QTY, suggestedAdd, type CountMode } from "../lib/countInput";
+import { looksLikeScannedCode } from "../lib/gun";
 import { unitPrice, type Pricing } from "../lib/pricing";
 import { t } from "../lib/i18n";
 import { canRemember } from "../lib/boxCodes";
 import { KnownProduct } from "./MissingCode";
 import Icon from "./Icon";
+import { lastSalePrice } from "../lib/lookups";
 
 interface Props {
   line: DocLine;
@@ -44,7 +46,9 @@ export default function CheckSheet({ line, pricing, bohao, onConfirm, onUncheck,
   // Si el albarán ya trae más de 999 de este producto, una cantidad así no es un código
   const big = Math.max(line.qty ?? 0, already) > MAX_TYPED_QTY;
   const [mode, setMode] = useState<CountMode>("add");
-  const [value, setValue] = useState(() => suggestedAdd(line.qty, already, checked));
+  /** Lo que la app deja escrito en la casilla (la pistola escribe detrás si no está seleccionado) */
+  const [preset, setPreset] = useState(() => suggestedAdd(line.qty, already, checked));
+  const [value, setValue] = useState(preset);
   const [notice, setNotice] = useState<{ tone: "info" | "error"; text: string; missing?: string } | null>(initialNotice ? { tone: "info", text: initialNotice } : null);
   // Lo que escribe la persona; null = no ha tocado el precio de venta
   const [typedPvp, setTypedPvp] = useState<string | null>(null);
@@ -53,12 +57,7 @@ export default function CheckSheet({ line, pricing, bohao, onConfirm, onUncheck,
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const ref = line.ref.trim().toLowerCase();
-      const same = (await db.lines.toArray()).filter((l) => l.id !== line.id && l.salePrice != null && ((line.key !== "" && l.key === line.key) || (ref !== "" && l.ref.trim().toLowerCase() === ref)));
-      if (!same.length) return;
-      const docs = await db.docs.bulkGet([...new Set(same.map((l) => l.docId))]);
-      const created = new Map(docs.filter((d) => d).map((d) => [d!.id, d!.createdAt]));
-      const v = pickLastSalePrice(same.map((l) => ({ salePrice: l.salePrice, when: l.checkedAt ?? created.get(l.docId) ?? 0 })));
+      const v = await lastSalePrice(line);
       if (!cancelled && v != null) setLast(v);
     })().catch(console.error);
     return () => {
@@ -70,14 +69,23 @@ export default function CheckSheet({ line, pricing, bohao, onConfirm, onUncheck,
     inputRef.current?.select();
   }, []);
 
-  const result = interpretCount(value, already, mode, big);
+  // La pistola escribe detrás de lo que ya había («2» + código): se quita para quedarse con el código
+  const codeIn = (typed: string, before: string) => {
+    const rest = before && typed.startsWith(before) ? typed.slice(before.length) : "";
+    return [rest, typed].find(looksLikeScannedCode)?.replace(/\s/g, "");
+  };
+  const qtyCode = codeIn(value, preset);
+  const result = qtyCode ? ({ kind: "barcode", code: qtyCode } as const) : interpretCount(value, already, mode, big);
   const valid = result.kind === "ok";
   const newTotal = result.kind === "ok" ? result.total : null;
-  const pvp = typedPvp ?? String(pvpInicial(line.salePrice, bohao?.pvp, last) ?? "").replace(".", ",");
+  const prefilled = String(pvpInicial(line.salePrice, bohao?.pvp, last) ?? "").replace(".", ",");
+  const pvp = typedPvp ?? prefilled;
   // Enseñar el precio de Bohao no es escribirlo: sin tocarlo, no se guarda ni se manda
   const soloDeBohao = typedPvp == null && line.salePrice == null && !!bohao?.pvp && bohao.pvp > 0;
-  const pvpParsed = parseSalePrice(pvp);
-  const pvpOk = pvpParsed.ok || looksLikeScannedCode(pvp);
+  const pvpCode = codeIn(typedPvp ?? "", prefilled);
+  // Un precio con muchos decimales que viene de Bohao no es un código: solo se mira lo escrito
+  const pvpParsed = typedPvp == null ? { ok: true as const, value: parseNumber(pvp) } : parseSalePrice(typedPvp);
+  const pvpOk = pvpParsed.ok || !!pvpCode;
   const diff = newTotal != null && line.qty != null ? newTotal - line.qty : 0;
   const step = (d: number) => {
     const n = parseNumber(value) ?? 0;
@@ -85,14 +93,20 @@ export default function CheckSheet({ line, pricing, bohao, onConfirm, onUncheck,
     const min = mode === "add" ? -already : 0;
     setValue(String(Math.round(Math.max(min, n + d) * 1000) / 1000).replace(".", ","));
   };
+  /** Deja la casilla como al abrirla: lo que falta (sumando) o lo que ya se lleva (corrigiendo) */
+  const refill = (m: CountMode) => {
+    const v = m === "total" ? String(already).replace(".", ",") : suggestedAdd(line.qty, already, checked);
+    setPreset(v);
+    setValue(v);
+  };
   const focusQty = () => setTimeout(() => inputRef.current?.select(), 0);
 
   /** Un código en lugar de una cantidad: abrir ese producto (lo escrito aquí no se guarda) */
   function handleCode(code: string) {
     const r = onScanned(code);
     if (r === "opened") return; // esta ventana se cierra y se abre la del otro producto
-    setValue(suggestedAdd(line.qty, already, checked));
-    if (pvp.trim() && looksLikeScannedCode(pvp)) setTypedPvp(null);
+    refill(mode);
+    if (pvpCode) setTypedPvp(null);
     setNotice(
       r === "same"
         ? { tone: "info", text: t("Ya estás en este producto: escribe cuántas.") }
@@ -103,7 +117,7 @@ export default function CheckSheet({ line, pricing, bohao, onConfirm, onUncheck,
 
   function switchMode(next: CountMode) {
     setMode(next);
-    setValue(next === "total" ? String(already).replace(".", ",") : suggestedAdd(line.qty, already, checked));
+    refill(next);
     setNotice(null);
     focusQty();
   }
@@ -119,7 +133,7 @@ export default function CheckSheet({ line, pricing, bohao, onConfirm, onUncheck,
         onSubmit={(e) => {
           e.preventDefault();
           if (result.kind === "barcode") return handleCode(result.code);
-          if (looksLikeScannedCode(pvp)) return handleCode(pvp.replace(/\s+/g, ""));
+          if (pvpCode) return handleCode(pvpCode);
           if (result.kind === "ok" && pvpParsed.ok) onConfirm(result.total, soloDeBohao ? null : pvpParsed.value, result.delta);
         }}
       >
@@ -261,7 +275,7 @@ export default function CheckSheet({ line, pricing, bohao, onConfirm, onUncheck,
           <button type="button" className="btn-secondary flex-1" onClick={onClose}>
             {t("Cancelar")}
           </button>
-          <button type="submit" className="btn-primary flex-[2] py-4 text-lg" disabled={!(valid || result.kind === "barcode") || !pvpOk}>
+          <button type="submit" className="btn-primary flex-[2] py-4 text-lg" disabled={!(valid || result.kind === "barcode" || pvpCode) || !pvpOk}>
             <Icon name="check" /> {t("Aceptar")}
           </button>
         </div>

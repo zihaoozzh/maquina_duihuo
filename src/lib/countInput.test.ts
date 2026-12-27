@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { createKeyBuffer, interpretCount, looksLikeBarcode, looksLikeScannedCode, suggestedAdd } from "./countInput";
+import { interpretCount, looksLikeBarcode, suggestedAdd } from "./countInput";
 
 describe("looksLikeBarcode", () => {
   it("un EAN-13 o EAN-8 es un código", () => {
@@ -22,14 +22,6 @@ describe("looksLikeBarcode", () => {
   });
   it("las cantidades normales no son códigos", () => {
     for (const q of ["1", "6", "24", "48", "120", "500", "999", "0,5", "12,5", "-6", " 24 "]) expect(looksLikeBarcode(q)).toBe(false);
-  });
-});
-
-describe("looksLikeScannedCode (precio de venta)", () => {
-  it("8 cifras o más es un código; un precio no", () => {
-    expect(looksLikeScannedCode("8436539078173")).toBe(true);
-    expect(looksLikeScannedCode("3,50")).toBe(false);
-    expect(looksLikeScannedCode("1250")).toBe(false);
   });
 });
 
@@ -82,25 +74,12 @@ describe("suggestedAdd", () => {
   });
 });
 
-describe("createKeyBuffer (pistola sin casilla)", () => {
-  it("junta las teclas y devuelve el código al pulsar Intro", () => {
-    const b = createKeyBuffer();
-    let out: string | null = null;
-    "8436539078173".split("").forEach((k, i) => (out = b.feed(k, i * 5)));
-    expect(out).toBeNull();
-    expect(b.feed("Enter", 100)).toBe("8436539078173");
-  });
-  it("teclas sueltas o muy separadas no forman un código", () => {
-    const b = createKeyBuffer(1000);
-    b.feed("1", 0);
-    b.feed("2", 5000);
-    expect(b.feed("Enter", 5010)).toBeNull();
-  });
-  it("Mayúsculas (códigos con letras) no corta el código; un espacio sí", () => {
-    const b = createKeyBuffer();
-    ["Shift", "A", "B", "1", "2"].forEach((k, i) => b.feed(k, i));
-    expect(b.feed("Enter", 10)).toBe("AB12");
-    ["1", "2", " ", "3", "4"].forEach((k, i) => b.feed(k, 20 + i));
-    expect(b.feed("Enter", 30)).toBeNull();
+describe("albarán con más de 999 unidades de un producto", () => {
+  it("1200 es una cantidad; un código sigue siendo un código", () => {
+    expect(interpretCount("1200", 0, "add")).toMatchObject({ kind: "barcode" });
+    expect(interpretCount("1200", 0, "add", true)).toEqual({ kind: "ok", total: 1200, delta: 1200 });
+    expect(interpretCount("1150", 1200, "total", true)).toEqual({ kind: "ok", total: 1150, delta: -50 });
+    expect(interpretCount("96385074", 0, "add", true)).toMatchObject({ kind: "barcode" });
+    expect(interpretCount("08410", 0, "add", true)).toMatchObject({ kind: "barcode" });
   });
 });
