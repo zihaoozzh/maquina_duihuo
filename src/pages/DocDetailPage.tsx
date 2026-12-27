@@ -11,7 +11,7 @@ import MoreOptions from "../components/MoreOptions";
 import PricingControls from "../components/PricingControls";
 import { addCount, catalogProduct, countsPending, db, deleteDocument, uncheckLine, updateDocument, updatePricing, type DocLine } from "../lib/db";
 import { altaSiProcede, enviarCambiosDePrecio, enviarPvpDeLinea } from "../lib/bohaoAlta";
-import { sincronizarConBohao } from "../lib/bohaoAuto";
+import { sincronizarConBohao, terminarAlSalir } from "../lib/bohaoAuto";
 import type { CatalogProduct } from "../lib/catalog";
 import { findScannedLine, forgetBoxCode, loadBoxCodes, rememberBoxCode } from "../lib/boxCodes";
 import { formatEur, formatQty } from "../lib/num";
@@ -69,7 +69,7 @@ export default function DocDetailPage() {
   // Al salir de la pantalla se da por terminado de comprobar
   const alSalir = useRef<() => void>(() => {});
   alSalir.current = () => {
-    if (doc && lines && checking) void sincronizarConBohao(doc, lines);
+    if (checking) void terminarAlSalir(id);
   };
   useEffect(() => () => alSalir.current(), []);
 

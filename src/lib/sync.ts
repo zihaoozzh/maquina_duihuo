@@ -16,6 +16,7 @@ import { getClient, getUserId, isReady, subscribeCloud } from "./cloud";
 import type { CatalogProduct } from "./catalog";
 import { syncCommonSuppliers } from "./commonSuppliers";
 import { addMissingSuppliers } from "./suppliers";
+import { enviarApuntados } from "./bohaoAuto";
 
 const BATCH = 500;
 const PAGE = 1000;
@@ -699,6 +700,7 @@ export function syncNow(): Promise<void> {
         // Lo último: si un archivo no se puede subir, los albaranes ya han subido y bajado igual
         await pushFiles(sb);
         setState({ status: "idle", lastSync: Date.now() });
+        void enviarApuntados(); // albaranes terminados que esperaban a que subiera lo contado
       } catch (e) {
         console.error(e);
         setState({ status: "error", error: e instanceof Error ? e.message : String(e) });

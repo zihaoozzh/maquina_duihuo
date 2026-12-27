@@ -18,10 +18,32 @@ const sent = (): Record<string, number> => {
   }
 };
 
+/**
+ * Albaranes terminados cuyo envío aún no ha podido salir (lo contado no había subido, sin internet…). Se apuntan en
+ * este móvil y se reintentan al acabar cada sincronización, aunque la persona ya no esté en esa pantalla.
+ */
+const POR_ENVIAR = "bohao-por-enviar";
+const apuntados = async (): Promise<string[]> => ((await db.meta.get(POR_ENVIAR))?.value as string[] | undefined) ?? [];
+const apuntar = (docId: string, si: boolean) =>
+  db.transaction("rw", db.meta, async () => {
+    const ids = await apuntados();
+    if (ids.includes(docId) !== si) await db.meta.put({ key: POR_ENVIAR, value: si ? [...ids, docId] : ids.filter((x) => x !== docId) });
+  });
+
+/** Los envíos de un mismo albarán van de uno en uno: el segundo ya ve el trabajo del primero y no duplica el stock. */
+const enCurso = new Map<string, Promise<void>>();
+
 /** Llamar cuando cambia el albarán, sus líneas o el catálogo. Idempotente y sin lanzar errores.
  *  `reintento`: la persona ha pulsado «Reintentar» o ha elegido proveedor; solo así se vuelve a enviar tras un error.
  *  `contando`: se está comprobando ahora mismo. Se cuenta caja a caja, así que si aún falta algo no se da por terminado. */
 export async function sincronizarConBohao(doc: DeliveryDoc, lines: DocLine[], proveedor?: number, reintento = false, contando = false): Promise<void> {
+  const turno = (enCurso.get(doc.id) ?? Promise.resolve()).then(() => sincronizar(doc, lines, proveedor, reintento, contando));
+  enCurso.set(doc.id, turno);
+  await turno;
+  if (enCurso.get(doc.id) === turno) enCurso.delete(doc.id);
+}
+
+async function sincronizar(doc: DeliveryDoc, lines: DocLine[], proveedor: number | undefined, reintento: boolean, contando: boolean): Promise<void> {
   try {
     if (lines.length === 0 || !esAlbaranNuevo(doc)) return;
     // Sin el catálogo de Bohao en este móvil, todo parecería nuevo: se espera a que baje
@@ -30,17 +52,18 @@ export async function sincronizarConBohao(doc: DeliveryDoc, lines: DocLine[], pr
       await enviarPreciosAlSubir(doc, lines);
     }
     if (!lines.every((l) => l.checkedAt)) return;
+    // 24 de 48: puede venir otra caja. El envío es uno solo, así que espera a «Terminar de comprobar» (o a salir)
+    if (contando && lines.some((l) => l.qty != null && l.received < l.qty)) return await apuntar(doc.id, false);
+    await apuntar(doc.id, true); // hasta que salga
     // Esperar a que lo comprobado esté ya subido: el agente lo lee de la base de datos compartida
     if (lines.some((l) => l.checkDirty) || (await countsPending(lines.map((l) => l.id)))) return;
-    // 24 de 48: puede venir otra caja. El envío es uno solo, así que espera a «Terminar de comprobar» (o a salir)
-    if (contando && lines.some((l) => l.qty != null && l.received < l.qty)) return;
     const firma = lines.reduce((s, l) => s + (l.checkedAt ?? 0) + l.received * 1000 + (l.salePrice ?? 0) * 7, 0);
     const done = sent();
     const last = await latestJob(doc.id);
     // En marcha o ya hecho: nunca otro envío (el stock se sumaría dos veces). Tras un error, solo con «Reintentar».
     const viejoManual = !!last && !last.options?.auto && (last.status === "simulado" || last.status === "aprobado"); // restos del panel antiguo
-    if (last && !viejoManual && last.status !== "cancelado" && !(last.status === "error" && reintento)) return;
-    if (done[doc.id] === firma) return;
+    if (last && !viejoManual && last.status !== "cancelado" && !(last.status === "error" && reintento)) return await apuntar(doc.id, false);
+    if (done[doc.id] === firma) return await apuntar(doc.id, false);
     const pricing = pricingOf(doc);
     const unit: Record<string, number> = {};
     const pvp: Record<string, number | null> = {};
@@ -64,6 +87,7 @@ export async function sincronizarConBohao(doc: DeliveryDoc, lines: DocLine[], pr
     await enqueue(doc.id, options);
     done[doc.id] = firma;
     localStorage.setItem(SENT_KEY, JSON.stringify(done));
+    await apuntar(doc.id, false);
   } catch (e) {
     console.warn("Bohao: envío automático pendiente", e);
   }
@@ -75,4 +99,24 @@ export async function reintentarEnvio(doc: DeliveryDoc, lines: DocLine[], provee
   delete done[doc.id];
   localStorage.setItem(SENT_KEY, JSON.stringify(done));
   await sincronizarConBohao(doc, lines, proveedor, true);
+}
+
+/** Al salir de la pantalla de comprobar: se da por terminado con lo que haya guardado en el móvil. */
+export async function terminarAlSalir(docId: string): Promise<void> {
+  const doc = await db.docs.get(docId);
+  if (doc) await sincronizarConBohao(doc, await db.lines.where("docId").equals(docId).toArray());
+}
+
+/** Llamar al acabar cada sincronización: envía lo apuntado que ya se pueda enviar. Nunca lanza. */
+export async function enviarApuntados(): Promise<void> {
+  try {
+    for (const id of await apuntados()) {
+      const lines = await db.lines.where("docId").equals(id).toArray();
+      // Borrado, o se ha desmarcado algo: ya no está terminado
+      if (!(await db.docs.get(id)) || !lines.length || !lines.every((l) => l.checkedAt)) await apuntar(id, false);
+      else await terminarAlSalir(id);
+    }
+  } catch (e) {
+    console.warn("Bohao: envíos pendientes sin revisar", e);
+  }
 }
