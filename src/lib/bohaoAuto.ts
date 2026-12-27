@@ -4,7 +4,7 @@
  *  2. Al terminar de comprobar todas las líneas: se deja UN trabajo «albarán» con lo realmente recibido; el agente lo
  *     simula y lo escribe solo (albarán, stock, coste y los PVP escritos). El stock entra solo aquí, nunca antes.
  */
-import { db, type DeliveryDoc, type DocLine } from "./db";
+import { countsPending, db, type DeliveryDoc, type DocLine } from "./db";
 import { enqueue, latestJob, pvpYaEnviados, type BohaoOptions } from "./bohao";
 import { altaSiProcede, enviarPreciosAlSubir, esAlbaranNuevo, resolverProveedor } from "./bohaoAlta";
 import { pricingOf, rateOf, unitPrice } from "./pricing";
@@ -19,8 +19,9 @@ const sent = (): Record<string, number> => {
 };
 
 /** Llamar cuando cambia el albarán, sus líneas o el catálogo. Idempotente y sin lanzar errores.
- *  `reintento`: la persona ha pulsado «Reintentar» o ha elegido proveedor; solo así se vuelve a enviar tras un error. */
-export async function sincronizarConBohao(doc: DeliveryDoc, lines: DocLine[], proveedor?: number, reintento = false): Promise<void> {
+ *  `reintento`: la persona ha pulsado «Reintentar» o ha elegido proveedor; solo así se vuelve a enviar tras un error.
+ *  `contando`: se está comprobando ahora mismo. Se cuenta caja a caja, así que si aún falta algo no se da por terminado. */
+export async function sincronizarConBohao(doc: DeliveryDoc, lines: DocLine[], proveedor?: number, reintento = false, contando = false): Promise<void> {
   try {
     if (lines.length === 0 || !esAlbaranNuevo(doc)) return;
     // Sin el catálogo de Bohao en este móvil, todo parecería nuevo: se espera a que baje
@@ -30,7 +31,9 @@ export async function sincronizarConBohao(doc: DeliveryDoc, lines: DocLine[], pr
     }
     if (!lines.every((l) => l.checkedAt)) return;
     // Esperar a que lo comprobado esté ya subido: el agente lo lee de la base de datos compartida
-    if (lines.some((l) => l.checkDirty)) return;
+    if (lines.some((l) => l.checkDirty) || (await countsPending(lines.map((l) => l.id)))) return;
+    // 24 de 48: puede venir otra caja. El envío es uno solo, así que espera a «Terminar de comprobar» (o a salir)
+    if (contando && lines.some((l) => l.qty != null && l.received < l.qty)) return;
     const firma = lines.reduce((s, l) => s + (l.checkedAt ?? 0) + l.received * 1000 + (l.salePrice ?? 0) * 7, 0);
     const done = sent();
     const last = await latestJob(doc.id);
