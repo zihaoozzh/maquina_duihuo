@@ -20,7 +20,7 @@ vi.mock("./bohao", () => ({
 }));
 
 import { altaSiProcede, AUTO_DESDE, enviarCambiosDePrecio, enviarPreciosAlSubir, enviarPvpDeLinea } from "./bohaoAlta";
-import { reintentarEnvio, sincronizarConBohao } from "./bohaoAuto";
+import { enviarApuntados, reintentarEnvio, sincronizarConBohao, terminarAlSalir } from "./bohaoAuto";
 import { db, type DeliveryDoc, type DocLine } from "./db";
 import { unitBarcode } from "./ean";
 
@@ -150,6 +150,58 @@ describe("envío del albarán al terminar", () => {
   });
   it("si ha llegado todo, se envía sin esperar a «Terminar de comprobar»", async () => {
     await sincronizarConBohao(nuevo(), [linea("8435216529809")], undefined, false, true);
+    expect(albaranes).toHaveBeenCalledTimes(1);
+  });
+  describe("sale del albarán antes de que suba lo contado", () => {
+    const guardar = async (received = 6) => {
+      const l = { ...linea("8435216529809"), received };
+      await Promise.all([db.docs.clear(), db.lines.clear(), db.counts.clear(), db.meta.delete("bohao-por-enviar")]);
+      await db.docs.put(nuevo());
+      await db.lines.put(l);
+      await db.counts.put({ id: "s1", lineId: l.id, kind: "sumar", qty: received, at: 1, by: null, dirty: 1 });
+      return l;
+    };
+    const subido = () => db.counts.update("s1", { dirty: 0 });
+    it("se envía solo, una vez, cuando ha subido", async () => {
+      await guardar();
+      await terminarAlSalir("d");
+      await enviarApuntados();
+      expect(albaranes).not.toHaveBeenCalled();
+      await subido();
+      await enviarApuntados();
+      await enviarApuntados();
+      expect(albaranes).toHaveBeenCalledTimes(1);
+    });
+    it("si falla el envío, se vuelve a intentar", async () => {
+      vi.spyOn(console, "warn").mockImplementation(() => {});
+      await guardar();
+      await subido();
+      albaranes.mockRejectedValueOnce(new Error("sin red"));
+      await terminarAlSalir("d");
+      await enviarApuntados();
+      expect(albaranes).toHaveBeenCalledTimes(2);
+    });
+    it("si vuelve a entrar a seguir contando, no se envía a medias", async () => {
+      const l = await guardar(2);
+      await terminarAlSalir("d");
+      await sincronizarConBohao(nuevo(), [l], undefined, false, true);
+      await subido();
+      await enviarApuntados();
+      expect(albaranes).not.toHaveBeenCalled();
+    });
+    it("si se desmarca algo, ya no está terminado", async () => {
+      const l = await guardar();
+      await terminarAlSalir("d");
+      await db.lines.update(l.id, { checkedAt: null });
+      await subido();
+      await enviarApuntados();
+      expect(albaranes).not.toHaveBeenCalled();
+    });
+  });
+  it("dos llamadas a la vez dejan un solo envío", async () => {
+    albaranes.mockImplementation(async () => void ultimo.mockResolvedValue({ status: "pendiente", options: { auto: true } }));
+    const ls = [linea("8435216529809")];
+    await Promise.all([sincronizarConBohao(nuevo(), ls), sincronizarConBohao(nuevo(), ls)]);
     expect(albaranes).toHaveBeenCalledTimes(1);
   });
   it("ya hecho no se repite ni con «Reintentar»: el stock se sumaría dos veces", async () => {

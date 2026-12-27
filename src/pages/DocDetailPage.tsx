@@ -20,7 +20,7 @@ import MoreOptions from "../components/MoreOptions";
 import PricingControls from "../components/PricingControls";
 import { addCount, catalogProduct, countsPending, db, deleteDocument, dismissShortages, uncheckLine, updateDocument, updatePricing, type DocLine } from "../lib/db";
 import { altaSiProcede, enviarCambiosDePrecio, enviarPvpDeLinea } from "../lib/bohaoAlta";
-import { sincronizarConBohao } from "../lib/bohaoAuto";
+import { sincronizarConBohao, terminarAlSalir } from "../lib/bohaoAuto";
 import { normalizeText } from "../lib/parse";
 import type { CatalogProduct } from "../lib/catalog";
 import { findScannedLine, forgetBoxCode, loadBoxCodes, rememberBoxCode } from "../lib/boxCodes";
@@ -82,7 +82,7 @@ export default function DocDetailPage() {
   }, [doc, lines, hayCatalogo, porSubir, counting]);
   const onLeave = useRef<() => void>(() => {});
   onLeave.current = () => {
-    if (doc && lines && counting) void sincronizarConBohao(doc, lines);
+    if (counting) void terminarAlSalir(id);
   };
   useEffect(() => () => onLeave.current(), []);
 
