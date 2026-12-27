@@ -7,6 +7,7 @@ import { formatEur } from "../lib/num";
 import { cambiarPrecioDeVenta, cambioDePrecio, cambioRaro, revisarCambioDePrecio } from "../lib/precioCaja";
 import { parseSalePrice } from "../lib/salePrice";
 import { t } from "../lib/i18n";
+import { useBackToClose } from "../lib/backToClose";
 import Icon from "./Icon";
 
 /** La caja suele tardar menos de un minuto */
@@ -15,11 +16,9 @@ const AVISO_HECHO_MS = 5 * 60 * 1000;
 
 interface Props {
   product: CatalogProduct;
-  /** Con la ventana abierta no se escanea: el producto no debe cambiar mientras se escribe */
-  onEditing?: (editing: boolean) => void;
 }
 
-export default function CambiarPrecio({ product, onEditing }: Props) {
+export default function CambiarPrecio({ product }: Props) {
   const [open, setOpen] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   // Sin el agente de Bohao (productos subidos con un Excel) el precio no llegaría a ninguna caja
@@ -37,15 +36,11 @@ export default function CambiarPrecio({ product, onEditing }: Props) {
     const timer = setInterval(mirar, 4000);
     return () => clearInterval(timer);
   }, [enviando, product.key]);
-  useEffect(() => {
-    onEditing?.(open);
-    return () => onEditing?.(false);
-  }, [open, onEditing]);
 
   if (!conCaja) return null;
   const hecho = cambio?.estado === "hecho" && cambio.pvp === product.pvp && now - cambio.at < AVISO_HECHO_MS;
   return (
-    <div className="mt-3 space-y-2">
+    <div className="space-y-2">
       {enviando && (
         <p role="status" className="rounded-2xl bg-amber-50 p-3 text-center text-lg font-semibold text-amber-900">
           {formatEur(cambio.pvp)} · {now - cambio.at > CAJA_NO_CONTESTA_MS ? t("La caja no contesta. Si está apagada, el precio se cambiará solo al encenderla.") : t("Enviando a la caja…")}
@@ -61,7 +56,7 @@ export default function CambiarPrecio({ product, onEditing }: Props) {
           {formatEur(cambio.pvp)} · {t("La caja no ha podido cambiar el precio. Inténtalo otra vez.")}
         </p>
       )}
-      <button type="button" className="btn-primary w-full" onClick={() => setOpen(true)}>
+      <button type="button" className="btn-secondary min-h-15 w-full" onClick={() => setOpen(true)}>
         {product.pvp ? t("Cambiar el precio") : t("Poner precio")}
       </button>
       {open && <Ventana product={product} onClose={() => setOpen(false)} />}
@@ -70,6 +65,7 @@ export default function CambiarPrecio({ product, onEditing }: Props) {
 }
 
 function Ventana({ product, onClose }: { product: CatalogProduct; onClose: () => void }) {
+  useBackToClose(onClose);
   const [text, setText] = useState("");
   const [seguro, setSeguro] = useState(false);
   const [saving, setSaving] = useState(false);
@@ -94,7 +90,7 @@ function Ventana({ product, onClose }: { product: CatalogProduct; onClose: () =>
 
   // Arriba de la pantalla: abajo, el teclado del móvil taparía el botón
   return (
-    <div className="fixed inset-0 z-40 flex items-start justify-center bg-black/40" onClick={onClose}>
+    <div className="fixed inset-0 z-40 !m-0 flex items-start justify-center bg-black/40" onClick={onClose}>
       <form
         role="dialog"
         aria-modal="true"

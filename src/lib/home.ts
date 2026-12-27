@@ -76,6 +76,13 @@ export function summarize(docs: DeliveryDoc[], tallies: Tallies, now: number): H
   return { docCount: docs.length, pending, shortages };
 }
 
+/** ¿Este albarán tiene ahora mismo el aviso «No llegó todo» en Inicio? */
+export function hasShortageNotice(doc: DeliveryDoc, lines: CountedLine[]): boolean {
+  const tallies: Tallies = new Map();
+  for (const l of lines) tallyLine(tallies, l);
+  return summarize([doc], tallies, Date.now()).shortages.length > 0;
+}
+
 export function useHomeSummary(): HomeSummary | undefined {
   return useLiveQuery(async () => {
     const docs = await db.docs.orderBy("createdAt").reverse().toArray();

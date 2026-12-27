@@ -692,7 +692,11 @@ export function findSupplier(rows: Row[]): string {
     const m = /reservad[ao] a (?:la empresa|favor de) ([A-ZÑ0-9][A-ZÑ0-9&.' -]{1,40}?)(?= hasta| en | y |,|\.|$)/.exec(t);
     if (m) return m[1].trim();
   }
-  return (cells.find((t) => !DOC_TITLE_RE.test(t)) ?? "").slice(0, 60);
+  // Sin empresa a la vista: vale el primer texto que haya ANTES de la tabla. Los títulos de las columnas
+  // («Código de barras», «Descripción»…) no son un proveedor: si no hay nada más, no consta y se pregunta.
+  const header = findHeader<LineField>(rows, LINE_HEADER_MATCHERS, { minFields: 3, required: ["qty", "price", "total"] });
+  const above = header ? new Set(rows.slice(0, header.rowIndex).flat().map((c) => c.text.trim())) : null;
+  return (cells.find((t) => !DOC_TITLE_RE.test(t) && (!above || above.has(t))) ?? "").slice(0, 60);
 }
 
 /** NIF/CIF español (B19511807, 12345678Z): no es un número de factura */
