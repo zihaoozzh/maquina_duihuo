@@ -5,11 +5,12 @@ import Icon, { type IconName } from "./Icon";
 
 const NAV: { to: string; label: string; icon: IconName }[] = [
   { to: "/", label: "Inicio", icon: "home" },
-  { to: "/escanear", label: "Escanear", icon: "scan" },
-  { to: "/subir", label: "Subir", icon: "upload" },
   { to: "/albaranes", label: "Albaranes", icon: "file" },
   { to: "/ajustes", label: "Ajustes", icon: "settings" },
 ];
+
+/** Pantallas que se abren desde los botones del Inicio: su pestaña es «Inicio» */
+const FROM_HOME = ["/", "/subir", "/escanear", "/fotos"];
 
 const ROOTS = NAV.map((n) => n.to);
 
@@ -58,9 +59,9 @@ export default function Layout({ children }: { children: ReactNode }) {
       </header>
       <main className="flex-1 px-4 pt-4 pb-[calc(var(--nav-h)+1.5rem)]">{children}</main>
       <nav className="fixed inset-x-0 bottom-0 z-20 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)]">
-        <div className="mx-auto grid max-w-3xl grid-cols-5">
+        <div className="mx-auto grid max-w-3xl grid-cols-3">
           {NAV.map((n) => {
-            const active = n.to === "/" ? pathname === "/" : pathname.startsWith(n.to);
+            const active = n.to === "/" ? FROM_HOME.includes(pathname) : pathname.startsWith(n.to);
             return (
               <Link
                 key={n.to}
