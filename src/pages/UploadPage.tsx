@@ -21,7 +21,7 @@ import { findDuplicate } from "../lib/lookups";
 import PageTitle from "../components/PageTitle";
 import MoreOptions from "../components/MoreOptions";
 import ColumnMapper, { type IvaQuestion, type MapperMeta } from "../components/ColumnMapper";
-import { lineKey, supplierKey, type ExcelMapping } from "../lib/excelMapping";
+import { decideIva, lineKey, supplierKey, type ExcelMapping } from "../lib/excelMapping";
 import { forgetMapping, mappingKeys, saveMapping } from "../lib/mappings";
 import { prepareAiDocument, prepareExcel, type ExcelRead } from "../lib/importer";
 import { aiAvailable, askAiDocumentPages, askAiExcel, type AiBlock, type AiDocResult } from "../lib/ai";
@@ -315,7 +315,9 @@ export default function UploadPage() {
     const sup = (await listSuppliers()).find((s) => supplierKey(s.name) === supplierKey(name));
     const knows = !!sup && (!!sup.doc || Object.keys(sup.excel?.mapping.columns ?? {}).length > 0);
     // Columnas recordadas de otro proveedor: su IVA no vale para este. Si los totales no lo aclaran, se pregunta
-    if (excelChoice && guessed && !knows && before !== supplierKey(name) && check?.kind !== "final" && check?.kind !== "base") {
+    // (si lo dice el título de la columna del precio, vale para cualquier proveedor y no se pregunta)
+    const byTitle = !!excelChoice && /^header_/.test(decideIva(excelChoice.matrix, excelChoice.mapping, []).reason);
+    if (excelChoice && guessed && !knows && !byTitle && before !== supplierKey(name) && check?.kind !== "final" && check?.kind !== "base") {
       setPricingEdit(null);
       setIvaQuestion("ask");
     }

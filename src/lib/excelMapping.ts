@@ -92,7 +92,8 @@ const CN_HEADERS: [RegExp, string][] = [
 ];
 
 export function translateHeader(text: string): string {
-  let s = text;
+  // «Precio_Sin_Iva», «CODIGO_BARRAS»: los programas de facturación ponen guiones bajos en vez de espacios
+  let s = text.replace(/_/g, " ");
   for (const [re, w] of CN_HEADERS) s = s.replace(re, w);
   return s.replace(/\s+/g, " ").trim();
 }
@@ -104,9 +105,23 @@ const CON_IVA_RE = /con iva|c\/ ?iva|iva incl|iva inc|incl\.? ?iva|含税/i;
 
 /** Precio de venta al público (PVP): solo se toma como precio de compra si no hay ningún otro */
 const RETAIL_RE = /venta|p\.?v\.?p|recomendad|publico/;
+/** «Base con Dto», «Precio con descuento»: es un precio, no un % de descuento */
+const WITH_DISCOUNT_RE = /con (dto|descuento)/;
 const EXCEL_HEADER_MATCHERS: typeof LINE_HEADER_MATCHERS = {
   ...LINE_HEADER_MATCHERS,
-  price: LINE_HEADER_MATCHERS.price.map((m) => (h: string) => (RETAIL_RE.test(h) ? Math.min(1, m(h)) : m(h))),
+  description: [...LINE_HEADER_MATCHERS.description, (h) => (h === "titulo" ? 2 : 0)],
+  qty: [...LINE_HEADER_MATCHERS.qty, (h) => (h === "ctd" ? 3 : 0)],
+  price: [
+    ...LINE_HEADER_MATCHERS.price.map((m) => (h: string) => (RETAIL_RE.test(h) ? Math.min(1, m(h)) : m(h))),
+    // Por debajo de «Precio» y de «precio sin dto.», que son el precio de lista
+    (h) => (/^precio (unitario |unidad )?sin iva$/.test(h) ? 2.5 : 0),
+    // «Base» también puede ser la base imponible de la línea: solo se queda si cuadra con el importe
+    (h) => (h === "base" ? 1 : 0),
+  ],
+  discount: LINE_HEADER_MATCHERS.discount.map((m) => (h: string) => (WITH_DISCOUNT_RE.test(h) ? 0 : m(h))),
+  // «Precio unitario neto» es lo que cuesta una unidad, no el importe de la línea
+  total: LINE_HEADER_MATCHERS.total.map((m) => (h: string) => (/precio/.test(h) ? 0 : m(h))),
+  net: [...LINE_HEADER_MATCHERS.net, (h) => (/^(base|precio( unitario| unidad)?) (con (dto|descuento)|neto)$/.test(h) ? 2 : 0)],
 };
 
 /** Número de columnas de la hoja */
@@ -142,16 +157,25 @@ export function guessMapping(sheet: Sheet, defaults: { pricesWithIva?: boolean; 
     // Hay «Precio» y precio ya con descuento/IVA («CIVA»…): el que cuadre con el importe de más filas.
     // Si hay columna de descuento, el precio de lista también cuenta con su descuento: así «原价» + «折扣»
     // (que es el precio exacto) no pierde contra «折后价», que viene redondeado a céntimos.
+    const body = sheet.matrix.slice(header.rowIndex + 1);
+    /** Filas en las que cantidad × precio (− descuento) da el importe */
+    const fits = (col: number, withDiscount: boolean, totalCol = columns.total!) =>
+      body.filter((r) => {
+        const q = parseNumber(r[columns.qty!] ?? ""), p = parseNumber(r[col] ?? ""), t = parseNumber(r[totalCol] ?? "");
+        const d = withDiscount && columns.discount != null ? (parseDiscount(r[columns.discount] ?? "") ?? 0) : 0;
+        return q != null && p != null && t != null && Math.abs(q * p * (1 - d / 100) - t) <= Math.max(0.05, Math.abs(t) * 0.01);
+      }).length;
     if (columns.price != null && header.columns.net && columns.qty != null && columns.total != null) {
       const net = header.columns.net.x0;
-      const body = sheet.matrix.slice(header.rowIndex + 1);
-      const fits = (col: number, withDiscount: boolean) =>
-        body.filter((r) => {
-          const q = parseNumber(r[columns.qty!] ?? ""), p = parseNumber(r[col] ?? ""), t = parseNumber(r[columns.total!] ?? "");
-          const d = withDiscount && columns.discount != null ? (parseDiscount(r[columns.discount] ?? "") ?? 0) : 0;
-          return q != null && p != null && t != null && Math.abs(q * p * (1 - d / 100) - t) <= Math.max(0.05, Math.abs(t) * 0.01);
-        }).length;
       if (fits(net, false) > fits(columns.price, true)) columns.price = net;
+    }
+    if (columns.price != null && translatedTitle(sheet.matrix, header.rowIndex, columns.price) === "base") {
+      const rows = body.filter((r) => parseNumber(r[columns.price!] ?? "") != null).length;
+      if (columns.qty == null || columns.total == null || fits(columns.price, true) * 2 < rows) delete columns.price;
+    }
+    if (columns.total == null && columns.qty != null && columns.price != null) {
+      const found = findTotalColumn(body, columns, (col) => fits(columns.price!, true, col));
+      if (found != null) columns.total = found;
     }
     // Columna «Código de barras» vacía y los códigos en otra («GENCOD»): se usa la que los tiene
     if (columns.ean != null) {
@@ -182,6 +206,21 @@ export function guessMapping(sheet: Sheet, defaults: { pricesWithIva?: boolean; 
   return { ...base, headerRow: -1, columns: inferFromParsed(sheet.matrix) };
 }
 
+const translatedTitle = (matrix: string[][], headerRow: number, col: number) => normalizeText(translateHeader(matrix[headerRow]?.[col] ?? ""));
+
+/**
+ * Ningún título dice cuál es el importe («BRUTO»): vale la columna en la que cantidad × precio cuadra en casi
+ * todas las filas. Solo cuentan las filas con más de una unidad: con una, el precio y el importe son iguales.
+ */
+function findTotalColumn(body: string[][], columns: ExcelMapping["columns"], fits: (col: number) => number): number | undefined {
+  const rows = body.filter((r) => parseNumber(r[columns.qty!] ?? "") != null && parseNumber(r[columns.price!] ?? "") != null);
+  const several = rows.filter((r) => Math.abs(parseNumber(r[columns.qty!] ?? "")!) > 1).length;
+  if (several < 2) return undefined;
+  const used = new Set(Object.values(columns));
+  for (let c = 0; c < columnCount(body); c++) if (!used.has(c) && fits(c) >= rows.length * 0.9) return c;
+  return undefined;
+}
+
 /**
  * Datos del documento que vienen en las columnas (Excel «listado» sin cabecera de documento):
  * - si lo que se ha tomado por proveedor es en realidad un título de columna («Número de Factura»)
@@ -194,7 +233,8 @@ export function metaFromColumns(matrix: string[][], headerRow: number, supplier:
   const body = headerRow >= 0 ? matrix.slice(headerRow + 1) : [];
   const sup = normalizeText(supplier);
   const inBody = sup ? body.filter((r) => r.some((c) => normalizeText(c) === sup)).length : 0;
-  const supplierOk = supplier && !titles.includes(sup) && inBody < 2 ? supplier : "";
+  // «Cliente : TIENDA, S.L.» es quien compra, no el proveedor
+  const supplierOk = supplier && !/^cliente\b/.test(sup) && !titles.includes(sup) && inBody < 2 ? supplier : "";
   const single = (re: RegExp): string => {
     const c = titles.findIndex((t) => re.test(t));
     if (c < 0) return "";
@@ -552,7 +592,7 @@ export function applyMapping(matrix: string[][], m: ExcelMapping, include: numbe
 // ---------------------------------------------------------------------------
 // ¿Los precios llevan IVA? (mismas reglas que el conversor de proveedores)
 
-export type IvaReason = "iva_sin" | "iva_con" | "iva_total" | "total_con_iva" | "iva_def" | "no_cuadra" | "dto_iva" | "header_con" | "doc_con_req";
+export type IvaReason = "iva_sin" | "iva_con" | "iva_total" | "total_con_iva" | "iva_def" | "no_cuadra" | "dto_iva" | "header_con" | "header_sin" | "doc_con_req";
 
 /** El propio archivo dice que los precios ya llevan IVA y recargo de equivalencia («价格包含IVA和REQ»). */
 const CON_IVA_REQ_RE = /价格含?包?含?\s*IVA\s*(和|及|与)\s*REQ|precios?\s+(incluyen?|con)\s+iva\s+(y|\+)\s+(req|recargo)|iva\s+y\s+(req|recargo)\s+incluid/i;
@@ -570,7 +610,7 @@ const numbersIn = (v: string): number[] => {
  * - la suma es el total y además aparece la base (suma ÷ (1 + IVA)) → precios CON IVA
  * - la suma coincide con un «Total» y el archivo no habla de IVA → se dejan como están
  * - el «descuento» es ~17,3 % en todas las filas → en realidad es el IVA (precio con IVA)
- * - el título del precio dice «con IVA» / «含税» → precio con IVA
+ * - el título del precio dice «con IVA» / «含税» → precio con IVA (y «sin IVA» → precio sin IVA)
  * - hay un total en el archivo pero la suma no cuadra ni con IVA ni sin él → no se suma nada y se
  *   avisa (casi siempre falta alguna fila o una columna está mal: sumar el IVA sería adivinar)
  * - si el archivo no tiene totales, se suma el IVA por defecto.
@@ -579,7 +619,8 @@ export function decideIva(matrix: string[][], m: ExcelMapping, lines: ParsedLine
   const rate = 1 + m.ivaRate / 100;
   if (includesIvaAndReq(matrix)) return { pricesWithIva: true, reason: "doc_con_req" };
   const priceTitle = m.headerRow >= 0 && m.columns.price != null ? (matrix[m.headerRow]?.[m.columns.price] ?? "") : "";
-  if (CON_IVA_RE.test(normalizeText(priceTitle)) || /含税/.test(priceTitle)) return { pricesWithIva: true, reason: "header_con" };
+  if (CON_IVA_RE.test(normalizeText(priceTitle.replace(/_/g, " "))) || /含税/.test(priceTitle)) return { pricesWithIva: true, reason: "header_con" };
+  if (/^precio (unitario |unidad )?sin iva$/.test(normalizeText(translateHeader(priceTitle)))) return { pricesWithIva: false, reason: "header_sin" };
   if (lines.length && lines.filter((l) => l.discount != null && l.discount >= 17.1 && l.discount <= 17.5).length >= 0.95 * lines.length)
     return { pricesWithIva: true, reason: "dto_iva" };
   const sumList = lines.reduce((s, l) => s + (l.qty ?? 0) * (l.price ?? 0), 0);
@@ -662,7 +703,7 @@ export function ivaAdvice(matrix: string[][], m: ExcelMapping, lines: ParsedLine
   if (unreadRows > 0 || lines.length === 0) return {};
   const d = decideIva(matrix, m, lines);
   // «si» = sumar el IVA (los precios no lo llevan); «no» = los precios ya lo llevan
-  const sure = d.reason === "iva_sin" || d.reason === "iva_con" || d.reason === "header_con" || d.reason === "dto_iva" || d.reason === "doc_con_req" ? (d.pricesWithIva ? "no" : "si") : undefined;
+  const sure = d.reason === "iva_sin" || d.reason === "iva_con" || d.reason === "header_con" || d.reason === "header_sin" || d.reason === "dto_iva" || d.reason === "doc_con_req" ? (d.pricesWithIva ? "no" : "si") : undefined;
   const mode = m.ivaMode ?? "auto";
   if (mode === "auto") {
     if (sure) return { learn: sure };
