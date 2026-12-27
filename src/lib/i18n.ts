@@ -4,6 +4,17 @@ import { useSyncExternalStore } from "react";
 export type Lang = "es" | "zh";
 
 const ZH: Record<string, string> = {
+  "Cambiar número, fecha o IVA": "修改编号、日期或增值税",
+  "Este albarán no trae el total. Mira que las cantidades y los precios estén bien.": "这张单子没有写总额。请看看数量和价格对不对。",
+  "Compara las cantidades y los precios con el albarán.": "把数量和价格跟送货单对一对。",
+  "Otro móvil acaba de contar este producto. Pon solo lo que has contado tú.": "另一台手机刚核对了这个商品。只填你自己数的数量。",
+  "Otro móvil ha dejado este producto sin comprobar.": "另一台手机把这个商品改成了未核对。",
+  "Han llegado, pero faltan unidades": "到了，但数量不够",
+  "¿Seguro que se vende a": "确定卖",
+  "Es menos de lo que cuesta.": "比进货价还低。",
+  "Es muy distinto del precio de ahora.": "和现在的价格差很多。",
+  "Sí, está bien ese precio": "对，就是这个价格",
+  "Volver a escribirlo": "重新输入",
   "Ha llegado mercancía": "货到了",
   "Se mandará a Bohao al volver al inicio": "返回首页后会发送到博浩",
   "¿Cuántas han llegado ahora?": "这次到了多少？",

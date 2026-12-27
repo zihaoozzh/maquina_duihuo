@@ -34,6 +34,8 @@ export interface ExcelRead {
   footerTotals: number[];
   /** Viene de un PDF o una foto leídos con IA (no hay columnas que recordar, solo el IVA y filas quitadas) */
   fromDocument?: boolean;
+  /** Leído de una imagen (foto o PDF escaneado): siempre se revisa */
+  fromImage?: boolean;
   /** Líneas con cantidades o precios imposibles */
   absurd?: number;
   /** Formato tomado del catálogo común (para confirmarlo o corregirlo al importar) */

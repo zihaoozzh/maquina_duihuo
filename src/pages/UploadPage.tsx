@@ -5,6 +5,7 @@ import { parseDocument, type ParsedDocument, type Row } from "../lib/parse";
 import { planPdf, withLearnedLayout } from "../lib/pdfTemplate";
 import { formatDate, formatEur } from "../lib/num";
 import { checkTotals, type TotalsCheck } from "../lib/totals";
+import { totalsProveIt } from "../lib/autoSave";
 import PricingControls from "../components/PricingControls";
 import { db, saveDocument, type DocSource } from "../lib/db";
 import { docTotalWithTax, type Pricing } from "../lib/pricing";
@@ -187,6 +188,7 @@ export default function UploadPage() {
     }
     setNotice("");
     const excel = await prepareAiDocument(r.doc, supplierRef.current?.name);
+    excel.fromImage = !rows;
     if (rows) excel.mapping = withLearnedLayout(excel.mapping, rows, r.doc.lines, excel.footerTotals);
     setStep({ kind: "map", excel });
     return true;
@@ -225,6 +227,7 @@ export default function UploadPage() {
     setFiles(picked);
     setConfirmedSupplier(supplier?.name ?? "");
     setExcelChoice(null);
+    setExcelRead(null);
     setGuessed(false);
     setStep({ kind: "reading", progress: 0 });
     try {
@@ -325,12 +328,19 @@ export default function UploadPage() {
     (supplierKey(confirmedSupplier) === supplierKey(meta.supplier) ||
       (!guessed && (!!suppliers?.some((s) => supplierKey(s.name) === supplierKey(meta.supplier)) || !!bestBohaoSupplier(meta.supplier, bohaoList))));
   const ivaPending = !!ivaQuestion && !pricingEdit;
-  // Nada que mirar: proveedor ya guardado o recién contestado, ninguna línea dudosa y el total igual que el del papel
-  // (un Excel sin totales también vale: no se lee, se copia). Las fotos siempre se revisan.
+  // Nada que mirar: proveedor ya guardado o recién contestado, ninguna línea dudosa y el total igual que el del papel.
+  // Sin total no se sabe si se ha cogido la columna que es (un Excel puede traer dos precios), así que se mira. Las
+  // fotos y los PDF escaneados siempre se revisan.
   const supplierSure = supplierKnown && (supplierKey(confirmedSupplier) === supplierKey(meta.supplier) || !!suppliers?.some((s) => supplierKey(s.name) === supplierKey(meta.supplier)));
   const source = files[0] ? kindOf(files[0]) : null;
   const nothingToCheck =
-    supplierSure && !ivaPending && !notice && lines.length > 0 && lines.every((l) => l.warnings.length === 0) && (check ? check.kind !== "mismatch" : source === "excel") && source !== "photo";
+    supplierSure &&
+    !ivaPending &&
+    !notice &&
+    lines.every((l) => l.warnings.length === 0) &&
+    source !== "photo" &&
+    !excelRead?.fromImage &&
+    totalsProveIt(lines.map(fromEditable), footer.totals, footer.adjustments, pricing);
   const asking = !supplierKnown || ivaPending;
   useEffect(() => {
     if (step.kind !== "review" || !fresh || settling || !suppliers || asking) return;
@@ -346,7 +356,7 @@ export default function UploadPage() {
         ? ["Hay que decir qué proveedor ha mandado esta mercancía.", "Si no lo sabes, mira el nombre que sale arriba en el albarán."]
         : ivaPending
           ? ["Mira el final del albarán.", "Si al total le suman el IVA, pulsa «No, sin IVA». Si no aparece el IVA o pone «IVA incluido», pulsa «Sí, ya llevan IVA»."]
-          : ["Compara lo que está en amarillo con el albarán.", "Si algo está mal, tócalo y corrígelo. Si todo está bien, pulsa «Sí, guardar»."],
+          : [check ? "Compara lo que está en amarillo con el albarán." : "Compara las cantidades y los precios con el albarán.", "Si algo está mal, tócalo y corrígelo. Si todo está bien, pulsa «Sí, guardar»."],
   );
 
   // Si se sale de la revisión sin guardar, lo leído queda en Inicio para seguir
@@ -681,7 +691,14 @@ export default function UploadPage() {
         </p>
       )}
 
-      <LinesEditor lines={lines} onChange={setLines} pricing={pricing} summary />
+      {!check && cleanLines.length > 0 && (
+        <p className="card flex gap-2 bg-amber-50 text-lg text-amber-950 ring-amber-300">
+          <Icon name="alert" className="mt-1" /> {t("Este albarán no trae el total. Mira que las cantidades y los precios estén bien.")}
+        </p>
+      )}
+
+      {/* Sin total con el que comparar, se enseñan todos: lo que hay que mirar son las cantidades y los precios */}
+      <LinesEditor lines={lines} onChange={setLines} pricing={pricing} summary={!!check} />
 
       <MoreOptions title="Cambiar número, fecha o IVA">
         <div className="grid grid-cols-2 gap-2">

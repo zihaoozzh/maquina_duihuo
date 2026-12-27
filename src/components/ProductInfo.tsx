@@ -12,17 +12,20 @@ import { CheaperForCode } from "./Cheaper";
 
 /** Todo lo que se sabe de un código: producto de la caja + líneas de albaranes. `children`: botón que va antes de los detalles. */
 export default function ProductInfo({ code, children }: { code: string; children?: ReactNode }) {
-  const product = useLiveQuery(() => catalogProduct(code), [code]);
+  const product = useLiveQuery(async () => (await catalogProduct(code)) ?? null, [code]);
   const lines = useLiveQuery(() => findLinesByCode(code), [code]);
   // Muchas tiendas no tienen los productos de la caja en la app: ahí este aviso saldría siempre y no dice nada
   const hasCatalog = useLiveQuery(async () => (await db.catalog.count()) > 0, []);
   // El precio de venta se dice en voz alta una vez por producto (el de compra nunca: puede haber clientes delante)
   const said = useRef("");
+  // Tiendas sin los productos de la caja: el precio de venta que se puso al comprobar la mercancía
+  const ownPvp = product === null ? (lines?.find((l) => l.salePrice)?.salePrice ?? null) : null;
+  const spoken = product?.pvp || ownPvp;
   useEffect(() => {
-    if (!product?.pvp || said.current === code) return;
+    if (!spoken || said.current === code) return;
     said.current = code;
-    say(formatEur(product.pvp));
-  }, [code, product]);
+    say(formatEur(spoken));
+  }, [code, spoken]);
   if (lines === undefined) return <div className="card text-slate-600">…</div>;
 
   const latest = lines[0];
@@ -41,10 +44,10 @@ export default function ProductInfo({ code, children }: { code: string; children
           <div className="text-2xl font-bold leading-snug">{name || t("No conozco este producto")}</div>
           <div className="text-base text-slate-600">{code}</div>
         </div>
-        {product && (
+        {(product || ownPvp) && (
           <div className="py-3 text-center">
             <div className="text-lg text-slate-600">{t("Se vende a")}</div>
-            <div className="text-[min(4.5rem,19vw)] font-extrabold leading-tight text-slate-900">{product.pvp ? formatEur(product.pvp) : t("Sin precio")}</div>
+            <div className="text-[min(4.5rem,19vw)] font-extrabold leading-tight text-slate-900">{spoken ? formatEur(spoken) : t("Sin precio")}</div>
           </div>
         )}
         {product && <CambiarPrecio key={product.key} product={product} />}

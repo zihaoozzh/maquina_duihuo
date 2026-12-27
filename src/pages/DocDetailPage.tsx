@@ -32,7 +32,7 @@ import { docTotalWithTax, pricingOf } from "../lib/pricing";
 import { t } from "../lib/i18n";
 import Icon from "../components/Icon";
 import { exportDocToExcel } from "../lib/export";
-import { originalFileUrl } from "../lib/sync";
+import { originalFileUrl, syncNow } from "../lib/sync";
 import { useWorkerName } from "../lib/worker";
 
 export default function DocDetailPage() {
@@ -64,6 +64,8 @@ export default function DocDetailPage() {
   /** El aviso para el proveedor se ha copiado (este aparato no tiene «Compartir») */
   const [noCamera, setNoCamera] = useState(false);
   const [sent, setSent] = useState(false);
+  /** Terminado con faltas y llega otra caja: vuelve la cámara */
+  const [moreBoxes, setMoreBoxes] = useState(false);
   /** Se ha entrado con productos por comprobar: al acabar se enseña «Todo comprobado» con el botón de volver */
   const wasPending = useRef(false);
 
@@ -85,6 +87,23 @@ export default function DocDetailPage() {
     if (counting) void terminarAlSalir(id);
   };
   useEffect(() => () => onLeave.current(), []);
+
+  // Contando entre varios: cada móvil ve enseguida lo que cuentan los demás (el resto del tiempo se mira cada 30 s)
+  useEffect(() => {
+    if (!counting) return;
+    const timer = setInterval(() => document.visibilityState === "visible" && void syncNow(), 8000);
+    return () => clearInterval(timer);
+  }, [counting]);
+  // Otro móvil ha contado el producto que está abierto aquí: la pregunta «¿Han llegado 48?» ya no vale (serían 96)
+  const savingLine = useRef(false);
+  const live = open && lines?.find((l) => l.id === open.line.id);
+  useEffect(() => {
+    if (!open || !live || savingLine.current) return;
+    if (live.received === open.line.received && !!live.checkedAt === !!open.line.checkedAt) return;
+    const notice = live.checkedAt ? t("Otro móvil acaba de contar este producto. Pon solo lo que has contado tú.") : t("Otro móvil ha dejado este producto sin comprobar.");
+    // Si mientras tanto se ha cerrado (lo ha guardado este móvil), se queda cerrada
+    setOpen((now) => (now === open ? { ...open, line: live, start: live.checkedAt ? "add" : "total", notice } : now));
+  }, [open, live]);
 
   useHoldReload("albaran", !!editing || !!open);
   useHelp(allChecked ? ["Este albarán ya está terminado. No tienes que hacer nada más.", "Si te has equivocado en algo, búscalo en «Más opciones» y corrígelo."] : null);
@@ -162,6 +181,7 @@ export default function DocDetailPage() {
   }
 
   async function confirmLine(line: DocLine, salePrice: number | null, delta: number) {
+    savingLine.current = true;
     await attempt(async () => {
       // Se guarda lo que ha contado esta persona (+24); si otro móvil cuenta a la vez, se suman
       const received = await addCount(line.id, delta, worker, salePrice);
@@ -176,6 +196,7 @@ export default function DocDetailPage() {
         text: `${line.description} · ${formatQty(received)} ${t("uds")}${d === 0 ? "" : ` · ${d < 0 ? t("Faltan") : t("Sobran")} ${formatQty(Math.abs(d))}`}`,
       });
     });
+    savingLine.current = false;
   }
 
   async function removeDoc() {
@@ -255,6 +276,8 @@ export default function DocDetailPage() {
   // Lo último comprobado arriba, para ver al momento lo que se acaba de hacer
   const done = lines.filter((l) => l.checkedAt).sort((a, b) => (b.checkedAt ?? 0) - (a.checkedAt ?? 0));
   const issues = done.filter(isDiff);
+  // Llegó una caja y falta otra (24 de 48): se ve sin tener que acabar todo el albarán
+  const short = issues.filter((l) => l.qty != null && l.received < l.qty);
   const finished = allChecked;
 
   async function openOriginal() {
@@ -275,7 +298,7 @@ export default function DocDetailPage() {
 
   const list = "divide-y divide-slate-100 overflow-hidden rounded-2xl bg-white";
   const todoShown = todo.filter(matchesTyped);
-  const doneShown = finished ? done.filter((l) => !isDiff(l)) : done;
+  const doneShown = done.filter((l) => (finished ? !isDiff(l) : !short.includes(l)));
   const flashStyle = { ok: "bg-emerald-50 text-emerald-900", diff: "bg-amber-50 text-amber-900" };
 
   if (missing?.picking)
@@ -341,6 +364,11 @@ export default function DocDetailPage() {
               {t("Quitar el aviso de Inicio")}
             </button>
           )}
+          {short.length > 0 && wasPending.current && !moreBoxes && (
+            <button type="button" className="btn-secondary w-full" onClick={() => setMoreBoxes(true)}>
+              {t("Ha llegado otra caja")}
+            </button>
+          )}
           {wasPending.current && (
             <Link to="/" className="btn-primary min-h-16 w-full">
               {t("Volver al inicio")}
@@ -349,7 +377,7 @@ export default function DocDetailPage() {
         </div>
       )}
 
-      {!finished && lines.length > 0 && (
+      {(!finished || (moreBoxes && short.length > 0)) && lines.length > 0 && (
         <div className="space-y-2">
           <Scanner onCode={onCode} paused={!!open} onNoCamera={() => setNoCamera(true)} compact />
           {missing ? (
@@ -389,7 +417,7 @@ export default function DocDetailPage() {
       )}
 
       <BohaoEstado doc={doc} lines={lines} waiting={counting && lines.some((l) => l.qty != null && l.received < l.qty)} />
-      {finished && missing && <MissingCode code={missing.code} onChoose={() => setMissing({ code: missing.code, picking: true })} />}
+      {finished && !(moreBoxes && short.length > 0) && missing && <MissingCode code={missing.code} onChoose={() => setMissing({ code: missing.code, picking: true })} />}
 
       {lines.length === 0 && <p className="card text-center text-base text-slate-600">{t("Este albarán no tiene productos. Añádelos en «Más opciones», «Editar albarán».")}</p>}
 
@@ -405,6 +433,17 @@ export default function DocDetailPage() {
           ) : (
             <p className="px-1 text-base text-slate-600">{t("Ningún producto pendiente con ese código o nombre")}</p>
           )}
+        </section>
+      )}
+
+      {!finished && short.length > 0 && (
+        <section className="space-y-2">
+          <h2 className="px-1 text-lg text-slate-600">{t("Han llegado, pero faltan unidades")}</h2>
+          <ul className={list}>
+            {short.map((l) => (
+              <LineRow key={l.id} line={l} onClick={() => openLine(l)} />
+            ))}
+          </ul>
         </section>
       )}
 
@@ -458,7 +497,7 @@ export default function DocDetailPage() {
 
       {open && (
         <CheckSheet
-          key={open.line.id}
+          key={`${open.line.id}:${open.line.received}:${!!open.line.checkedAt}`}
           line={open.line}
           pricing={pricing}
           bohao={bohaoPorClave.get(open.line.key) ?? null}
@@ -481,12 +520,14 @@ export default function DocDetailPage() {
               setMissing({ code: open.via, picking: true });
             })
           }
-          onUncheck={() =>
-            attempt(async () => {
+          onUncheck={async () => {
+            savingLine.current = true;
+            await attempt(async () => {
               await uncheckLine(open.line.id, worker);
               setOpen(null);
-            })
-          }
+            });
+            savingLine.current = false;
+          }}
         />
       )}
     </div>

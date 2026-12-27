@@ -11,6 +11,8 @@ import { parseSalePrice, pvpInicial } from "../lib/salePrice";
 import { formatEur, formatQty, parseNumber } from "../lib/num";
 import { interpretCount, MAX_TYPED_QTY, suggestedAdd, type CountMode } from "../lib/countInput";
 import { looksLikeScannedCode } from "../lib/gun";
+import { cambioRaro } from "../lib/precioCaja";
+import { ask } from "./ConfirmDialog";
 import { lastSalePrice } from "../lib/lookups";
 import { canRemember } from "../lib/boxCodes";
 import { unitPrice, type Pricing } from "../lib/pricing";
@@ -94,7 +96,17 @@ export default function CheckSheet({ line, pricing, bohao, start, onConfirm, onU
   const pvpParsed = typedPvp == null ? { ok: true as const, value: parseNumber(pvp) } : parseSalePrice(typedPvp);
   const pvpOk = pvpParsed.ok || !!pvpCode;
   const showPvpInput = editPvp || typedPvp != null;
-  const confirmar = (delta: number) => pvpParsed.ok && onConfirm(soloDeBohao ? null : pvpParsed.value, delta);
+  async function confirmar(delta: number) {
+    if (!pvpParsed.ok) return;
+    const pvpNuevo = pvpParsed.value;
+    // «350» en vez de «3,50» iba derecho a la caja: si el precio escrito es raro, se pregunta antes
+    if (typedPvp != null && pvpNuevo != null && pvpNuevo > 0 && pvpNuevo !== line.salePrice) {
+      const coste = unitPrice(line, pricing);
+      const raro = coste != null && pvpNuevo < coste ? "Es menos de lo que cuesta." : cambioRaro(line.salePrice || bohao?.pvp || last, pvpNuevo) || (coste != null && coste > 0 && pvpNuevo > coste * 20) ? "Es muy distinto del precio de ahora." : "";
+      if (raro && !(await ask({ text: `${t("¿Seguro que se vende a")} ${formatEur(pvpNuevo)}?`, detail: raro.startsWith("Es menos") || line.salePrice || bohao?.pvp || last ? t(raro) : undefined, yes: t("Sí, está bien ese precio"), no: t("Volver a escribirlo"), preferNo: true }))) return;
+    }
+    onConfirm(soloDeBohao ? null : pvpNuevo, delta);
+  }
   const diff = total != null && line.qty != null ? total - line.qty : 0;
   const step = (d: number) => {
     // Sumando se puede bajar hasta quitar todo lo que se lleva; corrigiendo, hasta 0
@@ -144,7 +156,7 @@ export default function CheckSheet({ line, pricing, bohao, start, onConfirm, onU
           e.preventDefault();
           if (result.kind === "barcode") return handleCode(result.code);
           if (pvpCode) return handleCode(pvpCode);
-          if (result.kind === "ok") confirmar(result.delta);
+          if (result.kind === "ok") void confirmar(result.delta);
         }}
       >
         <KeyboardScan onCode={handleCode} />
@@ -279,7 +291,7 @@ export default function CheckSheet({ line, pricing, bohao, start, onConfirm, onU
               {result.kind === "barcode" || pvpCode ? t("Buscar") : total == null || (checked && result.kind === "ok" && result.delta === 0) ? t("Aceptar") : `${total === 1 ? t("Ha llegado") : t("Han llegado")} ${formatQty(total)}`}
             </button>
             {!checked && (
-              <button type="button" className="btn-text disabled:opacity-50" disabled={!pvpOk} onClick={() => confirmar(0)}>
+              <button type="button" className="btn-text disabled:opacity-50" disabled={!pvpOk} onClick={() => void confirmar(0)}>
                 {t("No ha llegado nada")}
               </button>
             )}
