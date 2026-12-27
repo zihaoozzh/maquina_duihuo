@@ -181,6 +181,7 @@ export default function DocDetailPage() {
   }
 
   async function confirmLine(line: DocLine, salePrice: number | null, delta: number) {
+    if (savingLine.current) return; // dos toques seguidos en «Sí» no son dos cajas
     savingLine.current = true;
     await attempt(async () => {
       // Se guarda lo que ha contado esta persona (+24); si otro móvil cuenta a la vez, se suman

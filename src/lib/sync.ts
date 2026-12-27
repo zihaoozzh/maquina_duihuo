@@ -281,7 +281,10 @@ async function pushLines(sb: SupabaseClient) {
   }
 }
 
-/** ¿Existe la tabla de la lista de sumas en el servidor? Se desactiva sola si el servidor responde que no. */
+/**
+ * ¿Existe la tabla de la lista de sumas en el servidor? Se desactiva sola si el servidor responde que no, y se vuelve a
+ * mirar en cada sincronización: al aplicar la migración, los móviles que tengan la app abierta empiezan a usarla solos.
+ */
 let countsTable = true;
 const missingCountsTable = (msg: string) => /recuentos/i.test(msg) && /(does not exist|not find|schema cache|no existe)/i.test(msg);
 
@@ -695,6 +698,7 @@ export function syncNow(): Promise<void> {
       setState({ status: "syncing", error: "" });
       try {
         await ensureAccount();
+        countsTable = true;
         await push(sb);
         await pull(sb);
         // Lo último: si un archivo no se puede subir, los albaranes ya han subido y bajado igual

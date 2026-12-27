@@ -4,7 +4,7 @@ import { useEffect, useRef, type ReactNode } from "react";
 import { say } from "../lib/voice";
 import { catalogProduct, db, findLinesByCode } from "../lib/db";
 import { formatDate, formatEur, formatQty } from "../lib/num";
-import { pricingOf, unitPrice, withVat, withoutVat } from "../lib/pricing";
+import { linePricing, pricingOf, unitPrice, withVat, withoutVat } from "../lib/pricing";
 import { costLabel, t } from "../lib/i18n";
 import CambiarPrecio from "./CambiarPrecio";
 import MoreOptions from "./MoreOptions";
@@ -31,7 +31,7 @@ export default function ProductInfo({ code, children }: { code: string; children
   const latest = lines[0];
   const name = product?.name || latest?.description || "";
   // El coste es el precio unitario del último albarán según sus ajustes (descuento aplicado o no)
-  const latestPricing = pricingOf(latest?.doc);
+  const latestPricing = linePricing(latest ?? {}, pricingOf(latest?.doc));
   const lastCost = (latest ? unitPrice(latest, latestPricing) : null) ?? product?.cost ?? null;
   // Si el albarán lleva el IVA incluido, el coste sin IVA es el precio entre (1 + IVA)
   const costNoIva = latest ? withoutVat(lastCost, latestPricing) : lastCost;

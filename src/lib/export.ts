@@ -6,7 +6,7 @@
 import { db, type DeliveryDoc, type DocLine } from "./db";
 import { costLabel, t } from "./i18n";
 import { localDate } from "./localDate";
-import { lineAmount, pricingOf, unitPrice, withVat, type Pricing } from "./pricing";
+import { lineAmount, linePricing, pricingOf, unitPrice, withVat, type Pricing } from "./pricing";
 
 /** Nombre de archivo sin caracteres raros */
 const safe = (s: string) => s.replace(/[\\/:*?"<>|]+/g, "-").trim() || "albaran";
@@ -19,7 +19,7 @@ function lineRow(l: DocLine, pricing: Pricing) {
     [t("Descripción")]: l.description,
     [t("Cantidad")]: l.qty,
     [costLabel()]: unitPrice(l, pricing),
-    [t("Precio unitario con IVA")]: withVat(unitPrice(l, pricing), pricing),
+    [t("Precio unitario con IVA")]: withVat(unitPrice(l, pricing), linePricing(l, pricing)),
     [t("Dto %")]: l.discount,
     [t("Importe")]: lineAmount(l, pricing),
     [t("Recibido")]: l.checkedAt ? l.received : null,

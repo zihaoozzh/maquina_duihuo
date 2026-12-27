@@ -48,6 +48,11 @@ drop policy if exists tienda on public.recuentos;
 create policy tienda on public.recuentos for all to authenticated
   using (shop_id = (select auth.uid())) with check (shop_id = (select auth.uid()));
 
+-- Desde el 30-10-2026 Supabase ya no da permisos solo a las tablas nuevas: sin esto la app recibiría
+-- «permission denied» y dejaría de sincronizar. Cada cuenta sigue viendo solo lo suyo (política de arriba).
+grant select, insert, update, delete on public.recuentos to authenticated;
+grant all on public.recuentos to service_role;
+
 -- Límite de dispositivos (si esa migración ya está aplicada)
 do $$
 begin
@@ -65,7 +70,8 @@ create trigger set_updated_at before insert or update on public.recuentos
 insert into public.recuentos (id, shop_id, line_id, tipo, cantidad, en, por)
 select 'base:' || l.id, l.shop_id, l.id, 'sumar', l.received, l.checked_at, l.checked_by
 from public.lines l
-where l.checked_at is not null and not l.deleted
+-- con_lista: si este archivo se ejecuta otra vez, lo contado con la lista ya está en ella y no se suma de nuevo
+where l.checked_at is not null and not l.deleted and not l.con_lista
 on conflict (id) do nothing;
 
 -- Recalcula lo comprobado de una línea a partir de su lista
@@ -80,6 +86,9 @@ declare
   v_en bigint;
   v_por text;
 begin
+  -- De uno en uno por producto: si varios móviles guardan en el mismo instante, el segundo espera a que
+  -- termine el primero y ya ve su cantidad. Sin esto el total podía quedarse en 24 en vez de 72.
+  perform 1 from lines where id = p_line and shop_id = p_shop for update;
   select max(en) into v_reset from recuentos where line_id = p_line and shop_id = p_shop and tipo = 'quitar';
   select coalesce(sum(cantidad), 0) into v_total
     from recuentos where line_id = p_line and shop_id = p_shop and tipo = 'sumar' and (v_reset is null or en > v_reset);
@@ -99,15 +108,24 @@ returns trigger
 language plpgsql
 set search_path = public
 as $$
+declare
+  r record;
 begin
-  perform recuentos_aplicar(new.line_id, new.shop_id);
+  -- Cada producto una vez y siempre en el mismo orden: dos móviles que suben muchos a la vez no se bloquean entre sí
+  for r in select distinct line_id, shop_id from nuevas order by line_id, shop_id loop
+    perform recuentos_aplicar(r.line_id, r.shop_id);
+  end loop;
   return null;
 end $$;
 
 drop trigger if exists aplicar on public.recuentos;
 create trigger aplicar after insert on public.recuentos
-  for each row execute function public.recuentos_tras_insertar();
+  referencing new table as nuevas
+  for each statement execute function public.recuentos_tras_insertar();
 
 -- Las líneas que ya tienen su fila «base» quedan marcadas
 update public.lines l set con_lista = true
 where exists (select 1 from public.recuentos r where r.line_id = l.id and r.shop_id = l.shop_id);
+
+-- Que la app vea la tabla nueva enseguida
+notify pgrst, 'reload schema';
