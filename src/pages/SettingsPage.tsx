@@ -15,6 +15,7 @@ import { db } from "../lib/db";
 import { isAdmin } from "../lib/sharedFormats";
 import { deviceName } from "../lib/device";
 import { setTextSize, setVoice, useTextSize, useVoice, type TextSize } from "../lib/prefs";
+import { getPriceRule, setPriceRule, type PriceRule } from "../lib/priceRule";
 import { canSpeak, say } from "../lib/voice";
 import { syncStatusKey } from "../lib/syncStatus";
 
@@ -54,6 +55,7 @@ export default function SettingsPage() {
   const lang = getLang();
   const size = useTextSize();
   const voice = useVoice();
+  const priceRule = useLiveQuery(getPriceRule, []) ?? "papel";
   const status = t(syncStatusKey(sync, pending ?? 0));
   return (
     <div className="space-y-4">
@@ -111,6 +113,18 @@ export default function SettingsPage() {
       )}
 
       <MoreOptions>
+        <div className="space-y-2">
+          <Choice
+            title={t("Precio de compra")}
+            options={[
+              { id: "papel", label: t("Como en el papel") },
+              { id: "con_iva", label: t("Con IVA") },
+            ]}
+            value={priceRule}
+            onPick={(v) => void setPriceRule(v as PriceRule)}
+          />
+          <p className="px-1 text-base text-slate-600">{t("Con IVA: si el albarán trae los precios sin IVA, se suma al guardar. Vale para los albaranes nuevos y para todos los móviles de la tienda.")}</p>
+        </div>
         <Link to="/mis-proveedores" className="btn-secondary w-full">
           {t("Mis proveedores")}
         </Link>
@@ -212,7 +226,7 @@ function Choice({ title, options, value, onPick }: { title: string; options: { i
       </h2>
       <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={title}>
         {options.map((o) => (
-          <button key={o.id} type="button" role="radio" aria-checked={value === o.id} className={`min-h-14 rounded-2xl px-2 text-xl ${value === o.id ? chosen : notChosen}`} onClick={() => onPick(o.id)}>
+          <button key={o.id} type="button" role="radio" aria-checked={value === o.id} className={`min-h-14 rounded-2xl px-2 py-2 text-xl ${value === o.id ? chosen : notChosen}`} onClick={() => onPick(o.id)}>
             {o.label}
           </button>
         ))}

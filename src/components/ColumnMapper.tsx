@@ -86,6 +86,8 @@ interface Props {
   initial: ExcelMapping;
   /** Lo que detecta la app sola (para «Volver a la detección automática») */
   auto: ExcelMapping;
+  /** Regla de precios de la tienda: se vuelve a aplicar cada vez que se cambian las columnas */
+  prepare?: (mapping: ExcelMapping) => ExcelMapping;
   /** De dónde salen las columnas: recordadas del proveedor, propuestas por la IA o detectadas */
   source: MapSource;
   /** PDF o foto leídos con IA (no hay columnas que elegir) */
@@ -125,6 +127,7 @@ export default function ColumnMapper({
   fileName,
   initial,
   auto,
+  prepare,
   source,
   fromDocument,
   absurd,
@@ -140,7 +143,12 @@ export default function ColumnMapper({
   onCancel,
   onForget,
 }: Props) {
-  const [mapping, setMapping] = useState<ExcelMapping>(initial);
+  const [mapping, setRaw] = useState<ExcelMapping>(initial);
+  const setMapping = (next: ExcelMapping | ((m: ExcelMapping) => ExcelMapping)) =>
+    setRaw((m) => {
+      const changed = typeof next === "function" ? next(m) : next;
+      return prepare ? prepare(changed) : changed;
+    });
   const [src, setSrc] = useState(source);
   const [forgotten, setForgotten] = useState(false);
   const [meta, setMeta] = useState(initialMeta);

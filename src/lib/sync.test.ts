@@ -134,6 +134,23 @@ describe("sincronización", () => {
     expect((T("meta").get("boxcode:18410000000019")?.value as Row).forgotten).toBeUndefined();
   });
 
+  it("«Precio de compra» con IVA o como en el papel: lo que elige un móvil vale para toda la tienda", async () => {
+    const { getPriceRule, setPriceRule } = await import("./priceRule");
+    await setPriceRule("con_iva");
+    await syncNow();
+    expect(T("meta").get("precio_compra")?.value).toEqual({ rule: "con_iva" });
+
+    await otherPhone();
+    expect(await getPriceRule()).toBe("papel");
+    await syncNow();
+    expect(await getPriceRule()).toBe("con_iva");
+    // Lo cambiado aquí gana a lo que había en la base de datos
+    await setPriceRule("papel");
+    await syncNow();
+    expect(await getPriceRule()).toBe("papel");
+    expect(T("meta").get("precio_compra")?.value).toEqual({ rule: "papel" });
+  });
+
   it("sube un albarán y otro móvil lo recibe", async () => {
     const id = await saveDocument({ supplier: "Prov", number: "A1", date: "2026-01-02", fileName: "a.pdf", source: "pdf" }, [line("8410076472519", 2, 1.5)]);
     await syncNow();

@@ -516,6 +516,8 @@ const ZH: Record<string, string> = {
   "Precio, stock y albaranes de un producto": "查看商品的价格、库存和送货记录",
   "Últimos albaranes": "最近的送货单",
   "Con IVA": "含税",
+  "Como en el papel": "按单子上的",
+  "Con IVA: si el albarán trae los precios sin IVA, se suma al guardar. Vale para los albaranes nuevos y para todos los móviles de la tienda.": "含税：如果送货单上的价格不含税，保存时会自动加上。只用于新的送货单，店里所有手机都一样。",
   "Borrar albarán": "删除送货单",
   "Foto del móvil": "手机相册",
   "Columnas recordadas de este proveedor. Si todo está bien, pulsa «Importar».": "已记住这个供应商的列设置。没问题就点「导入」。",

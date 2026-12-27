@@ -46,6 +46,11 @@ export interface ExcelMapping {
    * lista tal como está en el papel; esta columna solo demuestra que ese precio va sin IVA, y así no hay que preguntarlo.
    */
   taxedPrice?: number;
+  /**
+   * Solo si la tienda guarda los precios con IVA (priceRule.ts): columna con el precio de una unidad ya con IVA. Se calcula
+   * al abrir cada archivo y no se recuerda. `listed`: es un listado sin totales y el importe se calcula con ese precio.
+   */
+  taxedUnit?: { column: number; listed: boolean };
   /** Columnas de IVA y de recargo de equivalencia de cada línea (si el Excel las trae) */
   taxColumns?: { iva?: number; recargo?: number };
   /** Los precios del Excel ya llevan IVA (lo que se usa al final) */
@@ -250,8 +255,10 @@ const NET_WITH_TAX_RE = /iva/;
 /** Título de una columna que puede ser el precio de una unidad con IVA (se comprueba con los números) */
 const TAXED_TITLE_RE = /precio (con )?iva$|^(importe|precio) (con )?impuestos$/;
 
-/** ¿`taxed` es `base` más IVA (21, 10 o 4 %)? */
-const isTaxed = (base: number, taxed: number) => [1.21, 1.1, 1.04].some((k) => Math.abs(base * k - taxed) <= Math.max(0.006, taxed * 0.002));
+/** Lo que falta para que `taxed` sea `base` más IVA (21, 10 o 4 %) */
+const taxedError = (base: number, taxed: number) => Math.min(...[1.21, 1.1, 1.04].map((k) => Math.abs(base * k - taxed)));
+/** ¿`taxed` es `base` más IVA? */
+const isTaxed = (base: number, taxed: number) => taxedError(base, taxed) <= Math.max(0.006, taxed * 0.002);
 
 /** Columna con el precio de una unidad con IVA: en casi todas las filas es el precio (o el precio con su descuento) más IVA */
 function findTaxedPrice(matrix: string[][], headerRow: number, columns: ExcelMapping["columns"]): number | undefined {
@@ -268,6 +275,67 @@ function findTaxedPrice(matrix: string[][], headerRow: number, columns: ExcelMap
     if (body.length && ok >= body.length * 0.9) return c;
   }
   return undefined;
+}
+
+/** «0,21» o «21» → 21 */
+const taxRate = (raw: string | undefined): number | null => {
+  const v = parsePct(raw ?? "");
+  return v != null && v > 0 && v < 1 ? round(v * 100, 2) : v;
+};
+
+/** Columna «CIVA» / «precio con iva» de un documento con el importe sin IVA: cantidad × ese precio es el importe más su IVA */
+function findTaxedNet(matrix: string[][], m: ExcelMapping): number | undefined {
+  const { qty, price, total } = m.columns;
+  if (qty == null || price == null || total == null) return undefined;
+  const used = new Set(Object.values(m.columns));
+  const rows = matrix.slice(m.headerRow + 1).filter((r) => parseNumber(r[qty] ?? "") && parseNumber(r[price] ?? "") && parseNumber(r[total] ?? ""));
+  for (let c = 0; c < (matrix[m.headerRow]?.length ?? 0); c++) {
+    if (used.has(c) || !/^(c\.? ?iva|precio (con |c\/ ?)iva)$/.test(translatedTitle(matrix, m.headerRow, c))) continue;
+    const ok = rows.filter((r) => {
+      const p = parseNumber(r[c] ?? "");
+      const rate = (m.taxColumns?.iva != null ? taxRate(r[m.taxColumns.iva]) : null) ?? m.ivaRate;
+      const unit = (parseNumber(r[total] ?? "")! * (1 + rate / 100)) / parseNumber(r[qty] ?? "")!;
+      return rate > 0 && p != null && Math.abs(unit - p) <= Math.max(0.006, p * 0.005);
+    }).length;
+    if (rows.length && ok >= rows.length * 0.9) return c;
+  }
+  return undefined;
+}
+
+/** Columna con el precio de una unidad ya con IVA, comprobada con los números (para las tiendas que lo guardan así) */
+export function findTaxedUnit(matrix: string[][], m: ExcelMapping): ExcelMapping["taxedUnit"] {
+  if (m.headerRow < 0 || m.columns.price == null) return undefined;
+  const listed = hasTotalsRow(matrix.slice(m.headerRow + 1)) ? undefined : findTaxedPrice(matrix, m.headerRow, m.columns);
+  if (listed != null) return { column: listed, listed: true };
+  const net = m.netPrice == null ? findTaxedNet(matrix, m) : undefined;
+  return net == null ? undefined : { column: net, listed: false };
+}
+
+/**
+ * La línea con el precio con IVA escrito en el papel (`taxed`). Se guarda el más alto: si ese precio ya lleva el descuento
+ * de la línea y el de lista más IVA no está escrito, se quita el descuento.
+ */
+function taxLine(l: ParsedLine, taxed: number | null, m: ExcelMapping): void {
+  const k = 1 + ((l.iva ?? m.ivaRate) + (l.recargo ?? 0)) / 100;
+  const { qty, price: base } = l;
+  const off = l.discount && l.discount < 100 ? l.discount / 100 : 0;
+  if (!taxed || base == null) {
+    // Sin precio con IVA en su fila (portes, descuentos del albarán): el suyo más IVA
+    if (base != null) l.price = round(base * k, 4);
+    if (l.total != null) l.total = round(l.total * k);
+  } else if (m.taxedUnit?.listed) {
+    // Se comparan las dos: un 10 % de descuento con el 21 % de IVA se parece mucho a un 10 % de IVA sin descuento
+    const net = base * (1 - off);
+    const included = off > 0 && isTaxed(net, taxed) && taxedError(net, taxed) < taxedError(base, taxed);
+    l.price = round(included ? taxed / (1 - off) : taxed, 4);
+    if (qty != null && l.discount !== 100) l.total = round(qty * (included ? taxed : taxed * (1 - off)));
+  } else {
+    if (l.total != null) l.total = round(l.total * k);
+    l.price = Math.max(base, round(taxed, 4));
+    const rest = qty && l.total != null ? round((1 - l.total / (qty * l.price)) * 100, 2) : 0;
+    // Menos de un 1 % es el redondeo del precio, no un descuento
+    l.discount = rest >= 1 ? rest : null;
+  }
 }
 
 /**
@@ -669,6 +737,10 @@ export function applyMapping(matrix: string[][], m: ExcelMapping, include: numbe
     lines.push({ ean, ref, description, qty, price, discount, total, ...(iva != null ? { iva } : {}), ...(recargo != null ? { recargo } : {}), warnings });
     usedRows.add(i);
   }
+  if (m.taxedUnit != null) {
+    const rows = [...usedRows];
+    lines.forEach((l, i) => taxLine(l, parseNumber(matrix[rows[i]][m.taxedUnit!.column] ?? ""), m));
+  }
   return { lines, usedRows, skipped, excluded, fromOtherColumn, unread };
 }
 
@@ -703,6 +775,7 @@ export function decideIva(matrix: string[][], m: ExcelMapping, lines: ParsedLine
   if (includesIvaAndReq(matrix)) return { pricesWithIva: true, reason: "doc_con_req" };
   const priceTitle = m.headerRow >= 0 && m.columns.price != null ? (matrix[m.headerRow]?.[m.columns.price] ?? "") : "";
   const title = normalizeText(translateHeader(priceTitle));
+  if (m.taxedUnit != null) return { pricesWithIva: true, reason: "header_con" };
   if (m.taxedPrice != null) return { pricesWithIva: false, reason: "header_sin" };
   if (CON_IVA_RE.test(title) || CON_IVA_RE.test(normalizeText(priceTitle)) || TAXED_TITLE_RE.test(title) || /含税/.test(priceTitle)) return { pricesWithIva: true, reason: "header_con" };
   if (/^precio (unitario |unidad )?sin iva$/.test(title)) return { pricesWithIva: false, reason: "header_sin" };
@@ -782,6 +855,8 @@ export function effectiveIva(
   lines: ParsedLine[],
   unreadRows = 0,
 ): { pricesWithIva: boolean; reason: IvaReason | "user_si" | "user_no" | "ia_con" | "ia_sin" | "incompleto" } {
+  // Las líneas ya salen con el precio con IVA, diga lo que diga lo recordado (que habla de la columna sin IVA)
+  if (m.taxedUnit != null) return { pricesWithIva: true, reason: "header_con" };
   if (m.ivaMode === "si") return { pricesWithIva: false, reason: "user_si" };
   if (m.ivaMode === "no") return { pricesWithIva: true, reason: "user_no" };
   if (unreadRows > 0) return { pricesWithIva: m.aiPricesWithIva ?? true, reason: "incompleto" };
@@ -805,7 +880,7 @@ export interface IvaAdvice {
 }
 
 export function ivaAdvice(matrix: string[][], m: ExcelMapping, lines: ParsedLine[], unreadRows = 0): IvaAdvice {
-  if (unreadRows > 0 || lines.length === 0) return {};
+  if (unreadRows > 0 || lines.length === 0 || m.taxedUnit != null) return {};
   const d = decideIva(matrix, m, lines);
   // «si» = sumar el IVA (los precios no lo llevan); «no» = los precios ya lo llevan
   const sure = d.reason === "iva_sin" || d.reason === "iva_con" || d.reason === "header_con" || d.reason === "header_sin" || d.reason === "sin_cobrar" || d.reason === "dto_iva" || d.reason === "doc_con_req" ? (d.pricesWithIva ? "no" : "si") : undefined;
