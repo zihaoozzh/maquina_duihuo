@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { docTotal, lineAmount, unitPrice, withVat, withoutVat, pricingOf } from "./pricing";
+import { docTotal, lineAmount, realCost, unitPrice, withVat, withoutVat, pricingOf } from "./pricing";
 
 // Filas inventadas con la misma forma que un presupuesto con precio de lista, 15 % de descuento
 // y un importe neto que ya incluye otro descuento implícito (neto 0,331 € sobre lista 0,41 €).
@@ -47,4 +47,16 @@ describe("ajustes de precios del albarán", () => {
     expect(lineAmount(l, {})).toBe(18);
     expect(unitPrice(l, {})).toBe(2);
   });
+});
+
+describe("lo que cuesta de verdad una unidad, para avisar si el precio de venta es menor", () => {
+  const l = (extra = {}) => ({ qty: 10, price: 10, discount: 50, total: 50, ...extra });
+  it("cuenta el descuento, el IVA y el recargo", () => {
+    expect(realCost(l(), {})).toBe(6.05); // vender a 9 no es perder dinero aunque el precio de lista sea 10
+    expect(realCost(l({ recargo: 5.2 }), {})).toBe(6.31);
+    expect(realCost(l({ iva: 4 }), {})).toBe(5.2);
+    expect(realCost(l(), { pricesWithIva: true })).toBe(5);
+  });
+  it("un «descuento» que solo quita el IVA no abarata nada", () => expect(realCost(l({ price: 1, discount: 17.355, total: 8.26 }), { pricesWithIva: true })).toBe(1));
+  it("sin precio no se sabe", () => expect(realCost({ qty: null, price: null, discount: null, total: null }, {})).toBeNull());
 });

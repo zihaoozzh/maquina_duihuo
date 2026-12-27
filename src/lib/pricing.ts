@@ -93,6 +93,13 @@ export const linePricing = (l: Pick<PricedLine, "iva">, p: Pricing): Pricing => 
 export const discountIsIva = (lines: Pick<PricedLine, "discount">[]): boolean =>
   lines.length > 0 && lines.filter((l) => l.discount != null && l.discount >= 17.1 && l.discount <= 17.5).length >= 0.95 * lines.length;
 
+/** Lo que cuesta de verdad una unidad: con su descuento, su IVA y su recargo. Para comparar con el precio de venta. */
+export function realCost(l: PricedLine, p: Pricing): number | null {
+  const net = p.pricesWithIva && l.price != null && discountIsIva([l]) ? l.price : netUnit(l);
+  if (net == null) return null;
+  return round(p.pricesWithIva ? net : net * (1 + (lineIva(l, p) + (l.recargo ?? 0)) / 100), 4);
+}
+
 /**
  * Total del albarán con impuestos, línea a línea: importe × (1 + IVA de la línea + recargo de la línea).
  * Si los precios ya llevan IVA, el importe se deja tal cual. Así coincide con el total del proveedor

@@ -70,7 +70,8 @@ create trigger set_updated_at before insert or update on public.recuentos
 insert into public.recuentos (id, shop_id, line_id, tipo, cantidad, en, por)
 select 'base:' || l.id, l.shop_id, l.id, 'sumar', l.received, l.checked_at, l.checked_by
 from public.lines l
-where l.checked_at is not null and not l.deleted
+-- con_lista: si este archivo se ejecuta otra vez, lo contado con la lista ya está en ella y no se suma de nuevo
+where l.checked_at is not null and not l.deleted and not l.con_lista
 on conflict (id) do nothing;
 
 -- Recalcula lo comprobado de una línea a partir de su lista

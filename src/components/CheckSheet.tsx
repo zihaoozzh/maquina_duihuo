@@ -15,7 +15,7 @@ import { cambioRaro } from "../lib/precioCaja";
 import { ask } from "./ConfirmDialog";
 import { lastSalePrice } from "../lib/lookups";
 import { canRemember } from "../lib/boxCodes";
-import { unitPrice, type Pricing } from "../lib/pricing";
+import { realCost, unitPrice, type Pricing } from "../lib/pricing";
 import { t } from "../lib/i18n";
 import { useBackToClose } from "../lib/backToClose";
 import Icon from "./Icon";
@@ -96,14 +96,21 @@ export default function CheckSheet({ line, pricing, bohao, start, onConfirm, onU
   const pvpParsed = typedPvp == null ? { ok: true as const, value: parseNumber(pvp) } : parseSalePrice(typedPvp);
   const pvpOk = pvpParsed.ok || !!pvpCode;
   const showPvpInput = editPvp || typedPvp != null;
+  /** Otro móvil ha contado este producto mientras se contestaba la pregunta del precio: esta ventana ya no es la que se ve */
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => void (alive.current = false);
+  }, []);
   async function confirmar(delta: number) {
     if (!pvpParsed.ok) return;
     const pvpNuevo = pvpParsed.value;
     // «350» en vez de «3,50» iba derecho a la caja: si el precio escrito es raro, se pregunta antes
     if (typedPvp != null && pvpNuevo != null && pvpNuevo > 0 && pvpNuevo !== line.salePrice) {
-      const coste = unitPrice(line, pricing);
+      const coste = realCost(line, pricing); // con su descuento y sus impuestos: el precio de lista no dice si se pierde dinero
       const raro = coste != null && pvpNuevo < coste ? "Es menos de lo que cuesta." : cambioRaro(line.salePrice || bohao?.pvp || last, pvpNuevo) || (coste != null && coste > 0 && pvpNuevo > coste * 20) ? "Es muy distinto del precio de ahora." : "";
       if (raro && !(await ask({ text: `${t("¿Seguro que se vende a")} ${formatEur(pvpNuevo)}?`, detail: raro.startsWith("Es menos") || line.salePrice || bohao?.pvp || last ? t(raro) : undefined, yes: t("Sí, está bien ese precio"), no: t("Volver a escribirlo"), preferNo: true }))) return;
+      if (!alive.current) return;
     }
     onConfirm(soloDeBohao ? null : pvpNuevo, delta);
   }
