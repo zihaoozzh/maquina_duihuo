@@ -39,9 +39,9 @@ export default function ProductInfo({ code, children }: { code: string; children
           <div className="text-base text-slate-600">{code}</div>
         </div>
         {product && (
-          <div className="rounded-2xl bg-blue-50 px-3 py-4 text-center">
-            <div className="text-base font-semibold text-slate-700">{t("Se vende a")}</div>
-            <div className="text-[min(4.5rem,19vw)] font-extrabold leading-tight text-blue-800">{product.pvp ? formatEur(product.pvp) : t("Sin precio")}</div>
+          <div className="py-3 text-center">
+            <div className="text-lg text-slate-600">{t("Se vende a")}</div>
+            <div className="text-[min(4.5rem,19vw)] font-extrabold leading-tight text-slate-900">{product.pvp ? formatEur(product.pvp) : t("Sin precio")}</div>
           </div>
         )}
         {product && <CambiarPrecio key={product.key} product={product} />}
@@ -51,7 +51,7 @@ export default function ProductInfo({ code, children }: { code: string; children
       {children}
 
       {(product || latest) && (
-        <MoreOptions title="Ver coste, stock e IVA">
+        <MoreOptions title="Más detalles">
           <dl className="space-y-3 text-lg">
             <Pair label={t("Último coste")} value={formatEur(lastCost)} />
             <Pair label={product ? t("Stock") : t("Cantidad")} value={formatQty(product ? product.stock : latest!.qty)} />
@@ -61,10 +61,7 @@ export default function ProductInfo({ code, children }: { code: string; children
             <Pair label={t("PVP sin IVA")} value={formatEur(product?.pvp ? Math.round((product.pvp / 1.21) * 100) / 100 : null)} />
             {margin != null && <Pair label={t("Margen")} value={`${margin.toFixed(0)}%`} />}
           </dl>
-        </MoreOptions>
-      )}
-
-      <MoreOptions title="En qué albaranes está">
+          <h2 className="pt-3 text-lg font-bold">{t("En qué albaranes está")}</h2>
         {lines.length === 0 ? (
           <p className="text-slate-600">{t("No aparece en ningún albarán.")}</p>
         ) : (
@@ -94,7 +91,8 @@ export default function ProductInfo({ code, children }: { code: string; children
             ))}
           </ul>
         )}
-      </MoreOptions>
+        </MoreOptions>
+      )}
     </div>
   );
 }

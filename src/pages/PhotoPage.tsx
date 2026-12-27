@@ -96,7 +96,7 @@ export default function PhotoPage() {
             <Icon name="camera" className="h-8 w-8" />
             {t("Hacer foto")}
           </button>
-          <button type="button" className="btn-secondary min-h-15 w-full" onClick={() => pick(galleryRef)}>
+          <button type="button" className="btn-text" onClick={() => pick(galleryRef)}>
             {t("Ya tengo la foto en el móvil")}
           </button>
         </>

@@ -29,7 +29,7 @@ export default function HelpButton({ pathname }: { pathname: string }) {
   return (
     <>
       <button type="button" className="-mr-2 flex h-13 shrink-0 items-center gap-1.5 rounded-xl px-2 text-lg font-semibold text-blue-700 active:bg-slate-100" onClick={() => setOpen(true)}>
-        <Icon name="help" className="h-7 w-7" /> {t("Ayuda")}
+        {t("Ayuda")}
       </button>
       {open && <HelpSheet lines={help} onClose={() => setOpen(false)} />}
     </>
@@ -59,7 +59,7 @@ function HelpSheet({ lines, onClose }: { lines: string[]; onClose: () => void })
             {t("Entendido")}
           </button>
           {canSpeak() && (
-            <button type="button" className="btn-secondary w-full" onClick={() => read(true)}>
+            <button type="button" className="btn-text" onClick={() => read(true)}>
               <Icon name="voice" className="h-7 w-7" /> {t("Escuchar")}
             </button>
           )}

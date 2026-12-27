@@ -9,11 +9,7 @@ export default function LineRow({ line: l, onClick }: { line: DocLine; onClick: 
   return (
     <li>
       <button type="button" className="flex min-h-[72px] w-full items-center gap-3 px-4 py-3 text-left active:bg-slate-50" onClick={onClick}>
-        {l.checkedAt ? (
-          <span className={`grid h-8 w-8 shrink-0 place-items-center rounded-full text-white ${diff === 0 ? "bg-emerald-700" : "bg-amber-700"}`}>
-            <Icon name={diff === 0 ? "check" : "alert"} />
-          </span>
-        ) : null}
+        {l.checkedAt && diff === 0 ? <Icon name="check" className="h-7 w-7 shrink-0 text-emerald-700" /> : null}
         <span className="min-w-0 flex-1">
           <span className="line-clamp-2 text-lg font-semibold leading-snug text-slate-900">{l.description || "—"}</span>
           <span className="block truncate text-base text-slate-600">{l.ean || l.ref || t("Sin código")}</span>
@@ -28,7 +24,7 @@ export default function LineRow({ line: l, onClick }: { line: DocLine; onClick: 
         </span>
         <span className="shrink-0 text-right">
           <span className="block text-2xl font-bold leading-tight text-slate-900">
-            {formatQty(l.checkedAt ? l.received : l.qty)} <span className="text-base font-semibold text-slate-600">{t("uds")}</span>
+            {formatQty(l.checkedAt ? l.received : l.qty)}
           </span>
         </span>
       </button>

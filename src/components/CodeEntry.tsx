@@ -19,7 +19,7 @@ export default function CodeEntry({ value, onChange, onSubmit, label, noCamera }
   const [open, setOpen] = useState(false);
   if (!open && !noCamera)
     return (
-      <button type="button" className="btn-secondary w-full" onClick={() => setOpen(true)}>
+      <button type="button" className="btn-text" onClick={() => setOpen(true)}>
         {t("El código no se lee")}
       </button>
     );

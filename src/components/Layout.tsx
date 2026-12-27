@@ -38,7 +38,7 @@ export default function Layout({ children }: { children: ReactNode }) {
   const showBack = !ROOTS.includes(pathname);
   return (
     <div className="mx-auto flex min-h-dvh max-w-3xl flex-col">
-      <header className="sticky top-0 z-20 flex h-15 items-center gap-2 border-b border-slate-200 bg-white px-4 pt-[env(safe-area-inset-top)] box-content">
+      <header className="sticky top-0 z-20 flex h-15 items-center gap-2 bg-[var(--bg)] px-4 pt-[env(safe-area-inset-top)] box-content">
         {showBack ? (
           <button
             type="button"
@@ -48,19 +48,13 @@ export default function Layout({ children }: { children: ReactNode }) {
             <Icon name="back" className="h-7 w-7" />
             {t("Volver")}
           </button>
-        ) : (
-          pathname === "/" && (
-            <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-blue-700 text-base font-bold leading-none text-white" aria-hidden="true">
-              对货
-            </span>
-          )
-        )}
-        {/* Con «Volver» y «Ayuda» no cabe el título: esas pantallas lo llevan debajo, en grande */}
-        <div className={`min-w-0 flex-1 truncate text-slate-900 ${showBack ? "text-right text-lg font-semibold" : "text-2xl font-extrabold"}`}>{showBack && helpFor(pathname) ? "" : titleFor(pathname)}</div>
+        ) : null}
+        {/* Con «Volver» y «Ayuda» no cabe el título: esas pantallas lo llevan debajo, en grande. Inicio no lo necesita */}
+        <div className={`min-w-0 flex-1 truncate text-slate-900 ${showBack ? "text-right text-lg font-semibold" : "text-2xl font-extrabold"}`}>{pathname === "/" || (showBack && helpFor(pathname)) ? "" : titleFor(pathname)}</div>
         <HelpButton pathname={pathname} />
       </header>
       <main className="flex-1 px-4 pt-4 pb-[calc(var(--nav-h)+1.5rem)]">{children}</main>
-      <nav className="fixed inset-x-0 bottom-0 z-20 border-t border-slate-200 bg-white pb-[env(safe-area-inset-bottom)]">
+      <nav className="fixed inset-x-0 bottom-0 z-20 bg-white pb-[env(safe-area-inset-bottom)]">
         <div className="mx-auto grid max-w-3xl grid-cols-3">
           {NAV.map((n) => {
             const active = n.to === "/" ? ["/", "/subir", "/fotos", "/escanear"].includes(pathname) : pathname.startsWith(n.to);
@@ -71,7 +65,7 @@ export default function Layout({ children }: { children: ReactNode }) {
                 aria-current={active ? "page" : undefined}
                 className={`flex h-18 flex-col items-center justify-center gap-1 ${active ? "font-bold text-blue-800" : "font-medium text-slate-600"}`}
               >
-                <span className={`grid h-9 w-18 place-items-center rounded-full ${active ? "bg-blue-100" : ""}`}>
+                <span className="grid h-8 place-items-center">
                   <Icon name={n.icon} className="h-7 w-7" />
                 </span>
                 <span className="whitespace-nowrap text-[min(0.9375rem,4.2vw)] leading-none">{t(n.label)}</span>

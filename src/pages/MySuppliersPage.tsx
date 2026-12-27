@@ -81,7 +81,7 @@ export default function MySuppliersPage() {
       ) : suppliers.length === 0 ? (
         <p className="card text-center text-base text-slate-600">{t("Todavía no hay proveedores. Pulsa «Añadir proveedor».")}</p>
       ) : (
-        <ul className="divide-y divide-slate-200 overflow-hidden rounded-2xl border border-slate-200 bg-white">
+        <ul className="divide-y divide-slate-100 overflow-hidden rounded-2xl bg-white">
           {shown.map((s) => (
             <li key={s.id}>
               {editing?.id === s.id ? (

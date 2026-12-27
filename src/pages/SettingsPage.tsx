@@ -16,7 +16,6 @@ import { isAdmin } from "../lib/sharedFormats";
 import { deviceName } from "../lib/device";
 import { setTextSize, setVoice, useTextSize, useVoice, type TextSize } from "../lib/prefs";
 import { canSpeak, say } from "../lib/voice";
-import Icon, { type IconName } from "../components/Icon";
 
 declare const __VERSION_APP__: string; // vite.config.ts
 
@@ -61,7 +60,7 @@ export default function SettingsPage() {
 
       <section className="card space-y-3">
         <h2 className="flex items-center gap-3 text-lg font-semibold text-slate-900">
-          <Icon name="letters" className="h-7 w-7 text-blue-700" /> {t("Tamaño de la letra")}
+          {t("Tamaño de la letra")}
         </h2>
         <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label={t("Tamaño de la letra")}>
           {SIZES.map((s) => (
@@ -82,11 +81,10 @@ export default function SettingsPage() {
 
       {canSpeak() && (
         <Choice
-          icon="voice"
-          title={t("¿Que el móvil hable?")}
+          title={t("Voz")}
           options={[
-            { id: "si", label: t("Sí") },
-            { id: "no", label: t("No") },
+            { id: "si", label: t("Con voz") },
+            { id: "no", label: t("Sin voz") },
           ]}
           value={voice ? "si" : "no"}
           onPick={(v) => {
@@ -96,7 +94,6 @@ export default function SettingsPage() {
         />
       )}
       <Choice
-        icon="globe"
         title="Idioma · 语言"
         options={[
           { id: "es", label: "Español" },
@@ -193,25 +190,23 @@ export default function SettingsPage() {
             {t("Cerrar sesión")}
           </button>
         )}
+        <p className="text-center text-[15px] text-slate-600">
+          {t("Versión de la app")}: <b>{__VERSION_APP__}</b>
+        </p>
       </MoreOptions>
-
-
-      <p className="text-center text-[15px] text-slate-600">
-        {t("Versión de la app")}: <b>{__VERSION_APP__}</b>
-      </p>
     </div>
   );
 }
 
-const chosen = "bg-blue-100 font-bold text-blue-900 ring-3 ring-blue-700";
-const notChosen = "bg-white font-semibold text-slate-700 ring-1 ring-slate-300";
+const chosen = "bg-blue-700 font-bold text-white";
+const notChosen = "bg-slate-100 font-semibold text-slate-700";
 
 /** Dos opciones a la vista, con la elegida marcada: se ve lo que hay sin tener que abrir ni adivinar nada */
-function Choice({ icon, title, options, value, onPick }: { icon: IconName; title: string; options: { id: string; label: string }[]; value: string; onPick: (id: string) => void }) {
+function Choice({ title, options, value, onPick }: { title: string; options: { id: string; label: string }[]; value: string; onPick: (id: string) => void }) {
   return (
     <section className="card space-y-3">
       <h2 className="flex items-center gap-3 text-lg font-semibold text-slate-900">
-        <Icon name={icon} className="h-7 w-7 text-blue-700" /> {title}
+        {title}
       </h2>
       <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label={title}>
         {options.map((o) => (

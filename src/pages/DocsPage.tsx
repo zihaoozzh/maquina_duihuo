@@ -60,7 +60,7 @@ export default function DocsPage() {
     !!list?.length && (
       <section className="space-y-2">
         <h2 className="section-title">{title}</h2>
-        <ul className="divide-y divide-slate-200 overflow-hidden rounded-2xl border border-slate-200 bg-white">
+        <ul className="divide-y divide-slate-100 overflow-hidden rounded-2xl bg-white">
           {list.map((d) => {
             const p = progress?.get(d.id);
             const chosen = selecting && sel.has(d.id);
@@ -74,14 +74,15 @@ export default function DocsPage() {
                 >
                   {selecting && <Icon name="check" className={`h-6 w-6 ${chosen ? "text-blue-700" : "text-slate-300"}`} />}
                   {!selecting && isFinished(p) && (
-                    <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-emerald-700 text-white" aria-hidden="true">
-                      <Icon name="check" className="h-6 w-6" />
+                    <span className="shrink-0 text-emerald-700" aria-hidden="true">
+                      <Icon name="check" className="h-7 w-7" />
                     </span>
                   )}
                   <span className="min-w-0 flex-1">
                     <span className="line-clamp-2 text-lg font-bold leading-snug text-slate-900">{d.supplier || d.fileName}</span>
                     <span className="block text-base text-slate-600">
-                      {isFinished(p) ? `${d.lineCount} ${t("productos")}` : `${t("Quedan")} ${p ? p.total - p.done : d.lineCount}`} · {friendlyDate(d.date)}
+                      {!isFinished(p) && `${t("Quedan")} ${p ? p.total - p.done : d.lineCount} · `}
+                      {friendlyDate(d.date)}
                     </span>
                     {twin(d) && d.number && <span className="block truncate text-base text-slate-600">{d.number}</span>}
                   </span>
@@ -97,10 +98,10 @@ export default function DocsPage() {
   return (
     <div className="space-y-3">
       <PageTitle>{t("Mis albaranes")}</PageTitle>
-      <div className="relative">
+      {(rawDocs?.length ?? 0) > 5 && <div className="relative">
         <Icon name="search" className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-slate-400" />
         <input className="input bg-white pl-11" placeholder={t("Buscar proveedor o producto")} aria-label={t("Buscar proveedor o producto")} value={q} onChange={(e) => setQ(e.target.value)} />
-      </div>
+      </div>}
       {selecting && (
         <div className="sticky top-15 z-10 -mx-4 space-y-2 bg-[var(--bg)] px-4 py-2">
           <p className="text-base font-semibold text-slate-700">{t("Toca los albaranes que quieres unir. Tienen que ser del mismo proveedor y estar sin terminar.")}</p>
@@ -119,7 +120,7 @@ export default function DocsPage() {
         {section(t("Albaranes"), docHits)}
         {hits.length > 0 && <h2 className="section-title">{t("Productos")}</h2>}
         {hits.length === 0 && docHits.length === 0 && <p className="card text-center text-lg text-slate-600">{t("No se ha encontrado nada con ese texto")}</p>}
-        <ul className={`divide-y divide-slate-200 overflow-hidden rounded-2xl bg-white ${hits.length ? "border border-slate-200" : ""}`}>
+        <ul className={`divide-y divide-slate-100 overflow-hidden rounded-2xl bg-white ${hits.length ? "border border-slate-200" : ""}`}>
           {hits.map((l) => (
             <li key={l.id}>
               <Link to={`/albaranes/${l.docId}`} className="flex items-center gap-3 px-4 py-3">

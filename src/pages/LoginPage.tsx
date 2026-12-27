@@ -37,7 +37,7 @@ export default function LoginPage() {
         <p className="text-lg text-slate-600">{t("Con tu cuenta de la tienda")}</p>
       </div>
       <form className="space-y-5" onSubmit={login}>
-        <div className="divide-y divide-slate-200 overflow-hidden rounded-2xl border border-slate-200 bg-white">
+        <div className="divide-y divide-slate-100 overflow-hidden rounded-2xl bg-white">
           <div className="flex min-h-[60px] items-center gap-3 px-4">
             <label className="w-28 shrink-0 text-lg font-semibold text-slate-900" htmlFor="login-email">
               {t("Email")}

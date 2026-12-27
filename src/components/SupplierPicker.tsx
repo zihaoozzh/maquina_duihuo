@@ -75,7 +75,7 @@ export default function SupplierPicker({ onPick, onClose, onlyBohao }: Props) {
           </button>
         )}
         {shown.length > 0 && (
-          <ul className="divide-y divide-slate-200 overflow-hidden rounded-2xl border border-slate-200 bg-white">
+          <ul className="divide-y divide-slate-100 overflow-hidden rounded-2xl bg-white">
             {shown.map((o) => (
               <li key={o.key}>
                 <button type="button" className="flex min-h-14 w-full items-center px-4 py-3 text-left text-lg font-semibold text-slate-900 active:bg-slate-50" onClick={() => (onlyBohao && o.bohao ? onlyBohao(o.bohao) : void pick(o.name, o.bohao))}>

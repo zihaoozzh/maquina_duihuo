@@ -65,7 +65,7 @@ export default function DocDetailPage() {
   }, [doc, lines, hayCatalogo]);
 
   const allChecked = !!lines?.length && lines.every((l) => l.checkedAt);
-  useHelp(allChecked ? ["Este albarán ya está terminado. No tienes que hacer nada más.", "Si te has equivocado en algo, toca el producto y corrígelo."] : null);
+  useHelp(allChecked ? ["Este albarán ya está terminado. No tienes que hacer nada más.", "Si te has equivocado en algo, búscalo en «Más opciones» y corrígelo."] : null);
 
   /** Ejecuta una acción y, si falla, lo muestra en pantalla en vez de no hacer nada. */
   async function attempt(action: () => Promise<void>) {
@@ -227,8 +227,7 @@ export default function DocDetailPage() {
     });
   }
 
-  const list = "divide-y divide-slate-200 overflow-hidden rounded-2xl border border-slate-200 bg-white";
-  const pct = lines.length ? Math.round((done.length / lines.length) * 100) : 0;
+  const list = "divide-y divide-slate-100 overflow-hidden rounded-2xl bg-white";
   const todoShown = todo.filter(matchesTyped);
   const doneShown = finished ? done.filter((l) => !isDiff(l)) : done;
   const flashStyle = { ok: "bg-emerald-50 text-emerald-900", diff: "bg-amber-50 text-amber-900", bad: "bg-red-50 text-red-800" };
@@ -244,28 +243,24 @@ export default function DocDetailPage() {
       <div className="space-y-2 px-1">
         <h1 className="line-clamp-2 text-2xl font-extrabold leading-tight text-slate-900">{doc.supplier || doc.fileName}</h1>
         {!finished && lines.length > 0 && (
-          <p className="text-xl font-bold text-blue-700">
-            {todo.length === 1 ? t("Queda") : t("Quedan")} {todo.length} {t("de")} {lines.length}
+          <p className="text-xl text-slate-700">
+            {todo.length === 1 ? t("Queda") : t("Quedan")} <b>{todo.length}</b>
           </p>
-        )}
-        {!finished && (
-          <div className="h-3 overflow-hidden rounded-full bg-slate-200" role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100} aria-label={t("Comprobado")}>
-            <div className="h-full rounded-full bg-blue-700 transition-all" style={{ width: `${pct}%` }} />
-          </div>
         )}
       </div>
 
       {finished && (
-        <div className="card space-y-4 py-6 text-center">
-          <p>
-            <span className="stamp">{t("Comprobado")}</span>
+        <div className="card space-y-3 py-6 text-center">
+          <span className="mx-auto grid h-20 w-20 place-items-center rounded-full bg-emerald-100 text-emerald-800">
+            <Icon name="check" className="h-11 w-11" />
+          </span>
+          <p className="text-2xl font-bold text-slate-900">
+            {t("Todo comprobado")}
           </p>
-          <p className={`text-xl font-bold ${issues.length ? "text-amber-800" : "text-slate-900"}`}>
-            {issues.length ? `${t("Productos que no coinciden")}: ${issues.length}` : t("Ha llegado todo bien")}
-          </p>
+          <p className="text-xl text-slate-700">{!issues.length ? t("Ha llegado todo bien") : issues.length === 1 ? t("Un producto no coincide") : `${issues.length} ${t("productos no coinciden")}`}</p>
           {issues.length > 0 && (
             <button type="button" className="btn-secondary w-full" onClick={() => void attempt(async () => setSent((await sendShortage(shortageText(doc, issues))) === "copiado"))}>
-              <Icon name="share" /> {t("Avisar al proveedor")}
+              {t("Avisar al proveedor")}
             </button>
           )}
           {sent && (
@@ -290,13 +285,9 @@ export default function DocDetailPage() {
               {flash.lineId && <span className="shrink-0 text-blue-700">{t("Corregir")}</span>}
             </button>
           ) : (
-            <p role="status" className="px-3 py-2 text-center text-lg font-semibold text-slate-700">
-              {justSaved && !done.length && (
-                <span className="mb-1 flex items-center justify-center gap-2 text-emerald-800">
-                  <Icon name="check" className="h-6 w-6" /> {t("Albarán guardado")}: {lines.length} {t("productos")}
-                </span>
-              )}
-              {t("Enfoca el código de barras o toca un producto de la lista")}
+            <p role="status" className="px-3 py-2 text-center text-lg text-slate-700">
+              {justSaved && !done.length && <span className="block text-emerald-800">{t("Albarán guardado")}</span>}
+              {t("Enfoca el código de barras")}
             </p>
           )}
           <CodeEntry
@@ -324,9 +315,7 @@ export default function DocDetailPage() {
 
       {!finished && lines.length > 0 && (
         <section className="space-y-2">
-          <h2 className="section-title">
-            {t("Falta por comprobar")}
-          </h2>
+          <h2 className="sr-only">{t("Falta por comprobar")}</h2>
           {todoShown.length > 0 ? (
             <ul className={list}>
               {todoShown.map((l) => (
@@ -341,7 +330,7 @@ export default function DocDetailPage() {
 
       {issues.length > 0 && finished && (
         <section className="space-y-2">
-          <h2 className="section-title">{t("No coinciden")}</h2>
+          <h2 className="sr-only">{t("No coinciden")}</h2>
           <ul className={list}>
             {issues.map((l) => (
               <LineRow key={l.id} line={l} onClick={() => setOpen(l)} />
@@ -350,19 +339,17 @@ export default function DocDetailPage() {
         </section>
       )}
 
-      {doneShown.length > 0 && (
-        <MoreOptions key={finished ? "fin" : "a-medias"} title={`${t("Ya comprobados")} (${doneShown.length})`}>
-          <ul className="-m-4 divide-y divide-slate-200">
-            {doneShown.map((l) => (
-              <LineRow key={l.id} line={l} onClick={() => setOpen(l)} />
-            ))}
-          </ul>
-        </MoreOptions>
-      )}
-
-      {!finished && lines.length > 0 && <p className="px-1 text-center text-base text-slate-600">{t("Se guarda solo. Puedes salir y seguir más tarde.")}</p>}
-
       <MoreOptions>
+        {doneShown.length > 0 && (
+          <div className="pb-2">
+            <h2 className="text-lg font-bold text-slate-900">{t("Ya comprobados")}</h2>
+            <ul className="-mx-4 divide-y divide-slate-100">
+              {doneShown.map((l) => (
+                <LineRow key={l.id} line={l} onClick={() => setOpen(l)} />
+              ))}
+            </ul>
+          </div>
+        )}
         <p className="text-base text-slate-700">
           {[doc.number, formatDate(doc.date)].filter(Boolean).join(" · ")}
           <span className="block">

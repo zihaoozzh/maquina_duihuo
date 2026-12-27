@@ -73,7 +73,7 @@ export default function CheckSheet({ line, pricing, bohao, onConfirm, onUncheck,
         role="dialog"
         aria-modal="true"
         aria-label={line.description || t("Comprobar mercancía")}
-        className="w-full max-h-[100dvh] max-w-3xl overflow-y-auto space-y-4 rounded-t-3xl bg-white p-5 pb-[max(1.25rem,env(safe-area-inset-bottom))] shadow-2xl"
+        className="w-full max-h-[100dvh] max-w-3xl overflow-y-auto space-y-5 rounded-t-3xl bg-white p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))] shadow-2xl"
         onClick={(e) => e.stopPropagation()}
         onSubmit={(e) => {
           e.preventDefault();
@@ -84,14 +84,14 @@ export default function CheckSheet({ line, pricing, bohao, onConfirm, onUncheck,
           <div className="min-w-0 flex-1">
             <div className="text-2xl font-bold leading-snug text-slate-900">{line.description || "—"}</div>
             <div className="text-base text-slate-600">
-              {line.ean || t("Sin código")} {line.ref && `· ${line.ref}`}
+              {line.ean || line.ref || t("Sin código")}
             </div>
           </div>
-          <button type="button" className="-mr-2 -mt-2 min-h-12 shrink-0 px-2 text-lg font-semibold text-blue-700" onClick={onClose}>
-            {t("Cerrar")}
+          <button type="button" className="-mr-3 -mt-2 grid h-12 w-12 shrink-0 place-items-center text-slate-500" aria-label={t("Cerrar")} onClick={onClose}>
+            <Icon name="x" className="h-7 w-7" />
           </button>
         </div>
-        {line.checkedAt ? <p className="rounded-2xl bg-emerald-50 px-3 py-2 text-base font-semibold text-emerald-900">{t("Ya lo has comprobado. Aquí puedes corregirlo.")}</p> : null}
+        {line.checkedAt ? <p className="text-lg text-slate-600">{t("Ya lo has comprobado. Aquí puedes corregirlo.")}</p> : null}
 
         {counting ? (
           <div className="space-y-2">
@@ -124,7 +124,7 @@ export default function CheckSheet({ line, pricing, bohao, onConfirm, onUncheck,
           </p>
         )}
 
-        <div className="rounded-2xl bg-slate-50 px-4 text-lg">
+        <div className="text-lg">
           {showPvpInput ? (
             <div className="space-y-2 py-3">
               <label className="flex items-center justify-between gap-3">
@@ -147,8 +147,8 @@ export default function CheckSheet({ line, pricing, bohao, onConfirm, onUncheck,
               {enBohao}
             </div>
           ) : (
-            <button type="button" className="flex min-h-14 w-full items-center justify-between gap-3 py-2 text-left" onClick={() => setEditPvp(true)}>
-              <span className="text-slate-900">
+            <button type="button" className="flex min-h-12 w-full flex-wrap items-center justify-center gap-x-3 text-center" onClick={() => setEditPvp(true)}>
+              <span className="text-slate-600">
                 {pvpParsed.ok && pvpParsed.value != null ? (
                   <>
                     {t("Se vende a")} <b className="whitespace-nowrap">{formatEur(pvpParsed.value)}</b>
@@ -161,7 +161,7 @@ export default function CheckSheet({ line, pricing, bohao, onConfirm, onUncheck,
             </button>
           )}
           {/* Si el precio que se enseña no es el de la caja, se dice */}
-          {!showPvpInput && !soloDeBohao && enBohao && <div className="pb-3">{enBohao}</div>}
+          {!showPvpInput && !soloDeBohao && enBohao && <div className="text-center">{enBohao}</div>}
         </div>
 
         {counting ? (
@@ -170,7 +170,7 @@ export default function CheckSheet({ line, pricing, bohao, onConfirm, onUncheck,
               {valid ? `${n === 1 ? t("Ha llegado") : t("Han llegado")} ${formatQty(n)}` : t("Aceptar")}
             </button>
             {!line.checkedAt && (
-              <button type="button" className="btn-secondary w-full" disabled={!pvpOk} onClick={() => confirmar(0)}>
+              <button type="button" className="btn-text disabled:opacity-50" disabled={!pvpOk} onClick={() => confirmar(0)}>
                 {t("No ha llegado nada")}
               </button>
             )}
@@ -178,15 +178,15 @@ export default function CheckSheet({ line, pricing, bohao, onConfirm, onUncheck,
         ) : (
           <>
             <button type="submit" className="btn-primary min-h-18 w-full text-2xl" disabled={!pvpOk}>
-              <Icon name="check" className="h-7 w-7" /> {t("Sí, está bien")}
+              {t("Sí")}
             </button>
             <button type="button" className="btn-secondary min-h-18 w-full text-2xl" onClick={() => setCounting(true)}>
-              <Icon name="x" className="h-7 w-7" /> {t("No, falta o sobra")}
+              {t("No")}
             </button>
           </>
         )}
         {line.checkedAt ? (
-          <button type="button" className="min-h-12 w-full text-lg font-semibold text-blue-700" onClick={onUncheck}>
+          <button type="button" className="btn-text" onClick={onUncheck}>
             {t("Dejarlo sin comprobar")}
           </button>
         ) : null}

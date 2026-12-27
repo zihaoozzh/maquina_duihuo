@@ -16,7 +16,7 @@ interface RowProps {
 const base = "flex min-h-[68px] w-full items-center gap-3 px-4 py-3 text-left active:bg-slate-50";
 
 export function Group({ children }: { children: ReactNode }) {
-  return <div className="divide-y divide-slate-200 overflow-hidden rounded-2xl border border-slate-200 bg-white">{children}</div>;
+  return <div className="divide-y divide-slate-100 overflow-hidden rounded-2xl bg-white">{children}</div>;
 }
 
 export default function Row({ icon, title, subtitle, value, to, onClick, disabled }: RowProps) {

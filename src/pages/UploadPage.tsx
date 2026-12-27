@@ -522,11 +522,11 @@ export default function UploadPage() {
     return (
       <div className="space-y-4">
         <PageTitle>{t("Subir albarán")}</PageTitle>
-        <p className="px-1 pt-2 text-2xl font-extrabold text-slate-900">{t("¿Dónde está el albarán?")}</p>
+        <p className="px-1 pt-2 text-2xl font-extrabold text-slate-900">{t("¿Cómo tienes el albarán?")}</p>
         <div className="space-y-3">
           <button
             type="button"
-            className={`btn-secondary min-h-32 w-full !justify-start gap-4 !rounded-3xl px-5 !text-left ${dragging ? "ring-4 ring-blue-700" : ""}`}
+            className={`btn min-h-32 w-full !justify-start gap-5 !rounded-3xl bg-white px-6 !text-left ${dragging ? "ring-4 ring-blue-700" : ""}`}
             onClick={() => fileRef.current?.click()}
             onDragOver={(e) => {
               e.preventDefault();
@@ -540,17 +540,11 @@ export default function UploadPage() {
             }}
           >
             <Icon name="file" className="h-12 w-12 text-blue-700" />
-            <span>
-              <span className="block text-2xl font-bold text-slate-900">{t("En el móvil")}</span>
-              <span className="block text-lg font-normal text-slate-600">{t("Me lo han mandado")}</span>
-            </span>
+            <span className="text-2xl font-bold text-slate-900">{t("Me lo han mandado")}</span>
           </button>
-          <button type="button" className="btn-secondary min-h-32 w-full !justify-start gap-4 !rounded-3xl px-5 !text-left" onClick={() => navigate("/fotos")}>
+          <button type="button" className="btn min-h-32 w-full !justify-start gap-5 !rounded-3xl bg-white px-6 !text-left" onClick={() => navigate("/fotos")}>
             <Icon name="camera" className="h-12 w-12 text-blue-700" />
-            <span>
-              <span className="block text-2xl font-bold text-slate-900">{t("En papel")}</span>
-              <span className="block text-lg font-normal text-slate-600">{t("Hacerle una foto")}</span>
-            </span>
+            <span className="text-2xl font-bold text-slate-900">{t("Lo tengo en papel")}</span>
           </button>
           {/* Solo documentos: así el iPhone abre directamente «Archivos» (sin el menú de fotos) */}
           <input
@@ -598,9 +592,6 @@ export default function UploadPage() {
     return (
       <div className="space-y-5">
         {picker}
-        <p className="px-1 text-lg text-slate-600">
-          {t("Albarán leído")}: {cleanLines.length} {t("productos")}
-        </p>
         {!supplierKnown ? (
           <>
             <h1 className="px-1 text-3xl font-extrabold leading-tight text-slate-900">{proposal ? `${t("¿Es de")} ${proposal}?` : t("¿De qué proveedor es?")}</h1>
@@ -637,7 +628,7 @@ export default function UploadPage() {
             </button>
           </>
         )}
-        <button type="button" className="min-h-13 w-full text-lg font-semibold text-blue-700" onClick={() => void cancel()}>
+        <button type="button" className="btn-text" onClick={() => void cancel()}>
           {t("Cancelar")}
         </button>
       </div>
@@ -700,7 +691,7 @@ export default function UploadPage() {
         )}
       </MoreOptions>
 
-      <div className="sticky bottom-[var(--nav-h)] z-10 -mx-4 space-y-2 border-t border-slate-200 bg-[var(--bg)] px-4 py-2">
+      <div className="sticky bottom-[var(--nav-h)] z-10 -mx-4 space-y-2 bg-[var(--bg)] px-4 py-2">
         <div className="flex gap-2">
           <button
             type="button"

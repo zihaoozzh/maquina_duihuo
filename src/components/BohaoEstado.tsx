@@ -78,7 +78,7 @@ export default function BohaoEstado({ doc, lines, full }: { doc: DeliveryDoc; li
   const pideProveedor = full || current == null || error;
   if (!pideProveedor && !job && !listo) return null;
   return (
-    <div className={`space-y-2 rounded-2xl p-4 text-base ${error ? "bg-red-50 text-red-800" : current == null ? "bg-amber-50 text-amber-900" : hecho ? "bg-emerald-50 text-emerald-900" : "bg-white text-slate-700 ring-1 ring-slate-200"}`}>
+    <div className={`space-y-2 rounded-2xl p-4 text-base ${error ? "bg-red-50 text-red-800" : current == null ? "bg-white" : hecho ? "text-emerald-800" : "text-slate-600"}`}>
       {error && (
         <div className="font-semibold">
           <span className="block text-lg font-bold">{t("No se ha podido guardar en Bohao")}</span>
@@ -93,15 +93,21 @@ export default function BohaoEstado({ doc, lines, full }: { doc: DeliveryDoc; li
         />
       )}
       {pideProveedor && (
-        <button type="button" disabled={busy} className="flex min-h-14 w-full items-center justify-between gap-3 rounded-2xl border border-slate-300 bg-white px-4 py-2 text-left text-slate-900" onClick={() => setChoosing(true)}>
+        <button type="button" disabled={busy} className="flex min-h-14 w-full items-center justify-between gap-3 rounded-2xl bg-white text-left text-slate-900" onClick={() => setChoosing(true)}>
           <span className="min-w-0">
-            <span className="block text-base text-slate-600">{current == null ? t("¿Qué proveedor es en Bohao?") : t("Proveedor en Bohao")}</span>
-            <span className="block text-lg font-bold">{list.find((p) => p.id === current)?.name || t("Falta elegirlo")}</span>
+            {current == null ? (
+              <span className="block text-lg">{t("¿Qué proveedor es en Bohao?")}</span>
+            ) : (
+              <>
+                <span className="block text-base text-slate-600">{t("Proveedor en Bohao")}</span>
+                <span className="block text-lg font-bold">{list.find((p) => p.id === current)?.name}</span>
+              </>
+            )}
           </span>
           <span className="shrink-0 text-lg font-semibold text-blue-700">{current == null ? t("Elegir") : t("Cambiar")}</span>
         </button>
       )}
-      {!error && (job || listo) && <div className="font-semibold">{hecho ? `✓ ${t("Actualizado en Bohao")}` : t("Actualizando Bohao…")}</div>}
+      {!error && (job || listo) && <div className="text-center text-lg">{hecho ? `✓ ${t("Actualizado en Bohao")}` : t("Actualizando Bohao…")}</div>}
       {full && !job && !esAlbaranNuevo(doc) && (
         <p>{t("Este albarán es anterior al envío automático: a Bohao solo van los productos que confirmes con precio de venta. El stock no se suma.")}</p>
       )}
