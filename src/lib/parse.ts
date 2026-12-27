@@ -634,7 +634,7 @@ export function findDocNumber(text: string): string {
   return "";
 }
 
-const CUSTOMER_LABEL_RE = /^(direccion de facturacion|direccion de entrega|lugar de entrega|cliente|nombre( de(l)?)? cliente|datos del cliente|facturar a|enviar a|destinatario)\s*:?$/;
+const CUSTOMER_LABEL_RE = /^(direccion de facturacion|direccion de entrega|lugar de entrega|cliente|cliente id\s*:?\s*\w+|nombre( de(l)?)? cliente|datos del cliente|facturar a|enviar a|destinatario)\s*:?$/;
 // «S.L.», «SL» y también «S,L» (hay facturas que escriben la coma en vez del punto)
 const COMPANY_RE = /\b(S[.,]?\s?L[.,]?\s?U?|S\.?\s?A\.?\s?U?|S[.,]?\s?L[.,]?\s?L|S\.?\s?C\.?|C\.?\s?B\.?)\.?(?=\s|,|$)/i;
 const DOC_TITLE_RE = /^(factura|albaran|albarán|pedido|presupuesto|duplicado|original|hoja)\b/i;
