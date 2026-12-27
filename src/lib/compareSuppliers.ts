@@ -13,7 +13,7 @@
  *  - Si un precio es más de 3 veces el otro, seguramente uno es por caja y el otro por unidad: se
  *    marca como «revisar» en lugar de afirmar que es más barato.
  */
-import { lineIva, netUnit, pricingOf, type Pricing, type PricedLine } from "./pricing";
+import { discountIsIva, lineIva, netUnit, pricingOf, type Pricing, type PricedLine } from "./pricing";
 import { round } from "./num";
 
 export interface CompareLine extends PricedLine {
@@ -77,7 +77,8 @@ export const comparableKey = (key: string): boolean => /^\d{8,14}$/.test(key);
 
 /** Precio por unidad con descuento y sin IVA. null si no hay precio útil. */
 export function unitCostNoVat(line: PricedLine, doc: Pricing): { price: number; approx: boolean } | null {
-  const net = netUnit(line);
+  // Precio con IVA y un «descuento» que solo lo quita: ese descuento no abarata nada
+  const net = doc.pricesWithIva && line.price != null && discountIsIva([line]) ? line.price : netUnit(line);
   if (net == null || !Number.isFinite(net) || net <= 0) return null;
   const p = pricingOf(doc);
   if (!p.pricesWithIva) return { price: round(net, 4), approx: false };

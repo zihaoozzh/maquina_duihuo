@@ -13,6 +13,9 @@ const { readSheets } = await import("./excel");
 const { applyMapping, effectiveIva, guessMapping, cascadeDiscount } = await import("./excelMapping");
 const { prepareExcel } = await import("./importer");
 const { checkTotals } = await import("./totals");
+const { docTotalWithTax, linePricing, withVat } = await import("./pricing");
+const { totalsProveIt } = await import("./autoSave");
+const { unitCostNoVat } = await import("./compareSuppliers");
 const { db } = await import("./db");
 
 type Aoa = (string | number | null)[][];
@@ -378,6 +381,73 @@ describe("Excel reales de proveedores", () => {
     expect(without(4).iva).toEqual({ pricesWithIva: true, reason: "header_con" });
     expect(without(5).lines[0].price).toBe(0.7);
     expect(without(5).iva).toEqual({ pricesWithIva: false, reason: "header_sin" });
+  });
+
+  it("«Cdad.» es la cantidad, el «descuento» del 17,25 % es el IVA y un código con apóstrofo vale", async () => {
+    const [a, b] = [ean13("841000000111"), ean13("841000000112")];
+    const data = build([
+      ["PROVEEDOR EJEMPLO, S.L."],
+      ["Nº documento", "FVR0000001"],
+      ["Fecha", 46316],
+      [],
+      ["Referencia", "Descripción", "EAN", "Cdad.", "P. unit.", "% Dto.", "Total sin IVA", "Total IVA incl."],
+      ["1-1", "PLATO EJEMPLO", a, 36, 0.5, 17.25, 14.9, 18.02],
+      ["1-2", "TAZA EJEMPLO", b + "'", 48, 1.5, 17.25, 59.58, 72.09],
+      [],
+      ["", "", "", "", "", "", "Total", 90.11],
+    ]);
+    const r = read(data);
+    expect(r.lines.map((l) => [l.ean, l.qty, l.price, l.total, l.warnings])).toEqual([[a, 36, 0.5, 14.9, []], [b, 48, 1.5, 59.58, []]]);
+    expect(r.iva).toEqual({ pricesWithIva: true, reason: "dto_iva" });
+    // Lo que se paga lleva IVA: 36 × 0,5 + 48 × 1,5 (no la suma con el «descuento»)
+    expect(docTotalWithTax(r.lines, { pricesWithIva: true })).toBe(90);
+    // 74,48 sin IVA son los 90,11 del papel: cuadra y se puede guardar solo
+    expect(totalsProveIt(r.lines, [90.11], 0, { pricesWithIva: true })).toBe(true);
+    // …y para comparar proveedores se quita el IVA una sola vez
+    expect(unitCostNoVat(r.lines[0], { pricesWithIva: true })?.price).toBe(0.4132);
+    const prepared = await prepareExcel(readSheets(data), { useAi: false, findShared: async () => [] });
+    expect(prepared.meta).toEqual({ supplier: "PROVEEDOR EJEMPLO, S.L.", number: "FVR0000001", date: "2026-10-21" });
+  });
+
+  it("«Vendedor» con el nombre de una persona no es el proveedor, y la fecha puede ir escrita con letras", async () => {
+    const [a, b] = [ean13("841000000121"), ean13("841000000122")];
+    const data = build([
+      ["TIENDA EJEMPLO S.L", "", "", "MAYORISTA EJEMPLO S.L.U."],
+      ["C/ UNA CALLE 1", "", "", "C/ OTRA CALLE 2"],
+      ["", "", "", "Vendedor", "ANA PEREZ GARCIA"],
+      ["Nº FACTURA", "VFR0000001"],
+      ["Fecha de emisión documento", "17 de noviembre de 2026"],
+      [],
+      ["Nº", "Descripción", "Cód. barras", "Cantidad", "Precio ud.", "% IVA", "Importe línea"],
+      ["001", "PERCHERO EJEMPLO", a, 10, 3, 21, 30],
+      ["002", "CUBO EJEMPLO", b, 6, 1, 10, 6],
+    ]);
+    const prepared = await prepareExcel(readSheets(data), { useAi: false, findShared: async () => [] });
+    expect(prepared.meta).toEqual({ supplier: "MAYORISTA EJEMPLO S.L.U.", number: "VFR0000001", date: "2026-11-17" });
+    expect(read(data).lines.map((l) => [l.qty, l.price, l.iva])).toEqual([[10, 3, 21], [6, 1, 10]]);
+    // Cada producto con su IVA, aunque el del albarán sea el 21 %
+    expect(read(data).lines.map((l) => withVat(l.price, linePricing(l, {})))).toEqual([3.63, 1.1]);
+  });
+
+  it("«Invoice No.» manda sobre el número de albarán, y la columna «FECHA» sobre otras fechas del texto", async () => {
+    const [a, b] = [ean13("841000000131"), ean13("841000000132")];
+    const invoice = build([
+      ["MAYORISTA EJEMPLO S.L"],
+      ["Fecha: 29/10/2026", "Invoice No.: 26FV000001"],
+      ["Cód. Barras", "Descripción", "Cantidad", "Precio", "Importe"],
+      ["", "Nº albarán 26ALB000002:"],
+      [a, "DIADEMA EJEMPLO", 12, 0.5, 6],
+      [b, "ALAS EJEMPLO", 10, 2, 20],
+    ]);
+    const first = await prepareExcel(readSheets(invoice), { useAi: false, findShared: async () => [] });
+    expect(first.meta).toMatchObject({ number: "26FV000001", date: "2026-10-29" });
+    const list = build([
+      ["FECHA", "OPER", "OBSERVACIO", "ARTICULO", "DESCRIPCION", "UNID_OPER", "NETO", "TOT_LINEA", "EAN13"],
+      ["07-oct-26", "FI00000001", "ENTREGA 01/10/2026", "R1", "CUCHILLO EJEMPLO", 8, 5, 40, a],
+      ["07-oct-26", "FI00000001", "ENTREGA 01/10/2026", "R2", "PALO EJEMPLO", 12, 0.5, 6, b],
+    ]);
+    const second = await prepareExcel(readSheets(list), { useAi: false, findShared: async () => [] });
+    expect(second.meta).toMatchObject({ number: "FI00000001", date: "2026-10-07" });
   });
 
   it("descuentos en cascada", () => {

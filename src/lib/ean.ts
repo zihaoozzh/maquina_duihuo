@@ -2,7 +2,8 @@
 
 export function cleanBarcode(raw: unknown): string {
   if (raw == null) return "";
-  let s = String(raw).trim();
+  // «'8412345678905» o «8412345678905'»: el apóstrofo con que se escribe un código como texto en Excel
+  let s = String(raw).trim().replace(/^['’`]+|['’`]+$/g, "");
   // Excel a veces guarda el EAN como número en notación científica o con ".0"
   if (/^\d+(\.0+)?$/.test(s)) s = s.replace(/\.0+$/, "");
   if (/^\d(\.\d+)?e\+\d+$/i.test(s)) {

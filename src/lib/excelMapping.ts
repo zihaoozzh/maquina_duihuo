@@ -7,6 +7,7 @@
  */
 import { cleanBarcode, looksLikeBarcode } from "./ean";
 import { RECARGO, parseDiscount, parseNumber, round } from "./num";
+import { discountIsIva } from "./pricing";
 import { parsePct, findDate, findHeader, LINE_HEADER_MATCHERS, normalizeText, parseDocument, stripCjk, type Cell, type LineField, type ParsedLine, type Row } from "./parse";
 
 export type MapField = "ean" | "ref" | "description" | "qty" | "price" | "discount" | "total";
@@ -120,7 +121,7 @@ const WITH_DISCOUNT_RE = /con (dto|descuento)/;
 const EXCEL_HEADER_MATCHERS: typeof LINE_HEADER_MATCHERS = {
   ...LINE_HEADER_MATCHERS,
   description: [...LINE_HEADER_MATCHERS.description, (h) => (h === "titulo" ? 2 : 0)],
-  qty: [...LINE_HEADER_MATCHERS.qty, (h) => (h === "ctd" ? 3 : 0)],
+  qty: [...LINE_HEADER_MATCHERS.qty, (h) => (/^c(tda?|dad)\.?$/.test(h) ? 3 : 0)],
   price: [
     ...LINE_HEADER_MATCHERS.price.map((m) => (h: string) => (RETAIL_RE.test(h) ? Math.min(1, m(h)) : m(h))),
     // Por debajo de «Precio» y de «precio sin dto.», que son el precio de lista
@@ -303,21 +304,35 @@ export function metaFromColumns(matrix: string[][], headerRow: number, supplier:
   };
   const n = single(/^(n(u|ú)mero|num\.?|n[ºo°.]?)? ?(de )?(factura|albaran|documento|doc\.?|oper|operacion)$/);
   const number = /\d/.test(n) && n.length <= 30 ? n : "";
-  return { supplier: supplierOk, number, date: columnDate(single(/^fecha( (factura|albaran|documento|doc\.?))?$/)) };
+  return { supplier: supplierOk, number, date: columnDate(single(/^fecha( (factura|albaran|documento|doc\.?))?$/)) || headDate(matrix, headerRow) };
 }
 
 const MONTHS = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
 
-/** «06-oct-26», «08/10/2026» o «2026-10-08» (fecha guardada como fecha) → 2026-10-08 */
+/** «06-oct-26», «17 de noviembre de 2026», «08/10/2026», «2026-10-08» o «46303» (el número con que Excel guarda los días) → 2026-10-08 */
 function columnDate(v: string): string {
   if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return v;
-  const m = /^(\d{1,2})[-/ .]([a-z]{3})[a-z]*\.?[-/ .](\d{2}|\d{4})$/i.exec(normalizeText(v));
+  if (/^4\d{4}$/.test(v)) return new Date(Date.UTC(1899, 11, 30 + Number(v))).toISOString().slice(0, 10);
+  const m = /^(\d{1,2})(?:[-/ .]| de )([a-z]{3})[a-z]*\.?(?:[-/ .]| de )(\d{2}|\d{4})$/i.exec(normalizeText(v));
   if (m) {
     const mm = MONTHS.indexOf(m[2]) + 1;
     if (mm < 1 || Number(m[1]) < 1 || Number(m[1]) > 31) return "";
     return `${m[3].length === 2 ? "20" + m[3] : m[3]}-${String(mm).padStart(2, "0")}-${m[1].padStart(2, "0")}`;
   }
   return findDate(v);
+}
+
+/** Fecha del documento: la que está a la derecha o debajo de un título «Fecha» («Fecha de emisión», «Fecha factura»…), antes de la tabla */
+function headDate(matrix: string[][], headerRow: number): string {
+  const label = /^fecha( (de )?(emision|factura|albaran|documento|doc\.?))*\s*:?$/;
+  for (let r = 0; r < headerRow; r++)
+    for (let c = 0; c < matrix[r].length; c++) {
+      if (!label.test(normalizeText(matrix[r][c]))) continue;
+      const right = matrix[r].slice(c + 1).find((v) => v.trim()) ?? "";
+      const date = columnDate(right.trim()) || columnDate((matrix[r + 1]?.[c] ?? "").trim());
+      if (date) return date;
+    }
+  return "";
 }
 
 /**
@@ -696,7 +711,7 @@ export function decideIva(matrix: string[][], m: ExcelMapping, lines: ParsedLine
   const title = normalizeText(translateHeader(priceTitle));
   if (CON_IVA_RE.test(title) || CON_IVA_RE.test(normalizeText(priceTitle)) || TAXED_TITLE_RE.test(title) || /含税/.test(priceTitle)) return { pricesWithIva: true, reason: "header_con" };
   if (/^precio (unitario |unidad )?sin iva$/.test(title)) return { pricesWithIva: false, reason: "header_sin" };
-  if (lines.length && lines.filter((l) => l.discount != null && l.discount >= 17.1 && l.discount <= 17.5).length >= 0.95 * lines.length)
+  if (discountIsIva(lines))
     return { pricesWithIva: true, reason: "dto_iva" };
   const sumList = lines.reduce((s, l) => s + (l.qty ?? 0) * (l.price ?? 0), 0);
   const sumNet = lines.every((l) => l.total != null) ? lines.reduce((s, l) => s + (l.total ?? 0), 0) : 0;

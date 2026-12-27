@@ -653,7 +653,14 @@ export function findSupplier(rows: Row[]): string {
   for (const row of rows.slice(0, 25)) {
     const i = row.findIndex((c) => /^(proveedor|supplier|vendedor|emisor)\s*:?$/i.test(c.text.trim()));
     const name = i >= 0 ? row[i + 1]?.text.trim() : "";
-    if (name && /[a-zA-Z]{3,}/.test(name) && name.length <= 80) return name;
+    if (!name || !/[a-zA-Z]{3,}/.test(name) || name.length > 80) continue;
+    // «Vendedor | JUAN PÉREZ» es la persona que vende: el proveedor es la empresa que hay encima, en la misma columna
+    if (/^vendedor/i.test(row[i].text.trim()) && !COMPANY_RE.test(name)) {
+      const above = rows.slice(0, rows.indexOf(row)).flat().filter((c) => c.x0 === row[i].x0 && COMPANY_RE.test(c.text) && c.text.length <= 80);
+      if (above.length) return above[above.length - 1].text.trim();
+      continue;
+    }
+    return name;
   }
   // Bloque del cliente («DIRECCIÓN DE FACTURACIÓN», «LUGAR DE ENTREGA», «Cliente»…): lo que va debajo
   // del título, en la misma columna, es la tienda que compra, no el proveedor.
@@ -809,7 +816,9 @@ export function parseDocument(rows: Row[], forced?: ForcedColumns): ParsedDocume
       }
     }
   }
-  const labelled = /(?:n[úu]mero|n[ºo°])\s*de\s*(?:factura|albar[aá]n|pedido|documento)\s*:\s*([A-Z0-9][\w/.-]{2,})/i.exec(allText)?.[1];
+  // «Invoice No.: 26FV…» es la factura; el albarán («Nº albarán …») sale más abajo
+  const invoice = /invoice\s*(?:no|n[ºo°]|number)\.?\s*:\s*([A-Z0-9][\w/.-]{2,})/i.exec(allText)?.[1];
+  const labelled = invoice ?? /(?:n[úu]mero|n[ºo°])\s*de\s*(?:factura|albar[aá]n|pedido|documento)\s*:\s*([A-Z0-9][\w/.-]{2,})/i.exec(allText)?.[1];
   // Varios albaranes en el mismo PDF: se leen juntos; el número es el del pedido que comparten
   // (si lo hay) y el total esperado es la suma de los totales de cada albarán.
   const blockTotals = findFooterBlockTotals(rows);

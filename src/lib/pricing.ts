@@ -83,13 +83,23 @@ export const pricingOf = (d: Pricing | undefined | null): Pricing => ({
 /** IVA de una línea en %: el suyo si lo trae el albarán; si no, el tipo del albarán. */
 export const lineIva = (l: Pick<PricedLine, "iva">, p: Pricing): number => l.iva ?? rateOf(p);
 
+/** Ajustes de precios con el IVA propio de la línea (un cuaderno al 4 % en un albarán al 21 %) */
+export const linePricing = (l: Pick<PricedLine, "iva">, p: Pricing): Pricing => ({ ...p, ivaRate: lineIva(l, p) });
+
+/**
+ * ¿El «descuento» es en realidad el IVA? Hay proveedores que ponen el precio con IVA y un 17,25-17,36 % de descuento en
+ * todas las líneas para dejarlo sin IVA. Lo que se paga es el precio de lista, no el importe con ese descuento.
+ */
+export const discountIsIva = (lines: Pick<PricedLine, "discount">[]): boolean =>
+  lines.length > 0 && lines.filter((l) => l.discount != null && l.discount >= 17.1 && l.discount <= 17.5).length >= 0.95 * lines.length;
+
 /**
  * Total del albarán con impuestos, línea a línea: importe × (1 + IVA de la línea + recargo de la línea).
  * Si los precios ya llevan IVA, el importe se deja tal cual. Así coincide con el total del proveedor
  * cuando hay líneas al 21 %, al 10 %… y recargo de equivalencia.
  */
 export function docTotalWithTax(lines: PricedLine[], p: Pricing): number {
-  if (p.pricesWithIva) return docTotal(lines, p);
+  if (p.pricesWithIva) return discountIsIva(lines) ? round(lines.reduce((s, l) => s + (l.qty ?? 0) * (l.price ?? 0), 0), 2) : docTotal(lines, p);
   return round(lines.reduce((s, l) => s + lineAmount(l, p) * (1 + (lineIva(l, p) + (l.recargo ?? 0)) / 100), 0), 2);
 }
 
