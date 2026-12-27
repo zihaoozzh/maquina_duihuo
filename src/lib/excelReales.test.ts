@@ -60,7 +60,15 @@ describe("Excel reales de proveedores", () => {
     const data = build(aoa, { merges, bookType: "xls" });
     const r = read(data);
     expect(r.lines.map((l) => l.ean)).toEqual([a, b, c]);
-    expect(r.lines[2]).toMatchObject({ qty: 6, price: 3.7, discount: 30, total: 15.54 });
+    // «Importe Impuestos» es el precio de una unidad con IVA y con el descuento ya hecho: no se descuenta otra vez
+    expect(r.lines[2]).toMatchObject({ qty: 6, price: 3.1339, discount: null, total: 18.8 });
+    expect(r.iva).toEqual({ pricesWithIva: true, reason: "header_con" });
+    // Lo recordado de una factura sin descuentos sirve para la siguiente que sí los trae
+    const noDiscount = guessMapping({ name: "Sheet1", matrix: r.sheet.matrix.slice(0, 3) });
+    expect(applyMapping(r.sheet.matrix, noDiscount).lines[2]).toMatchObject({ price: 3.1339, discount: null, total: 18.8 });
+    // 0,50 € − 10 % + 21 % = 0,5445 €: no se confunde con 0,50 € + 10 % de IVA (0,55 €)
+    const cheap = read(build([...aoa.slice(0, 3), ["FV00000001", c, "MANGO EJEMPLO", "1" + c, "2", "12", "CAJ", 24, 0.5, 10, 0.45, 10.8, 0.5445]]));
+    expect(cheap.lines[2]).toMatchObject({ price: 0.5445, discount: null, total: 13.07 });
     // «Precio con descuento» es un precio, no otro descuento
     expect(r.mapping.extraDiscounts ?? []).toEqual([]);
     expect(r.lines.every((l) => l.warnings.length === 0)).toBe(true);
@@ -265,8 +273,11 @@ describe("Excel reales de proveedores", () => {
     expect(r.lines[2]).toMatchObject({ qty: 1, price: 4.9, discount: 100, total: 0 });
     expect(r.lines[2].warnings).toContain("Unidades de regalo: no se cobran");
     expect(r.unread).toEqual([]);
-    // «TOTAL C/ IVA» = la suma: no hay IVA que sumar (factura de otro país de la UE)
-    expect(r.iva).toEqual({ pricesWithIva: true, reason: "total_con_iva" });
+    // «S/IVA» = «C/ IVA» = la suma: no han cobrado IVA (otro país de la UE), así que el precio va sin IVA y se suma
+    expect(r.iva).toEqual({ pricesWithIva: false, reason: "sin_cobrar" });
+    // Si solo pone «TOTAL C/ IVA», los precios ya lo llevan: no se suma dos veces
+    const only = r.sheet.matrix.filter((x) => !x.some((v) => v.includes("S/IVA")));
+    expect(effectiveIva(only, r.mapping, r.lines)).toEqual({ pricesWithIva: true, reason: "total_con_iva" });
     const prepared = await prepareExcel(readSheets(data), { useAi: false, findShared: async () => [] });
     // El proveedor no es el cliente (ni la línea que repite su nombre): sale del pie legal
     expect(prepared.meta).toMatchObject({ supplier: "EJEMPLO", number: "FC00000001", date: "2026-09-28" });
@@ -298,7 +309,7 @@ describe("Excel reales de proveedores", () => {
     expect(prepared.meta).toMatchObject({ supplier: "PAPELERIA EJEMPLO S.L.", number: "ES00000001", date: "2026-09-18" });
   });
 
-  it("títulos «TÍTULO» y «BRUTO»: hay nombre y el importe es el de la línea, no «PRECIO_NETO» (una unidad)", () => {
+  it("títulos «TÍTULO» y «M_PRECIO_IVA»: hay nombre y el precio lleva IVA; «BRUTO» es el importe si no hay precio con IVA", () => {
     const [a, b] = [ean13("841000000071"), ean13("841000000072")];
     const aoa: Aoa = [
       ["REFERENCIA", "EAN", "TÍTULO", "BULTOS", "CANTIDAD_BULTO", "CANTIDAD", "PRECIO", "P_IVA", "M_PRECIO_IVA", "MONEDA", "DTO", "P_DTO_COM2", "BRUTO", "PROPIEDAD1", "PRECIO_NETO"],
@@ -306,15 +317,18 @@ describe("Excel reales de proveedores", () => {
       ["102", b, "CUBO EJEMPLO", 3, 6, 18, 2.1111, 0.21, 2.554431, "EUR", 0, 0, 38, "02", 2.1111],
     ];
     const r = read(build(aoa));
-    expect(r.lines[0]).toMatchObject({ ean: a, ref: "101", description: "CAJA EJEMPLO (10 L)", qty: 30, price: 1.2345, total: 37.04, warnings: [] });
-    expect(r.lines[1]).toMatchObject({ description: "CUBO EJEMPLO", qty: 18, total: 38, warnings: [] });
+    expect(r.lines[0]).toMatchObject({ ean: a, ref: "101", description: "CAJA EJEMPLO (10 L)", qty: 30, price: 1.4937, total: 44.81, warnings: [] });
+    expect(r.iva).toEqual({ pricesWithIva: true, reason: "header_con" });
+    const noTax = read(build(aoa.map((x) => x.filter((_, i) => i !== 8))));
+    expect(noTax.lines[0]).toMatchObject({ price: 1.2345, total: 37.04, warnings: [] });
+    expect(r.lines[1]).toMatchObject({ description: "CUBO EJEMPLO", qty: 18, total: 45.98, warnings: [] });
     // Con una unidad de cada cosa no se distingue el precio del importe: no se elige ninguna columna y se calcula
-    const one = read(build([aoa[0], ["101", a, "CAJA", 1, 1, 1, 5, 0.21, 6.05, "EUR", 0, 0, 5, "02", 5], ["102", b, "CUBO", 1, 1, 1, 3, 0.21, 3.63, "EUR", 0, 0, 3, "02", 3]]));
+    const one = read(build([aoa[0].filter((_, i) => i !== 8), ["101", a, "CAJA", 1, 1, 1, 5, 0.21, "EUR", 0, 0, 5, "02", 5], ["102", b, "CUBO", 1, 1, 1, 3, 0.21, "EUR", 0, 0, 3, "02", 3]]));
     expect(one.mapping.columns.total).toBeUndefined();
     expect(one.lines.map((l) => l.total)).toEqual([5, 3]);
   });
 
-  it("«Base» y «Base con Dto» son precios en euros, no un % de descuento", () => {
+  it("«Base» es el precio de lista y «Base con Dto» da el descuento de cada línea (no es un %)", () => {
     const [a, b, c] = [ean13("841000000081"), ean13("841000000082"), ean13("841000000083")];
     const head = ["Código", "Código de barras", "Descripción", "Cantidad", "Base", "Base con Dto", "Total"];
     const r = read(
@@ -327,7 +341,7 @@ describe("Excel reales de proveedores", () => {
         [c, c, "SARTEN EJEMPLO", "3", "7,50€", "7,50€", "22,50€"],
       ]),
     );
-    expect(r.lines.map((l) => [l.qty, l.price, l.discount, l.total])).toEqual([[10, 0.81, null, 8.08], [5, 3.2, null, 16], [3, 7.5, null, 22.5]]);
+    expect(r.lines.map((l) => [l.qty, l.price, l.discount, l.total])).toEqual([[10, 0.95, 14.95, 8.08], [5, 4, 20, 16], [3, 7.5, null, 22.5]]);
     expect(r.lines.every((l) => l.warnings.length === 0)).toBe(true);
     // Si «Base» es la base imponible de la línea, no es el precio: se calcula con el importe
     const base = read(build([["Código de barras", "Descripción", "Cantidad", "Base", "Total"], [a, "VASO", 10, 20, 24.2], [b, "COPA", 5, 30, 36.3]]));
@@ -351,17 +365,19 @@ describe("Excel reales de proveedores", () => {
     expect(prepared.meta).toMatchObject({ supplier: "", number: "FVA0000001" });
   });
 
-  it("«Precio_Sin_Iva» y «Precio_Con_Iva»: se usa el precio sin IVA y no hace falta preguntarlo", () => {
+  it("«Precio_Sin_Iva» y «Precio_Con_Iva»: se usa el precio con IVA y no hace falta preguntarlo", () => {
     const [a, b] = [ean13("841000000101"), ean13("841000000102")];
     const head = ["REFERENCIA", "CODIGO_BARRAS", "ARTICULO", "UNIDADES", "Precio_Sin_Iva", "Precio_Con_Iva", "UDS_PAQUETE"];
     const rows: Aoa = [["201", a, "GLOBO EJEMPLO A", 24, 0.7, 0.847, 12], ["202", b, "GLOBO EJEMPLO B", 12, 0.5, 0.605, 24]];
     const r = read(build([head, ...rows]));
-    expect(r.lines[0]).toMatchObject({ ean: a, ref: "201", description: "GLOBO EJEMPLO A", qty: 24, price: 0.7, total: 16.8, warnings: [] });
-    expect(r.iva).toEqual({ pricesWithIva: false, reason: "header_sin" });
-    // Si solo viene el precio con IVA, se usa ese y se sabe que ya lo lleva
-    const only = read(build([head.filter((h) => h !== "Precio_Sin_Iva"), ...rows.map((x) => x.filter((_, i) => i !== 4))]));
-    expect(only.lines[0].price).toBe(0.847);
-    expect(only.iva).toEqual({ pricesWithIva: true, reason: "header_con" });
+    expect(r.lines[0]).toMatchObject({ ean: a, ref: "201", description: "GLOBO EJEMPLO A", qty: 24, price: 0.847, total: 20.33, warnings: [] });
+    expect(r.iva).toEqual({ pricesWithIva: true, reason: "header_con" });
+    // Con solo uno de los dos precios, se usa ese y el título dice si lleva IVA
+    const without = (col: number) => read(build([head, ...rows].map((x) => x.filter((_, i) => i !== col))));
+    expect(without(4).lines[0].price).toBe(0.847);
+    expect(without(4).iva).toEqual({ pricesWithIva: true, reason: "header_con" });
+    expect(without(5).lines[0].price).toBe(0.7);
+    expect(without(5).iva).toEqual({ pricesWithIva: false, reason: "header_sin" });
   });
 
   it("descuentos en cascada", () => {

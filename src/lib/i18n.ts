@@ -641,6 +641,7 @@ const ZH: Record<string, string> = {
   "No hay totales con los que comparar: se suma el IVA por defecto.": "文件中没有可以对比的总额：默认加增值税。",
   "El «descuento» (~17,3 %) es en realidad el IVA: el precio ya lleva IVA.": "“折扣”（约 17.3%）其实就是增值税：标注的价格已含税。",
   "La columna del precio dice que lleva IVA.": "价格那一列写着含税。",
+  "El proveedor no ha cobrado IVA (factura de otro país de la UE): se suma el IVA al precio.": "供应商没有收 IVA（欧盟其他国家的发票）：价格会加上 IVA。",
   "La columna del precio dice que no lleva IVA.": "价格那一列写着不含税。",
   "Escribe o elige el proveedor para poder importar.": "请填写或选择供应商后才能导入。",
   "El archivo dice que los precios ya llevan IVA y recargo de equivalencia.": "文件写明价格已含 IVA 和平等附加税(REQ)。",

@@ -62,6 +62,7 @@ const IVA_REASON: Record<string, string> = {
   dto_iva:
     "El «descuento» (~17,3 %) es en realidad el IVA: el precio ya lleva IVA.",
   header_con: "La columna del precio dice que lleva IVA.",
+  sin_cobrar: "El proveedor no ha cobrado IVA (factura de otro país de la UE): se suma el IVA al precio.",
   header_sin: "La columna del precio dice que no lleva IVA.",
   doc_con_req: "El archivo dice que los precios ya llevan IVA y recargo de equivalencia.",
   user_si: "Lo has elegido tú.",
