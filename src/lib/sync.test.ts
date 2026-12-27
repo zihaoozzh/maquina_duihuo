@@ -653,5 +653,13 @@ describe("对货 con varios móviles: lista de sumas", () => {
     await addCount(l.id, -8, "Mamá");
     await syncNow();
     expect(T("lines").get(l.id)).toMatchObject({ received: 40 });
+    // Se aplica la migración con la app abierta: se usa la lista sin tener que cerrar la app
+    missingTables.clear();
+    T("recuentos").set(`base:${l.id}`, { id: `base:${l.id}`, line_id: l.id, tipo: "sumar", cantidad: 40, en: 1, por: "Mamá" });
+    await addCount(l.id, 8, "Mamá");
+    otherPhoneAdds(l.id, 24);
+    await syncNow();
+    expect(T("lines").get(l.id)).toMatchObject({ received: 72 });
+    expect(await db.lines.get(l.id)).toMatchObject({ received: 72 });
   });
 });
