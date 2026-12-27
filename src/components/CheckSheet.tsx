@@ -75,7 +75,9 @@ export default function CheckSheet({ line, pricing, bohao, onConfirm, onUncheck,
     return [rest, typed].find(looksLikeScannedCode)?.replace(/\s/g, "");
   };
   const qtyCode = codeIn(value, preset);
-  const result = qtyCode ? ({ kind: "barcode", code: qtyCode } as const) : interpretCount(value, already, mode, big);
+  // Ya contado y casilla vacía: no se añade nada (para poder cambiar solo el precio de venta)
+  const typedQty = checked && mode === "add" && !value.trim() ? "0" : value;
+  const result = qtyCode ? ({ kind: "barcode", code: qtyCode } as const) : interpretCount(typedQty, already, mode, big);
   const valid = result.kind === "ok";
   const newTotal = result.kind === "ok" ? result.total : null;
   const prefilled = String(pvpInicial(line.salePrice, bohao?.pvp, last) ?? "").replace(".", ",");
@@ -231,7 +233,7 @@ export default function CheckSheet({ line, pricing, bohao, onConfirm, onUncheck,
           </p>
         )}
         {result.kind === "negative" && <p className="text-center text-base font-semibold text-red-700">{t("No puede quedar menos de 0")}</p>}
-        {checked && mode === "add" && result.kind === "ok" && (
+        {checked && mode === "add" && value.trim() !== "" && result.kind === "ok" && (
           <p className="rounded-2xl bg-slate-50 p-3 text-center text-2xl font-bold" aria-live="polite">
             {formatQty(already)} {result.delta < 0 ? "−" : "+"} {formatQty(Math.abs(result.delta))} = <span className="text-blue-700">{formatQty(result.total)}</span>
           </p>
