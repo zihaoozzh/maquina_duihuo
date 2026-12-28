@@ -47,7 +47,7 @@ export async function readPdf(data: ArrayBuffer): Promise<PdfText> {
 }
 
 /** Dibuja las primeras `maxPages` páginas, de `width` px de ancho. `complete` = false si el PDF tiene más. */
-async function renderPages<T>(data: ArrayBuffer, maxPages: number, width: number, use: (c: HTMLCanvasElement) => T | Promise<T>): Promise<{ pages: T[]; complete: boolean }> {
+async function renderPages<T>(data: ArrayBuffer, maxPages: number, width: number, onPage: (c: HTMLCanvasElement) => T | Promise<T>): Promise<{ pages: T[]; complete: boolean }> {
   const task = pdfjs.getDocument({ data: new Uint8Array(data) });
   const doc = await task.promise;
   const pages: T[] = [];
@@ -59,7 +59,7 @@ async function renderPages<T>(data: ArrayBuffer, maxPages: number, width: number
       canvas.width = Math.ceil(viewport.width);
       canvas.height = Math.ceil(viewport.height);
       await page.render({ canvas, viewport }).promise;
-      pages.push(await use(canvas));
+      pages.push(await onPage(canvas));
       page.cleanup();
     }
     return { pages, complete: doc.numPages <= maxPages };
