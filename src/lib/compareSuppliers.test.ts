@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cheaperElsewhere, compareSuppliers, pctLess, supplierKey, unitCostNoVat, type CompareDoc, type CompareLine } from "./compareSuppliers";
+import { cheaperElsewhere, compareSuppliers, supplierKey, unitCostNoVat, type CompareDoc, type CompareLine } from "./compareSuppliers";
 
 const EAN = "8412345678905";
 let n = 0;
@@ -91,10 +91,5 @@ describe("cheaperElsewhere", () => {
     const lines = [line("a1", 1.5), line("a2", 1.0), line("b", 1.2)];
     expect(cheaperElsewhere("a1", lines, docs)[0].diff).toBe(0.3);
     expect(cheaperElsewhere("a2", lines, docs)).toEqual([]);
-  });
-
-  it("porcentaje", () => {
-    expect(pctLess(1.2, 1.08)).toBe(10);
-    expect(pctLess(0, 1)).toBe(0);
   });
 });

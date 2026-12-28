@@ -8,7 +8,6 @@ import { prepareSound } from "./lib/sound";
 import { prepareVoice } from "./lib/voice";
 import { keepCurrentVersion, reloadWhenFree } from "./lib/appReload";
 import { startSync } from "./lib/sync";
-import "./lib/install"; // escuchar pronto el aviso de «se puede instalar»
 import { getLang } from "./lib/i18n";
 import "./index.css";
 

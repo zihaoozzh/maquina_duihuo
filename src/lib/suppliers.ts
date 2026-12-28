@@ -170,39 +170,6 @@ export async function setBohaoLink(s: Supplier, link: { id: number; name: string
 }
 
 /**
- * Trae proveedores de Bohao a «Mis proveedores» de golpe: crea los que faltan (mismo nombre, ya enlazados)
- * y enlaza los que ya existen con el mismo nombre. Devuelve cuántos se han creado y cuántos enlazado.
- */
-export async function importBohaoSuppliers(list: { id: number; name: string; nameCn: string; blocked?: boolean }[]): Promise<{ created: number; linked: number }> {
-  const now = Date.now();
-  let created = 0;
-  let linked = 0;
-  await db.transaction("rw", db.mappings, async () => {
-    const existing = new Map((await db.mappings.toArray()).filter((m) => !m.forgotten).map((m) => [m.key, m]));
-    const seen = new Set<string>();
-    const rows: SavedMapping[] = [];
-    for (const p of list) {
-      const name = (p.name || p.nameCn || "").trim();
-      const sk = supplierKey(name);
-      if (!sk || p.blocked || seen.has(sk)) continue;
-      seen.add(sk);
-      const cur = existing.get(sk);
-      if (cur) {
-        if (cur.mapping.bohaoId === p.id) continue;
-        rows.push({ ...cur, mapping: { ...cur.mapping, bohaoId: p.id, bohaoName: name }, updatedAt: now, dirty: 1 });
-        linked++;
-      } else {
-        rows.push({ key: sk, supplier: name, mapping: { ...emptyMapping(), bohaoId: p.id, bohaoName: name }, updatedAt: now, dirty: 1 });
-        created++;
-      }
-    }
-    await db.mappings.bulkPut(rows);
-  });
-  notifyLocalChange();
-  return { created, linked };
-}
-
-/**
  * Añade solo los proveedores que faltan en la tienda (los de Bohao, con su número, o los de la lista común).
  * Se llama sola en cada sincronización. No cambia nombres, columnas ni enlaces de los que ya están, y no
  * vuelve a traer los que se quitaron a mano ni los bloqueados en Bohao. Devuelve cuántos ha añadido.

@@ -165,6 +165,3 @@ export function cheaperElsewhere(docId: string, lines: CompareLine[], docs: Comp
   }
   return out.sort((a, b) => b.diff - a.diff);
 }
-
-/** Diferencia en %, redondeada (para «−12 %»). */
-export const pctLess = (paid: number, best: number): number => (paid > 0 ? Math.round(((paid - best) / paid) * 100) : 0);
