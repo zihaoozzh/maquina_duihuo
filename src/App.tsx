@@ -71,7 +71,7 @@ export default function App() {
           <Route path="/proveedores/:id" element={<AdminOnly><SupplierPage /></AdminOnly>} />
           <Route path="/mas-barato" element={<CheaperPage />} />
           <Route path="/ajustes" element={<SettingsPage />} />
-          <Route path="/admin" element={<AdminPage />} />
+          <Route path="/admin" element={<AdminOnly><AdminPage /></AdminOnly>} />
           <Route path="*" element={<HomePage />} />
         </Routes>
       </Suspense>

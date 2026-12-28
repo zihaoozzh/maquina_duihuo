@@ -8,8 +8,8 @@
  * claves: la de sus títulos de Excel (h:…), la de su nombre (p:…) y la de sus PDF y fotos (doc:p:…).
  */
 import { db, notifyLocalChange, type DeliveryDoc, type SavedMapping } from "./db";
-import { supplierKey, type ExcelMapping } from "./excelMapping";
-import { docKey } from "./mappings";
+import { emptyMapping, supplierKey, type ExcelMapping } from "./excelMapping";
+import { docKey, forgetMapping, patchMappings } from "./mappings";
 
 export interface Supplier {
   /** Identificador estable: la clave del nombre (p:…) o, si no tiene nombre, la de sus títulos */
@@ -28,9 +28,6 @@ export interface Supplier {
   bohaoId?: number;
   bohaoName?: string;
 }
-
-/** Mapeo vacío para un proveedor creado a mano (las columnas se detectan solas la primera vez). */
-export const emptyMapping = (): ExcelMapping => ({ sheet: "", headerRow: -1, columns: {}, pricesWithIva: false, ivaRate: 21, ivaMode: "auto" });
 
 /** ¿Se ha creado a mano, sin un Excel de ejemplo? (no se sabe en qué fila están los títulos) */
 export const isManual = (m: ExcelMapping) => m.sheet === "";
@@ -121,16 +118,7 @@ export async function createSupplier(name: string, mapping: ExcelMapping = empty
 }
 
 /** Olvidar un proveedor (en este móvil y en los demás). Sus albaranes no se tocan. */
-export async function forgetSupplier(s: Supplier): Promise<void> {
-  const now = Date.now();
-  await db.transaction("rw", db.mappings, async () => {
-    for (const key of s.keys) {
-      const cur = await db.mappings.get(key);
-      if (cur) await db.mappings.put({ ...cur, forgotten: true, updatedAt: now, dirty: 1 });
-    }
-  });
-  notifyLocalChange();
-}
+export const forgetSupplier = (s: Supplier) => forgetMapping(s.keys);
 
 /**
  * Aplica lo guardado de un proveedor a un Excel nuevo. `auto` es lo que la app detecta sola en
@@ -148,25 +136,18 @@ export function applySupplierMapping(saved: ExcelMapping, auto: ExcelMapping, sh
   };
 }
 
-/** Enlaza un proveedor de la tienda con uno de Bohao (o quita el enlace con null). No toca nada más. */
-export async function setBohaoLink(s: Supplier, link: { id: number; name: string } | null): Promise<void> {
-  const now = Date.now();
-  await db.transaction("rw", db.mappings, async () => {
-    for (const key of s.keys) {
-      const cur = await db.mappings.get(key);
-      if (!cur || cur.forgotten) continue;
-      const mapping = { ...cur.mapping };
-      if (link) {
-        mapping.bohaoId = link.id;
-        mapping.bohaoName = link.name;
-      } else {
-        delete mapping.bohaoId;
-        delete mapping.bohaoName;
-      }
-      await db.mappings.put({ ...cur, mapping, updatedAt: now, dirty: 1 });
-    }
-  });
-  notifyLocalChange();
+/** Enlaza un proveedor de la tienda con uno de Bohao. No toca nada más. */
+export const setBohaoLink = (s: Supplier, link: { id: number; name: string }) =>
+  patchMappings(s.keys, (cur) => (cur.forgotten ? null : { mapping: { ...cur.mapping, bohaoId: link.id, bohaoName: link.name } }));
+
+/** El proveedor guardado con ese nombre (si lo hay). */
+export const supplierNamed = async (name: string) => (await listSuppliers()).find((s) => supplierKey(s.name) === supplierKey(name));
+
+/** Lo deja en «Mis proveedores» (si no estaba) enlazado con el de Bohao. */
+export async function linkSupplier(name: string, link: { id: number; name: string }): Promise<void> {
+  const find = () => supplierNamed(name);
+  const s = (await find()) ?? (await createSupplier(name), await find());
+  if (s) await setBohaoLink(s, link);
 }
 
 /**

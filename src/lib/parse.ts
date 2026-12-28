@@ -162,6 +162,9 @@ export function findHeader<F extends string>(
   return best?.match ?? null;
 }
 
+/** Lo mínimo para dar por buena una cabecera de líneas */
+const LINE_HEADER: { minFields: number; required: LineField[] } = { minFields: 3, required: ["qty", "price", "total"] };
+
 // ---------------------------------------------------------------------------
 // Asignación de celdas a columnas
 
@@ -480,7 +483,7 @@ export function parseRowsDetailed(rows: Row[], forced?: ForcedColumns): { lines:
 }
 
 function parseRowsRaw(rows: Row[], forced?: ForcedColumns): { lines: ParsedLine[]; adjustments: number; dropped: number } {
-  const detected = findHeader<LineField>(rows, LINE_HEADER_MATCHERS, { minFields: 3, required: ["qty", "price", "total"] });
+  const detected = findHeader<LineField>(rows, LINE_HEADER_MATCHERS, LINE_HEADER);
   // Con plantilla: las columnas son las aprendidas; la cabecera detectada (si la hay) solo marca dónde empiezan las líneas
   const header: HeaderMatch<LineField> | null = forced
     ? { rowIndex: detected?.rowIndex ?? -1, columns: Object.fromEntries(Object.entries(forced).filter(([k]) => !/^x\d+$/.test(k))) as Partial<Record<LineField, Cell>> }
@@ -531,7 +534,7 @@ function parseRowsRaw(rows: Row[], forced?: ForcedColumns): { lines: ParsedLine[
       continue;
     }
     // Cabecera repetida en la siguiente página (o siguiente albarán dentro del mismo PDF)
-    const again = header && r !== header.rowIndex ? findHeader([row], LINE_HEADER_MATCHERS, { minFields: 3, required: ["qty", "price", "total"] }) : null;
+    const again = header && r !== header.rowIndex ? findHeader([row], LINE_HEADER_MATCHERS, LINE_HEADER) : null;
     if (again) {
       // Cada página puede traer las columnas en otro sitio: se usan las de esta cabecera
       if (!forced) {
@@ -701,7 +704,7 @@ export function findSupplier(rows: Row[]): string {
   }
   // Sin empresa a la vista: vale el primer texto que haya ANTES de la tabla. Los títulos de las columnas
   // («Código de barras», «Descripción»…) no son un proveedor: si no hay nada más, no consta y se pregunta.
-  const header = findHeader<LineField>(rows, LINE_HEADER_MATCHERS, { minFields: 3, required: ["qty", "price", "total"] });
+  const header = findHeader<LineField>(rows, LINE_HEADER_MATCHERS, LINE_HEADER);
   const above = header ? new Set(rows.slice(0, header.rowIndex).flat().map((c) => c.text.trim())) : null;
   return (cells.find((t) => !DOC_TITLE_RE.test(t) && (!above || above.has(t))) ?? "").slice(0, 60);
 }
@@ -777,7 +780,7 @@ export function findFooterBlockTotals(rows: Row[]): number[] {
   for (const row of rows) {
     const text = rowText(row);
     const hasBarcode = splitTokens(row).some((t) => looksLikeBarcode(t.text));
-    if (hasBarcode || findHeader([row], LINE_HEADER_MATCHERS, { minFields: 3, required: ["qty", "price", "total"] })) {
+    if (hasBarcode || findHeader([row], LINE_HEADER_MATCHERS, LINE_HEADER)) {
       close();
       if (hasBarcode) seenLine = true;
       continue;
@@ -803,7 +806,7 @@ export function findFooterBlockTotals(rows: Row[]): number[] {
 
 export function parseDocument(rows: Row[], forced?: ForcedColumns): ParsedDocument {
   const { lines, adjustments, dropped } = parseRowsDetailed(rows, forced);
-  const header = findHeader<LineField>(rows, LINE_HEADER_MATCHERS, { minFields: 3, required: ["qty", "price", "total"] });
+  const header = findHeader<LineField>(rows, LINE_HEADER_MATCHERS, LINE_HEADER);
   const allText = rows.map(rowText).join("\n");
   // El pie del documento empieza después de la fila de la última línea de producto
   let lastLineRow = header?.rowIndex ?? 0;

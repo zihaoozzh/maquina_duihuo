@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { CATALOG_FIELDS, detectCatalogColumns, matrixToCatalog, type CatalogField, type ColumnMap } from "../lib/catalog";
 import { getMeta, replaceCatalog } from "../lib/db";
-import { t } from "../lib/i18n";
+import { saveError, t } from "../lib/i18n";
 
 const FIELD_LABEL: Record<CatalogField, string> = {
   ean: "Código de barras",
@@ -53,7 +53,7 @@ export default function CatalogPage() {
       setMatrix([]);
     } catch (e) {
       console.error(e);
-      setMessage(`${t("No se pudo guardar. Inténtalo de nuevo.")} ${e instanceof Error ? e.message : ""}`);
+      setMessage(saveError(e));
     } finally {
       setBusy(false);
     }

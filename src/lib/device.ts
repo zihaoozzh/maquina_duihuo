@@ -3,6 +3,7 @@
  * Cada cuenta tiene un número de dispositivos (1 por defecto). La comprobación de verdad la hace la
  * base de datos; aquí solo se registra el dispositivo y se interpreta la respuesta.
  */
+import { readLocal, writeLocal } from "./storage";
 import { getWorkerName } from "./worker";
 
 const ID_KEY = "dispositivo-id";
@@ -77,18 +78,9 @@ export function interpretRegistration(data: unknown, error: { code?: string; mes
 const STATUS_KEY = "dispositivo-estado";
 /** Lo último que se supo (para poder abrir la app sin conexión) */
 export function lastKnownStatus(userId: string): DeviceStatus {
-  try {
-    const v = localStorage.getItem(`${STATUS_KEY}:${userId}`);
-    return v === "ok" || v === "bloqueado" ? v : "pendiente";
-  } catch {
-    return "pendiente";
-  }
+  const v = readLocal(`${STATUS_KEY}:${userId}`);
+  return v === "ok" || v === "bloqueado" ? v : "pendiente";
 }
 export function rememberStatus(userId: string, status: DeviceStatus) {
-  if (status === "pendiente") return;
-  try {
-    localStorage.setItem(`${STATUS_KEY}:${userId}`, status);
-  } catch {
-    /* ignorar */
-  }
+  if (status !== "pendiente") writeLocal(`${STATUS_KEY}:${userId}`, status);
 }

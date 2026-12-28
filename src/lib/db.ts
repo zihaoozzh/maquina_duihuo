@@ -2,7 +2,7 @@
  * Base de datos local del móvil (IndexedDB). Los identificadores son UUID para que
  * más adelante se puedan sincronizar con la base de datos compartida sin choques.
  */
-import Dexie, { type EntityTable } from "dexie";
+import Dexie, { type EntityTable, type Transaction } from "dexie";
 import type { CatalogProduct } from "./catalog";
 import { barcodeKey, unitBarcode } from "./ean";
 import { baseCountId, summarize, type CountEvent } from "./counts";
@@ -116,98 +116,26 @@ export const db = new Dexie("maquina-duihuo") as Dexie & {
   counts: EntityTable<CountEvent, "id">;
 };
 
-db.version(1).stores({
-  docs: "id, createdAt, date, supplier",
-  lines: "id, docId, key, ref",
-  catalog: "key, ref, name",
-  meta: "key",
-});
-db.version(2).stores({
+// Dexie solo necesita las versiones con algo que convertir y la última: quien venga de una más antigua pasa por ellas.
+const V3 = {
   docs: "id, createdAt, date, supplier, dirty",
   lines: "id, docId, key, ref, dirty",
   catalog: "key, ref, name",
   meta: "key",
   tombstones: "id",
-});
+};
+const fixDocs = (tx: Transaction, wrong: (d: DeliveryDoc) => unknown, fix: Partial<DeliveryDoc> = {}) =>
+  tx.table<DeliveryDoc>("docs").toCollection().modify((d) => {
+    if (wrong(d)) Object.assign(d, { ...fix, dirty: 1, rev: Date.now() * 1000 });
+  });
 
 // v3: los ajustes de precios ahora se sincronizan; los albaranes que ya tenían alguno se marcan
 // para subirlos y que los demás dispositivos vean lo mismo.
-db.version(3)
-  .stores({
-    docs: "id, createdAt, date, supplier, dirty",
-    lines: "id, docId, key, ref, dirty",
-    catalog: "key, ref, name",
-    meta: "key",
-    tombstones: "id",
-  })
-  .upgrade((tx) =>
-    tx
-      .table("docs")
-      .toCollection()
-      .modify((d: DeliveryDoc) => {
-        if (d.pricesWithIva) Object.assign(d, { dirty: 1, rev: Date.now() * 1000 });
-      }),
-  );
-
-// v4: albaranes ya juntados que se quedaron con «sin descuento» del albarán más antiguo: la mayoría de
-// documentos traen el importe neto en cada línea, así que se vuelve a aplicar el descuento.
-db.version(4)
-  .stores({
-    docs: "id, createdAt, date, supplier, dirty",
-    lines: "id, docId, key, ref, dirty",
-    catalog: "key, ref, name",
-    meta: "key",
-    tombstones: "id",
-  })
-  .upgrade((tx) =>
-    tx
-      .table("docs")
-      .toCollection()
-      .modify((d: DeliveryDoc) => {
-        if (d.discountOff && d.number.includes(" + ")) Object.assign(d, { discountOff: false, dirty: 1, rev: Date.now() * 1000 });
-      }),
-  );
-
+db.version(3).stores(V3).upgrade((tx) => fixDocs(tx, (d) => d.pricesWithIva));
 // v5: el precio unitario es siempre sin descuento; el ajuste «sin descuento» ya no existe.
-db.version(5)
-  .stores({
-    docs: "id, createdAt, date, supplier, dirty",
-    lines: "id, docId, key, ref, dirty",
-    catalog: "key, ref, name",
-    meta: "key",
-    tombstones: "id",
-  })
-  .upgrade((tx) =>
-    tx
-      .table("docs")
-      .toCollection()
-      .modify((d: DeliveryDoc) => {
-        if (d.discountOff) Object.assign(d, { discountOff: false, dirty: 1, rev: Date.now() * 1000 });
-      }),
-  );
-
-// v6: archivos originales de los albaranes y columnas recordadas de cada proveedor al importar Excel
-db.version(6).stores({
-  docs: "id, createdAt, date, supplier, dirty",
-  lines: "id, docId, key, ref, dirty",
-  catalog: "key, ref, name",
-  meta: "key",
-  tombstones: "id",
-  files: "docId",
-  mappings: "key, dirty",
-});
-
-// v7: lista de sumas de 对货 (cada cantidad aceptada es una fila; el total es la suma)
-db.version(7).stores({
-  docs: "id, createdAt, date, supplier, dirty",
-  lines: "id, docId, key, ref, dirty",
-  catalog: "key, ref, name",
-  meta: "key",
-  tombstones: "id",
-  files: "docId",
-  mappings: "key, dirty",
-  counts: "id, lineId, dirty",
-});
+db.version(5).stores(V3).upgrade((tx) => fixDocs(tx, (d) => d.discountOff, { discountOff: false }));
+// v7: archivos originales, columnas recordadas de cada proveedor y lista de sumas de 对货
+db.version(7).stores({ ...V3, files: "docId", mappings: "key, dirty", counts: "id, lineId, dirty" });
 
 let revCounter = 0;
 /** Marca un registro como modificado en este móvil (pendiente de subir). */

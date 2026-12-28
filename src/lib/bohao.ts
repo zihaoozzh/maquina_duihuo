@@ -3,7 +3,9 @@
  * `bohao_queue` (Supabase) y el agente del ordenador de la caja lo recoge.
  * Estados: pendiente → simulado (el agente dice qué haría) → aprobado → hecho | error | cancelado.
  */
+import { useEffect, useState } from "react";
 import { getClient } from "./cloud";
+import { readLocalJson, writeLocal } from "./storage";
 
 export type BohaoStatus = "pendiente" | "simulado" | "aprobado" | "hecho" | "error" | "cancelado";
 
@@ -59,7 +61,12 @@ export async function enqueue(docId: string, options: BohaoOptions): Promise<voi
   const sb = client();
   const prev = await sb.from("bohao_queue").update({ status: "cancelado" }).eq("doc_id", docId).in("status", ["pendiente", "simulado"]).or(NOT_PRODUCT);
   if (prev.error) throw prev.error;
-  const { error } = await sb.from("bohao_queue").insert({ doc_id: docId, status: "pendiente", options });
+  await encolar(docId, options);
+}
+
+/** Deja un trabajo en la cola para el agente. */
+async function encolar(docId: string, options: object, id?: string): Promise<void> {
+  const { error } = await client().from("bohao_queue").insert({ ...(id ? { id } : {}), doc_id: docId, status: "pendiente", options });
   if (error) throw error;
 }
 
@@ -70,23 +77,22 @@ const SUPPLIERS_KEY = "bohao-suppliers";
 
 /** Lista de proveedores de Bohao: la baja de la base de datos compartida y se guarda una copia en el móvil. */
 export async function loadBohaoSuppliers(): Promise<BohaoSupplier[]> {
-  const cached = (): BohaoSupplier[] => {
-    try {
-      return JSON.parse(localStorage.getItem(SUPPLIERS_KEY) ?? "[]") as BohaoSupplier[];
-    } catch {
-      return [];
-    }
-  };
+  const cached = () => readLocalJson<BohaoSupplier[]>(SUPPLIERS_KEY, []);
   const c = getClient();
   if (!c) return cached();
   const { data, error } = await c.from("meta").select("value").eq("key", "bohao_proveedores").limit(1);
   if (error || !data?.length) return cached();
   const list = ((data[0].value as { list?: BohaoSupplier[] } | null)?.list ?? []).filter((p) => typeof p.id === "number");
-  try {
-    localStorage.setItem(SUPPLIERS_KEY, JSON.stringify(list));
-  } catch {
-    /* ignorar */
-  }
+  writeLocal(SUPPLIERS_KEY, JSON.stringify(list));
+  return list;
+}
+
+/** La lista para las pantallas ([] hasta que llega). */
+export function useBohaoSuppliers(): BohaoSupplier[] {
+  const [list, setList] = useState<BohaoSupplier[]>([]);
+  useEffect(() => {
+    void loadBohaoSuppliers().then(setList).catch(() => {});
+  }, []);
   return list;
 }
 
@@ -108,10 +114,7 @@ export interface BohaoProductJob {
 }
 
 /** Pide al agente dar de alta ya un producto nuevo (sin esperar al final del albarán). */
-export async function enqueueProduct(docId: string, job: BohaoProductJob): Promise<void> {
-  const { error } = await client().from("bohao_queue").insert({ doc_id: docId, status: "pendiente", options: job });
-  if (error) throw error;
-}
+export const enqueueProduct = (docId: string, job: BohaoProductJob) => encolar(docId, job);
 
 /** Cambio de precio de un producto ya enviado: el agente actualiza en Bohao el coste (unit) y/o el PVP (pvp) que vengan. */
 export interface BohaoPriceJob {
@@ -129,10 +132,7 @@ export interface BohaoPriceJob {
 }
 
 /** `jobId`: para poder preguntar después cómo ha ido (ver estadoTrabajo). */
-export async function enqueuePriceChange(docId: string, job: BohaoPriceJob, jobId?: string): Promise<void> {
-  const { error } = await client().from("bohao_queue").insert({ ...(jobId ? { id: jobId } : {}), doc_id: docId, status: "pendiente", options: job });
-  if (error) throw error;
-}
+export const enqueuePriceChange = (docId: string, job: BohaoPriceJob, jobId?: string) => encolar(docId, job, jobId);
 
 /** Cómo va un trabajo de la cola (null = no está). */
 export async function estadoTrabajo(jobId: string): Promise<Pick<BohaoJob, "status" | "result"> | null> {
@@ -182,7 +182,4 @@ export const lineasConPrecioEnviado = async (docId: string): Promise<Set<string>
 export const pvpYaEnviados = async (docId: string): Promise<Map<string, number>> => pvpAplicados(await trabajosDeLineas(docId));
 
 /** Pide al agente cambiar el proveedor de un albarán que ya está escrito en Bohao. */
-export async function enqueueSupplierChange(docId: string, supplierId: number): Promise<void> {
-  const { error } = await client().from("bohao_queue").insert({ doc_id: docId, status: "pendiente", options: { kind: "cambiar_proveedor", supplier_id: supplierId } });
-  if (error) throw error;
-}
+export const enqueueSupplierChange = (docId: string, supplierId: number) => encolar(docId, { kind: "cambiar_proveedor", supplier_id: supplierId });

@@ -4,6 +4,8 @@
  * borrosa. Aquí se elige la principal y se recuerda la que prefiera cada móvil.
  */
 
+import { readLocal, writeLocal } from "./storage";
+
 const NOT_MAIN = /(tele|zoom|ultra|wide|macro|depth|tof|infrared|长焦|广角|微距)/i;
 const BACK = /(back|rear|environment|trasera|后置|後置)/i;
 const FRONT = /(front|user|frontal|facetime|前置)/i;
@@ -30,20 +32,8 @@ export function sortBackCameras(devices: CameraInfo[]): CameraInfo[] {
 }
 
 const KEY = "camera-device";
-export function savedCamera(): string | null {
-  try {
-    return localStorage.getItem(KEY);
-  } catch {
-    return null;
-  }
-}
-export function saveCamera(id: string) {
-  try {
-    localStorage.setItem(KEY, id);
-  } catch {
-    /* sin almacenamiento */
-  }
-}
+export const savedCamera = () => readLocal(KEY);
+export const saveCamera = (id: string) => writeLocal(KEY, id);
 
 export async function listBackCameras(): Promise<CameraInfo[]> {
   const all = await navigator.mediaDevices.enumerateDevices();

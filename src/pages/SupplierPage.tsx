@@ -7,9 +7,9 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useLiveQuery } from "dexie-react-hooks";
 import { forgetSupplier, getSupplier, isManual, updateSupplier } from "../lib/suppliers";
-import { columnLetter, MAP_FIELDS, type ExcelMapping, type MapField } from "../lib/excelMapping";
+import { assignColumn, columnLetter, MAP_FIELDS, type ExcelMapping, type MapField } from "../lib/excelMapping";
 import { FIELD_LABEL } from "../components/ColumnMapper";
-import { t } from "../lib/i18n";
+import { saveError, t } from "../lib/i18n";
 import Icon from "../components/Icon";
 
 type IvaMode = NonNullable<ExcelMapping["ivaMode"]>;
@@ -24,6 +24,11 @@ interface Draft {
 }
 
 const IVA_RATES = [21, 10, 4];
+const IVA_MODES: [IvaMode, string][] = [
+  ["auto", "Que lo decida la app con los totales"],
+  ["no", "Sí, ya llevan IVA"],
+  ["si", "No, hay que sumar el IVA"],
+];
 const LETTERS = Array.from({ length: 26 }, (_, i) => i);
 
 /** «8412345678901|Leche entera» → «Leche entera (8412345678901)» */
@@ -71,14 +76,6 @@ export default function SupplierPage() {
     setSaved(false);
     setDraft({ ...d, ...patch });
   };
-  const setColumn = (f: MapField, c: number | undefined) => {
-    const columns = { ...d.columns };
-    // Una columna solo puede ser un dato
-    for (const k of Object.keys(columns) as MapField[]) if (c != null && columns[k] === c) delete columns[k];
-    if (c == null) delete columns[f];
-    else columns[f] = c;
-    set({ columns });
-  };
   const withIva = d.ivaMode === "no" ? true : d.ivaMode === "si" ? false : undefined;
 
   async function save() {
@@ -99,7 +96,7 @@ export default function SupplierPage() {
       }
     } catch (e) {
       console.error(e);
-      setError(`${t("No se pudo guardar. Inténtalo de nuevo.")} ${e instanceof Error ? e.message : ""}`);
+      setError(saveError(e));
     } finally {
       setSaving(false);
     }
@@ -139,15 +136,11 @@ export default function SupplierPage() {
       <section className="card space-y-3">
         <h2 className="font-bold">{t("¿Sus precios llevan IVA?")}</h2>
         <div className="flex flex-col gap-2">
-          <button type="button" className={seg(d.ivaMode === "auto")} onClick={() => set({ ivaMode: "auto" })}>
-            {t("Que lo decida la app con los totales")}
-          </button>
-          <button type="button" className={seg(d.ivaMode === "no")} onClick={() => set({ ivaMode: "no" })}>
-            {t("Sí, ya llevan IVA")}
-          </button>
-          <button type="button" className={seg(d.ivaMode === "si")} onClick={() => set({ ivaMode: "si" })}>
-            {t("No, hay que sumar el IVA")}
-          </button>
+          {IVA_MODES.map(([mode, label]) => (
+            <button key={mode} type="button" className={seg(d.ivaMode === mode)} onClick={() => set({ ivaMode: mode })}>
+              {t(label)}
+            </button>
+          ))}
         </div>
         <div>
           <div className="label">{t("Tipo de IVA")}</div>
@@ -177,7 +170,7 @@ export default function SupplierPage() {
               <select
                 className="input w-32 py-2 text-lg"
                 value={d.columns[f] ?? ""}
-                onChange={(e) => setColumn(f, e.target.value === "" ? undefined : Number(e.target.value))}
+                onChange={(e) => set({ columns: assignColumn(d.columns, f, e.target.value === "" ? undefined : Number(e.target.value)) })}
                 aria-label={t(FIELD_LABEL[f])}
               >
                 <option value="">—</option>

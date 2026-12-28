@@ -5,6 +5,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   applyMapping,
+  assignColumn,
   columnCount,
   columnLetter,
   effectiveIva,
@@ -12,6 +13,7 @@ import {
   MAP_FIELDS,
   type ExcelMapping,
   type MapField,
+  supplierKey,
   type Sheet,
 } from "../lib/excelMapping";
 import { formatEur, formatQty, ivaLabel, withIva } from "../lib/num";
@@ -22,7 +24,6 @@ import Icon from "./Icon";
 import type { MapSource } from "../lib/importer";
 import { useLiveQuery } from "dexie-react-hooks";
 import { applySupplierMapping, listSuppliers } from "../lib/suppliers";
-import { supplierKey } from "../lib/excelMapping";
 
 export const FIELD_LABEL: Record<MapField, string> = {
   ean: "Código de barras",
@@ -120,6 +121,26 @@ interface Props {
   onForget?: (mapping: ExcelMapping, meta: MapperMeta) => void;
 }
 
+type Answer = [label: string, onClick: () => void];
+
+/** Pregunta con dos botones: el primero es el que se propone */
+function IvaAsk({ title, detail, yes, no }: { title: string; detail?: string; yes: Answer; no: Answer }) {
+  return (
+    <div className="space-y-3 rounded-2xl bg-amber-50 px-3 py-3 text-amber-900">
+      <p className="text-base font-bold">{title}</p>
+      {detail && <p className="text-sm">{detail}</p>}
+      <div className="grid grid-cols-2 gap-2">
+        <button type="button" className="btn-primary !min-h-[52px]" onClick={yes[1]}>
+          {yes[0]}
+        </button>
+        <button type="button" className="btn-ghost !min-h-[52px] bg-white" onClick={no[1]}>
+          {no[0]}
+        </button>
+      </div>
+    </div>
+  );
+}
+
 export default function ColumnMapper({
   sheets,
   fileName,
@@ -194,15 +215,7 @@ export default function ColumnMapper({
   const set = (patch: Partial<ExcelMapping>) =>
     setMapping((m) => ({ ...m, ...patch }));
   const setColumn = (f: MapField, c: number | undefined) =>
-    setMapping((m) => {
-      const columns = { ...m.columns };
-      // Una columna solo puede ser un dato: si ya era otro, ese se queda sin columna
-      for (const k of Object.keys(columns) as MapField[])
-        if (c != null && columns[k] === c) delete columns[k];
-      if (c == null) delete columns[f];
-      else columns[f] = c;
-      return { ...m, columns };
-    });
+    setMapping((m) => ({ ...m, columns: assignColumn(m.columns, f, c) }));
 
   /** Nombre de una columna en los desplegables: «C · Cantidad» o «C · 12» (primer dato) */
   const columnName = (c: number) => {
@@ -275,35 +288,23 @@ export default function ColumnMapper({
           </span>
         </div>
         {askIva && !needsHelp && (
-          <div className="space-y-3 rounded-2xl bg-amber-50 px-3 py-3 text-amber-900">
-            <p className="text-base font-bold">{t("¿Los precios de este albarán ya llevan IVA?")}</p>
-            <p className="text-sm">{t("El albarán no trae totales para comprobarlo. Solo te lo pregunto esta vez: se recuerda para este proveedor.")}</p>
-            <div className="grid grid-cols-2 gap-2">
-              <button type="button" className="btn-primary !min-h-[52px]" onClick={() => set({ ivaMode: "no" })}>
-                {t("Sí, ya llevan IVA")}
-              </button>
-              <button type="button" className="btn-ghost !min-h-[52px] bg-white" onClick={() => set({ ivaMode: "si" })}>
-                {t("No, sin IVA")}
-              </button>
-            </div>
-          </div>
+          <IvaAsk
+            title={t("¿Los precios de este albarán ya llevan IVA?")}
+            detail={t("El albarán no trae totales para comprobarlo. Solo te lo pregunto esta vez: se recuerda para este proveedor.")}
+            yes={[t("Sí, ya llevan IVA"), () => set({ ivaMode: "no" })]}
+            no={[t("No, sin IVA"), () => set({ ivaMode: "si" })]}
+          />
         )}
         {ivaConflict && !needsHelp && (
-          <div className="space-y-3 rounded-2xl bg-amber-50 px-3 py-3 text-amber-900">
-            <p className="text-base font-bold">
-              {ivaConflict === "no"
+          <IvaAsk
+            title={
+              ivaConflict === "no"
                 ? t("Atención: este proveedor tenía los precios SIN IVA, pero en este albarán los totales indican que SÍ llevan IVA.")
-                : t("Atención: este proveedor tenía los precios CON IVA, pero en este albarán los totales indican que NO llevan IVA.")}
-            </p>
-            <div className="grid grid-cols-2 gap-2">
-              <button type="button" className="btn-primary !min-h-[52px]" onClick={() => set({ ivaMode: ivaConflict })}>
-                {ivaConflict === "no" ? t("Usar «con IVA»") : t("Usar «sin IVA»")}
-              </button>
-              <button type="button" className="btn-ghost !min-h-[52px] bg-white" onClick={() => setConflictDismissed(true)}>
-                {t("Dejarlo como estaba")}
-              </button>
-            </div>
-          </div>
+                : t("Atención: este proveedor tenía los precios CON IVA, pero en este albarán los totales indican que NO llevan IVA.")
+            }
+            yes={[ivaConflict === "no" ? t("Usar «con IVA»") : t("Usar «sin IVA»"), () => set({ ivaMode: ivaConflict })]}
+            no={[t("Dejarlo como estaba"), () => setConflictDismissed(true)]}
+          />
         )}
         {src === "recordado" && !needsHelp && !needsIvaHelp && (
           <p className="flex items-start gap-2 rounded-2xl bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800">
@@ -392,18 +393,15 @@ export default function ColumnMapper({
         )}
 
         <div className="grid grid-cols-3 gap-2 text-center">
-          <div className="rounded-2xl bg-slate-50 p-2">
-            <div className="text-sm font-medium text-slate-600">
-              {t("productos")}
+          {[
+            [t("productos"), lines.length],
+            [t("Total"), formatEur(total)],
+          ].map(([label, value]) => (
+            <div key={label} className="rounded-2xl bg-slate-50 p-2">
+              <div className="text-sm font-medium text-slate-600">{label}</div>
+              <div className="text-lg font-bold">{value}</div>
             </div>
-            <div className="text-lg font-bold">{lines.length}</div>
-          </div>
-          <div className="rounded-2xl bg-slate-50 p-2">
-            <div className="text-sm font-medium text-slate-600">
-              {t("Total")}
-            </div>
-            <div className="text-lg font-bold">{formatEur(total)}</div>
-          </div>
+          ))}
           <div className="rounded-2xl bg-blue-50 p-2">
             <div className="text-sm font-medium text-blue-700/70">
               {t("Con IVA")}

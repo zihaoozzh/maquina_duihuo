@@ -15,6 +15,7 @@
 import { getClient, isReady } from "./cloud";
 import { columnCount, type ExcelMapping, type MapField, type Sheet } from "./excelMapping";
 import { parseNumber } from "./num";
+import { rpc } from "./rpc";
 
 /** Filas que se mandan de un Excel (títulos + unas pocas líneas + algo del pie) */
 const HEAD_ROWS = 40;
@@ -282,11 +283,9 @@ export interface PhotoAiStatus {
  * todavía no tiene el extra: entonces se intenta y decide el servidor).
  */
 export async function photoAiStatus(): Promise<PhotoAiStatus | null> {
-  const sb = getClient();
-  if (!sb || !isReady()) return null;
   try {
-    const { data, error } = await sb.rpc("ia_fotos_estado");
-    if (error || !data) return null;
+    const data = await rpc("ia_fotos_estado");
+    if (!data) return null;
     const r = data as { activado?: boolean; limite?: number; usadas?: number };
     return { enabled: !!r.activado, limit: Number(r.limite) || 0, used: Number(r.usadas) || 0 };
   } catch {

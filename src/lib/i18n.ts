@@ -1,5 +1,6 @@
 /** 中文 (por defecto) / Español. Los textos se escriben en español y aquí está su traducción. */
 import { useSyncExternalStore } from "react";
+import { readLocal, writeLocal } from "./storage";
 
 export type Lang = "es" | "zh";
 
@@ -48,7 +49,6 @@ const ZH: Record<string, string> = {
   "Sin precio de venta": "还没有零售价",
   "Poner": "填写",
   "No ha llegado nada": "一件都没到",
-  "Sí, está bien": "对，没问题",
   "Dejarlo sin comprobar": "改回未核对",
   "El código no se lee": "条码扫不出来",
   "Ayuda": "帮助",
@@ -56,7 +56,6 @@ const ZH: Record<string, string> = {
   "Entendido": "知道了",
   "Escuchar": "听一遍",
   "Queda": "还剩",
-  "de": "/",
   "Corregir": "修改",
   "Escribe los últimos números del código": "输入条码最后几位数字",
   "Falta por comprobar": "还没核对",
@@ -76,7 +75,6 @@ const ZH: Record<string, string> = {
   "Me lo han mandado": "别人发给我的",
   "Seguir con él": "继续",
   "Guardando el albarán…": "正在保存送货单…",
-  "Albarán leído": "已读取送货单",
   "¿Es de": "供应商是",
   "No, es otro proveedor": "不是，是别的供应商",
   "¿Los precios del albarán ya llevan IVA?": "单子上的价格已经含税了吗？",
@@ -94,9 +92,7 @@ const ZH: Record<string, string> = {
   "Pon el código de barras del producto delante de la cámara y verás su precio.": "把商品条码对准镜头，就能看到价格。",
   "Aquí están todos los albaranes. Arriba, los que faltan por comprobar.": "所有送货单都在这里，上面是还没核对的。",
   "Toca uno para abrirlo.": "点一下就能打开。",
-  "Comprobar": "核对",
   "En el albarán pone": "单子上写的是",
-  "En el albarán": "单子上",
   "Precio de compra": "进货价",
   "unidades": "件",
   "unidad": "件",
@@ -187,7 +183,6 @@ const ZH: Record<string, string> = {
   "Este albarán ya está subido": "这张送货单已经上传过了",
   "Si lo guardas otra vez, saldrá dos veces.": "再保存会出现两次。",
   "Guardar otra vez": "再保存一次",
-  "No guardar": "不保存",
   "Guardar igualmente": "仍然保存",
   "Volver a mirarlo": "再看一下",
   "¿No guardar este albarán?": "不保存这张送货单吗？",
@@ -196,7 +191,6 @@ const ZH: Record<string, string> = {
   "¿Qué proveedor es en Bohao?": "这是博浩里的哪个供应商？",
   "Han llegado": "到货",
   "Ha llegado": "到货",
-  "No ha llegado": "没有到货",
   "Ver precio": "查价格",
   "Ver todos los productos": "查看全部商品",
   "No conozco este producto": "没有这个商品的资料",
@@ -204,24 +198,20 @@ const ZH: Record<string, string> = {
   "Elegir proveedor": "选择供应商",
   "Buscar o escribir un nombre": "搜索或输入名称",
   "Todavía no hay proveedores: escribe el nombre arriba.": "还没有供应商：请在上面输入名称。",
-  "Catálogo común": "公共目录",
   "Importar a mano desde Bohao": "从博浩手动导入",
   "Quedan": "还剩",
   "Todo comprobado": "全部核对完了",
   "Ha llegado todo bien": "全部到齐，没有问题",
   "Volver al inicio": "返回首页",
   "Este albarán no tiene productos. Añádelos en «Más opciones», «Editar albarán».": "这张送货单没有商品。请在“更多选项”的“编辑送货单”里添加。",
-  "Ningún producto pendiente con ese código": "没有这个条码的待核对商品",
   "Toca los albaranes que quieres unir. Tienen que ser del mismo proveedor y estar sin terminar.": "点选要合并的送货单。必须是同一个供应商，而且还没核对完。",
   "Juntar varios albaranes en uno": "把几张送货单合并成一张",
   "No hay internet. Puedes seguir: se guarda en el móvil y se sube solo después.": "没有网络。可以继续用：先保存在手机里，之后会自动上传。",
-  "Seguir": "继续",
   "Toca un proveedor para cambiarlo.": "点供应商可以修改。",
   "Falta enlazarlo con Bohao": "还没有和博浩关联",
   "Tu nombre (para saber quién comprueba)": "你的名字（用来记录是谁核对的）",
   "Leyendo el albarán…": "正在读取送货单…",
   "¿Cómo tienes el albarán?": "你的送货单是什么样的？",
-  "Es": "是",
   "Solo te lo pregunto esta vez: se recuerda para este proveedor.": "只问这一次：会为这个供应商记住。",
   "Las cuentas cuadran con el papel": "金额和单据一致",
   "Las cuentas no cuadran con el papel": "金额和单据不一致",
@@ -251,8 +241,6 @@ const ZH: Record<string, string> = {
   "Usar «con IVA»": "按“含税”处理",
   "Usar «sin IVA»": "按“不含税”处理",
   "Dejarlo como estaba": "保持原样",
-  "Escanear": "扫码",
-  "Escanear producto": "扫描商品",
   "Dónde es más barato": "哪里更便宜",
   "Más barato en": "更便宜：",
   "Aquí": "这张单",
@@ -283,15 +271,12 @@ const ZH: Record<string, string> = {
   "Este albarán es anterior al envío automático: a Bohao solo van los productos que confirmes con precio de venta. El stock no se suma.": "这张送货单早于自动发送：只有填了零售价并确认的商品才会进博浩，不会加库存。",
   "Reintentar": "重试",
   "Proveedor en Bohao": "博浩中的供应商",
-  "Usar": "使用",
   "Guardar": "保存",
   "Cancelar": "取消",
   "Los precios del albarán": "送货单的价格",
   "¿Llevan IVA los precios?": "价格含 IVA 吗？",
   "No llevan IVA (se suma)": "不含 IVA（再加上）",
-  "Proveedor nuevo": "新供应商",
   "Más opciones": "更多选项",
-  "Borrar": "删除",
   "Buscar": "搜索",
   "Código de barras": "条码",
   "Referencia": "货号",
@@ -309,7 +294,6 @@ const ZH: Record<string, string> = {
   "Coste": "进货价",
   "Stock": "库存",
   "Nombre": "名称",
-  "Elegir archivo": "选择文件",
   "Hacer foto": "拍照",
   "Añadir línea": "添加一行",
   "Quitar": "移除",
@@ -330,7 +314,6 @@ const ZH: Record<string, string> = {
   "No está en este albarán": "不在这个送货单中",
   "Es este producto": "就是这个商品",
   "Ojo: este código es de": "注意：这个条码是",
-  "Código recordado": "已记住的条码",
   "No es este producto": "不是这个商品",
   "Importar Excel de Bohao": "导入博皓 Excel",
   "Exporta los productos desde Bohao Market a Excel y súbelo aquí. Cada importación sustituye a la anterior.":
@@ -341,8 +324,6 @@ const ZH: Record<string, string> = {
   "Última importación": "上次导入",
   "Ninguna": "无",
   "Sin código": "无条码",
-  "Avisos": "提示",
-  "Revisar": "检查",
   "Productos importados": "商品已导入",
   "Datos del documento": "单据信息",
   "Último coste": "最近进货价",
@@ -353,7 +334,6 @@ const ZH: Record<string, string> = {
   "Falta el precio": "缺少单价",
   "Cantidad × precio no coincide con el importe": "数量 × 单价 与金额不符",
   "(sin columna)": "（无）",
-  "Base de datos compartida": "共享数据库",
   "Contraseña": "密码",
   "Entrar": "登录",
   "Conectado como": "已登录：",
@@ -362,15 +342,12 @@ const ZH: Record<string, string> = {
   "Sincronizar ahora": "立即同步",
   "Cerrar sesión": "退出登录",
   "Último coste con IVA": "最近进货价（含税）",
-  "PVP con IVA": "零售价（含税）",
   "Coste sin IVA": "进货价（不含税）",
   "PVP sin IVA": "零售价（不含税）",
   "con IVA": "含税",
   "Diferencia": "差额",
-  "importe final": "最终金额",
   "los precios ya llevan IVA": "价格已含税",
   "Total con IVA": "含税合计",
-  "Ajustes de precios": "价格设置",
   "Tipo de IVA": "增值税率",
   "Sin IVA": "无增值税",
   "Precio unitario con IVA": "进货价（含税）",
@@ -378,15 +355,12 @@ const ZH: Record<string, string> = {
   "Email": "邮箱",
   "Aceptar": "确定",
   "Falta configurar la base de datos.": "还没有设置数据库。",
-  "Invalid login credentials": "邮箱或密码错误",
   "Cambiar lente": "切换镜头",
   "Toca la imagen para enfocar": "点击画面对焦",
   "¿Cuántas han llegado?": "到了多少？",
-  "Quitar la marca de comprobado": "取消对货标记",
   "Comprobado": "已对",
   "Editar": "编辑",
   "Editar albarán": "编辑送货单",
-  "Todas": "全部",
   "Cerrar": "关闭",
   "Toca una línea para corregirla": "点击一行即可修改",
   "Filas sin código de barras descartadas (revísalas en el documento)": "已忽略没有条码的行（请对照原单据检查）",
@@ -398,7 +372,6 @@ const ZH: Record<string, string> = {
   "Exportar a Excel": "导出 Excel",
   "Albarán": "送货单",
   "Archivo": "文件",
-  "Copia de seguridad": "备份",
   "No se pudo exportar.": "导出失败。",
   "Descargar copia (Excel)": "下载备份（Excel）",
   "Cambios sin subir": "未上传的更改",
@@ -438,17 +411,13 @@ const ZH: Record<string, string> = {
   "Necesito tu ayuda con las columnas": "需要你帮忙确认各列",
   "Mis albaranes": "我的送货单",
   "Una menos": "减一个",
-  "1 producto": "1 种商品",
-  "{n} productos": "{n} 种商品",
   "Sin productos todavía": "还没有商品",
   "No llegó todo": "货没到齐",
   "Faltan unidades de {n} productos": "有 {n} 种商品数量不够",
   "Quitar aviso": "去掉提醒",
-  "Abrir": "打开",
   "Precio de venta": "零售价",
   "Precio de venta (€)": "零售价（€）",
   "Opcional": "可不填",
-  "Último precio de venta": "上次零售价",
   "Ahora en Bohao": "博浩现价",
   "Sin precio": "没有价格",
   "Este albarán es antiguo. ¿Meterlo en Bohao?": "这是旧送货单。要录入博浩吗？",
@@ -473,8 +442,6 @@ const ZH: Record<string, string> = {
   "Todavía no hay proveedores. Pulsa «Añadir proveedor».": "还没有供应商。请点“添加供应商”。",
   "Necesita la base de datos compartida (sesión iniciada).": "需要共享数据库（已登录）。",
   "No se han podido guardar tus datos en la nube. Toca aquí para ver qué pasa.": "数据没能保存到云端。点这里查看原因。",
-  "Continuar": "继续",
-  "comprobadas": "已核对",
   "Este código parece mal escrito: míralo en la etiqueta": "这个条码好像写错了：请对照标签检查",
   "Sincronizando…": "正在同步…",
   "Todo guardado": "全部已保存",
@@ -594,10 +561,8 @@ const ZH: Record<string, string> = {
   "Tienda creada": "店铺已创建",
   "Contraseña cambiada": "密码已修改",
   "Apunta la contraseña ahora: no se vuelve a mostrar.": "请现在记下密码：之后不会再显示。",
-  "Activa": "已启用",
   "Desactivada": "已停用",
   "Cambiar contraseña": "修改密码",
-  "Desactivar": "停用",
   "Sí, desactivar": "是，停用",
   "Falta aplicar la migración «tiendas».": "需要先应用「tiendas」数据库迁移。",
   "No se pudo completar (¿está desplegada la función admin-tiendas?)": "无法完成（是否已部署 admin-tiendas 函数？）",
@@ -641,14 +606,12 @@ const ZH: Record<string, string> = {
   "Volver a poner": "重新启用",
   "Retirar": "撤下",
   "Este dispositivo": "本设备",
-  "Administración": "管理",
   "Cuadra con el total": "与总额一致",
   "Sin total para comprobar": "没有总额可核对",
   "Revisado": "已检查",
   "No se pudo leer": "无法读取",
   "Publicado": "已发布",
   "solo admin": "仅限管理员",
-  "IA para fotos": "照片 AI 识别",
   "Usadas este mes": "本月已用",
   "Foto de albarán": "拍送货单",
   "Lectura con IA": "AI 识别",
@@ -668,31 +631,17 @@ const ZH: Record<string, string> = {
   "Línea no encontrada": "找不到这一行",
   "Corregir el total": "直接改总数",
   "Esto es un código de barras, no una cantidad": "这是条形码，不是数量",
-  "máximo": "最多",
   "No puede quedar menos de 0": "不能少于 0",
-  "no se ha guardado": "写的数没有保存",
-  "se queda en": "还是",
 };
 
 const KEY = "lang";
-let current: Lang = (() => {
-  try {
-    const saved = localStorage.getItem(KEY);
-    if (saved === "es" || saved === "zh") return saved;
-  } catch {
-    /* sin almacenamiento */
-  }
-  return "zh"; // la tienda usa la app en chino; se puede cambiar a español con el botón de arriba
-})();
+const saved = readLocal(KEY);
+let current: Lang = saved === "es" ? "es" : "zh"; // la tienda usa la app en chino; se puede cambiar a español en Ajustes
 const listeners = new Set<() => void>();
 
 export function setLang(l: Lang) {
   current = l;
-  try {
-    localStorage.setItem(KEY, l);
-  } catch {
-    /* ignorar */
-  }
+  writeLocal(KEY, l);
   document.documentElement.lang = l === "zh" ? "zh-CN" : "es";
   listeners.forEach((f) => f());
 }
@@ -720,3 +669,6 @@ export function useLang(): Lang {
     () => current,
   );
 }
+
+/** Lo que se dice cuando no se ha podido guardar algo. */
+export const saveError = (e: unknown) => `${t("No se pudo guardar. Inténtalo de nuevo.")} ${e instanceof Error ? e.message : ""}`;

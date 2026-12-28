@@ -26,9 +26,10 @@ export default function DocsPage() {
   const navigate = useNavigate();
   const rawDocs = useLiveQuery(() => db.docs.orderBy("createdAt").reverse().toArray(), []);
   const progress = useDocProgress();
+  const finished = (d: DeliveryDoc) => isFinished(progress?.get(d.id));
   // Solo se juntan albaranes del mismo proveedor y sin terminar: los terminados ya están en Bohao (se sumarían dos veces)
   const canMerge = (d: DeliveryDoc) => {
-    if (isFinished(progress?.get(d.id))) return false;
+    if (finished(d)) return false;
     const first = rawDocs?.find((x) => sel.has(x.id));
     return !first || supplierKey(first.supplier) === supplierKey(d.supplier);
   };
@@ -41,7 +42,7 @@ export default function DocsPage() {
     navigate(`/albaranes/${id}`);
   };
   // Los que faltan por terminar, primero; luego por fecha (ya vienen de más nuevo a más viejo)
-  const docs = rawDocs && [...rawDocs].sort((a, b) => Number(isFinished(progress?.get(a.id))) - Number(isFinished(progress?.get(b.id))));
+  const docs = rawDocs && [...rawDocs].sort((a, b) => Number(finished(a)) - Number(finished(b)));
   const hits = useLiveQuery(async () => {
     const n = normalizeText(query);
     if (n.length < 2) return null;
@@ -148,11 +149,11 @@ export default function DocsPage() {
         </div>
       ) : (
         <>
-          {section(t("Falta por comprobar"), docs?.filter((d) => !isFinished(progress?.get(d.id))))}
-          {section(t("Terminados"), docs?.filter((d) => isFinished(progress?.get(d.id))))}
+          {section(t("Falta por comprobar"), docs?.filter((d) => !finished(d)))}
+          {section(t("Terminados"), docs?.filter((d) => finished(d)))}
         </>
       )}
-      {!hits && !selecting && (docs ?? []).filter((d) => !isFinished(progress?.get(d.id))).length > 1 && (
+      {!hits && !selecting && (docs ?? []).filter((d) => !finished(d)).length > 1 && (
         <MoreOptions>
           <button type="button" className="btn-secondary w-full" onClick={() => setSelecting(true)}>
             {t("Juntar varios albaranes en uno")}

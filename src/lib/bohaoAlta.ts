@@ -6,18 +6,13 @@
 import { catalogProduct, type DeliveryDoc, type DocLine } from "./db";
 import { bestBohaoSupplier, enqueuePriceChange, enqueueProduct, lineasConPrecioEnviado, loadBohaoSuppliers } from "./bohao";
 import { barcodeKey, unitBarcode } from "./ean";
+import { readLocalJson, writeLocal } from "./storage";
 import { pricingOf, rateOf, unitPrice } from "./pricing";
-import { createSupplier, listSuppliers, setBohaoLink } from "./suppliers";
+import { linkSupplier, supplierNamed } from "./suppliers";
 import { supplierKey } from "./excelMapping";
 
 const SENT_KEY = "bohao-alta-enviadas";
-const sentSet = (): Set<string> => {
-  try {
-    return new Set(JSON.parse(localStorage.getItem(SENT_KEY) ?? "[]") as string[]);
-  } catch {
-    return new Set();
-  }
-};
+const sentSet = () => new Set(readLocalJson<string[]>(SENT_KEY, []));
 
 /** Solo los albaranes subidos desde que se activó el envío automático (los antiguos ya se metieron a mano en Bohao). */
 export const AUTO_DESDE = Date.parse("2026-12-12T20:20:00Z");
@@ -37,15 +32,13 @@ async function codigoEnBohao(line: DocLine): Promise<string | null> {
  *  sin dudas (nombre igual o único parecido), que además se deja enlazado para los próximos albaranes. */
 export async function resolverProveedor(doc: DeliveryDoc): Promise<number | null> {
   if (doc.bohaoId != null) return doc.bohaoId; // elegido para este albarán
-  const key = supplierKey(doc.supplier);
-  const mine = (await listSuppliers()).find((s) => supplierKey(s.name) === key);
+  const mine = await supplierNamed(doc.supplier);
   if (mine?.bohaoId != null) return mine.bohaoId;
-  if (!key) return null;
+  if (!supplierKey(doc.supplier)) return null;
   const best = bestBohaoSupplier(doc.supplier, await loadBohaoSuppliers().catch(() => []));
   if (!best) return null;
   try {
-    const s = mine ?? (await createSupplier(doc.supplier), (await listSuppliers()).find((x) => supplierKey(x.name) === key));
-    if (s) await setBohaoLink(s, { id: best.id, name: best.name || best.nameCn });
+    await linkSupplier(doc.supplier, { id: best.id, name: best.name || best.nameCn });
   } catch (e) {
     console.warn("No se pudo recordar el proveedor de Bohao", e);
   }
@@ -149,7 +142,7 @@ export async function altaSiProcede(doc: DeliveryDoc, line: DocLine, salePrice: 
       pvp: salePrice != null && salePrice > 0 ? salePrice : null,
     });
     sent.add(line.id);
-    localStorage.setItem(SENT_KEY, JSON.stringify([...sent].slice(-2000)));
+    writeLocal(SENT_KEY, JSON.stringify([...sent].slice(-2000)));
   } catch (e) {
     console.warn("Alta en Bohao no enviada", e);
   }

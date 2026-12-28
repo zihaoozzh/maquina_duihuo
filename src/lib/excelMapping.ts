@@ -65,6 +65,15 @@ export interface ExcelMapping {
   bohaoName?: string;
 }
 
+/** Mapeo vacío para un proveedor creado a mano (las columnas se detectan solas la primera vez). */
+export const emptyMapping = (): ExcelMapping => ({ sheet: "", headerRow: -1, columns: {}, pricesWithIva: false, ivaRate: 21, ivaMode: "auto" });
+
+/** Pone un dato en una columna (o lo deja sin ninguna). Una columna solo puede ser un dato: si ya era otro, ese se queda sin ella. */
+export function assignColumn(columns: ExcelMapping["columns"], f: MapField, c: number | undefined): ExcelMapping["columns"] {
+  const out = Object.fromEntries(Object.entries(columns).filter(([k, v]) => k !== f && v !== c)) as ExcelMapping["columns"];
+  return c == null ? out : { ...out, [f]: c };
+}
+
 export interface Sheet {
   name: string;
   /** Celdas como texto: matriz[fila][columna] */

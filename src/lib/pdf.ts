@@ -46,56 +46,38 @@ export async function readPdf(data: ArrayBuffer): Promise<PdfText> {
   return { rows, pages, scanned: chars < 30 * Math.max(1, pages) };
 }
 
-
-/** Dibuja las páginas de un PDF escaneado como imágenes, para leerlas con OCR (máximo `maxPages`). */
-export async function renderPdfPages(data: ArrayBuffer, maxPages = 5): Promise<HTMLCanvasElement[]> {
+/** Dibuja las primeras `maxPages` páginas, de `width` px de ancho. `complete` = false si el PDF tiene más. */
+async function renderPages<T>(data: ArrayBuffer, maxPages: number, width: number, use: (c: HTMLCanvasElement) => T | Promise<T>): Promise<{ pages: T[]; complete: boolean }> {
   const task = pdfjs.getDocument({ data: new Uint8Array(data) });
   const doc = await task.promise;
-  const out: HTMLCanvasElement[] = [];
+  const pages: T[] = [];
   try {
     for (let p = 1; p <= Math.min(doc.numPages, maxPages); p++) {
       const page = await doc.getPage(p);
-      // Unos 2.000 px de ancho: suficiente para que el OCR lea letra pequeña
-      const base = page.getViewport({ scale: 1 });
-      const viewport = page.getViewport({ scale: Math.min(4, 2000 / base.width) });
+      const viewport = page.getViewport({ scale: Math.min(4, width / page.getViewport({ scale: 1 }).width) });
       const canvas = document.createElement("canvas");
       canvas.width = Math.ceil(viewport.width);
       canvas.height = Math.ceil(viewport.height);
       await page.render({ canvas, viewport }).promise;
-      out.push(canvas);
+      pages.push(await use(canvas));
       page.cleanup();
     }
+    return { pages, complete: doc.numPages <= maxPages };
   } finally {
     await task.destroy();
   }
-  return out;
 }
+
+/** PDF escaneado → imágenes para el OCR. Unos 2.000 px de ancho: suficiente para que lea letra pequeña. */
+export const renderPdfPages = async (data: ArrayBuffer) => (await renderPages(data, 5, 2000, (c) => c)).pages;
+
+/** El dibujo como JPEG. */
+const toJpeg = (canvas: HTMLCanvasElement, quality: number) =>
+  new Promise<Blob>((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("foto"))), "image/jpeg", quality));
 
 /**
  * PDF sin texto (hecho con «Imprimir a PDF», escaneado…) → una imagen JPEG nítida por página para la IA.
- * La IA lee mejor una imagen que el PDF sin texto (el PDF le llega a media calidad). `complete` = false si el PDF
- * tiene más páginas que `maxPages` (entonces mejor mandarlo entero).
+ * La IA lee mejor una imagen que el PDF sin texto (el PDF le llega a media calidad). Si no está completo, mejor mandarlo
+ * entero. 2.200 px de ancho: letra pequeña legible (la IA reduce a 2.048 px de lado mayor como mucho).
  */
-export async function renderPdfJpegs(data: ArrayBuffer, maxPages: number): Promise<{ pages: Blob[]; complete: boolean }> {
-  const task = pdfjs.getDocument({ data: new Uint8Array(data) });
-  const doc = await task.promise;
-  const out: Blob[] = [];
-  try {
-    const total = doc.numPages;
-    for (let p = 1; p <= Math.min(total, maxPages); p++) {
-      const page = await doc.getPage(p);
-      // 2.200 px de ancho: letra pequeña legible (la IA reduce a 2.048 px de lado mayor como mucho)
-      const base = page.getViewport({ scale: 1 });
-      const viewport = page.getViewport({ scale: Math.min(4, 2200 / base.width) });
-      const canvas = document.createElement("canvas");
-      canvas.width = Math.ceil(viewport.width);
-      canvas.height = Math.ceil(viewport.height);
-      await page.render({ canvas, viewport }).promise;
-      out.push(await new Promise<Blob>((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error(`jpeg ${p}`))), "image/jpeg", 0.9)));
-      page.cleanup();
-    }
-    return { pages: out, complete: total <= maxPages };
-  } finally {
-    await task.destroy();
-  }
-}
+export const renderPdfJpegs = (data: ArrayBuffer, maxPages: number) => renderPages(data, maxPages, 2200, (c) => toJpeg(c, 0.9));

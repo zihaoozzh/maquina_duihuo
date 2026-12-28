@@ -10,8 +10,10 @@
  * Si la base de datos todavía no tiene el catálogo (migración sin aplicar) o no hay conexión, todo
  * sigue funcionando sin él.
  */
-import { getClient, isReady } from "./cloud";
-import { supplierKey, type ExcelMapping } from "./excelMapping";
+import { useEffect, useState } from "react";
+import { isReady, useCloud } from "./cloud";
+import { rpc } from "./rpc";
+import { emptyMapping, supplierKey, type ExcelMapping } from "./excelMapping";
 
 export type FormatKind = "excel" | "doc";
 
@@ -62,15 +64,13 @@ interface Row {
 
 /** Busca en el catálogo común. [] si no hay conexión, sesión o catálogo. */
 export async function findSharedFormats(kind: FormatKind, fingerprint: string, supplierKey: string): Promise<SharedFormat[]> {
-  const sb = getClient();
-  if (!sb || !isReady() || (!fingerprint && !supplierKey)) return [];
+  if (!isReady() || (!fingerprint && !supplierKey)) return [];
   try {
-    const { data, error } = await sb.rpc("catalogo_buscar", { p_tipo: kind, p_huella: fingerprint, p_proveedor: supplierKey });
-    if (error || !Array.isArray(data)) return [];
-    return (data as Row[]).map((r) => ({
+    const data = await rpc("catalogo_buscar", { p_tipo: kind, p_huella: fingerprint, p_proveedor: supplierKey });
+    return ((data ?? []) as Row[]).map((r) => ({
       id: r.id,
       name: r.nombre,
-      mapping: { sheet: "", headerRow: -1, columns: {}, pricesWithIva: false, ivaRate: 21, ivaMode: "auto", ...r.formato },
+      mapping: { ...emptyMapping(), ...r.formato },
       byHeader: !!r.por_huella,
       confirmations: Number(r.confirmaciones) || 0,
       rejections: Number(r.rechazos) || 0,
@@ -92,13 +92,12 @@ export async function shareFormat(
   mapping: ExcelMapping,
   fromShared?: { id: string; mapping: ExcelMapping },
 ): Promise<void> {
-  const sb = getClient();
-  if (!sb || !isReady() || (!info.supplierKey && !info.fingerprint)) return;
+  if (!isReady() || (!info.supplierKey && !info.fingerprint)) return;
   // Un formato de Excel sin columnas no ayuda a nadie
   if (kind === "excel" && Object.keys(mapping.columns ?? {}).length < 2) return;
   try {
-    if (fromShared && !sameFormat(fromShared.mapping, mapping)) await sb.rpc("catalogo_votar", { p_id: fromShared.id, p_voto: -1 });
-    await sb.rpc("catalogo_publicar", {
+    if (fromShared && !sameFormat(fromShared.mapping, mapping)) await rpc("catalogo_votar", { p_id: fromShared.id, p_voto: -1 });
+    await rpc("catalogo_publicar", {
       p_tipo: kind,
       p_proveedor: info.supplierKey,
       p_nombre: info.supplierName,
@@ -114,30 +113,38 @@ export async function shareFormat(
 
 /** ¿La cuenta con la sesión iniciada es admin del catálogo? false si no hay conexión o migración. */
 export async function isAdmin(): Promise<boolean> {
-  const sb = getClient();
-  if (!sb || !isReady()) return false;
   try {
-    const { data, error } = await sb.rpc("soy_admin");
-    return !error && data === true;
+    return (await rpc("soy_admin")) === true;
   } catch {
     return false;
   }
 }
 
+/** Lo mismo para las pantallas: null mientras se pregunta. */
+export function useAdmin(): boolean | null {
+  const { session, device } = useCloud();
+  const [admin, setAdmin] = useState<boolean | null>(null);
+  useEffect(() => {
+    let alive = true;
+    void isAdmin().then((a) => alive && setAdmin(a));
+    return () => {
+      alive = false;
+    };
+  }, [session?.user.id, device.status]);
+  return admin;
+}
+
 /** Publica un formato de Excel como verificado (lo hace un admin). Devuelve el error si falla. */
 export async function publishVerified(info: { supplierName: string; fingerprint: string }, mapping: ExcelMapping): Promise<void> {
-  const sb = getClient();
-  if (!sb || !isReady()) throw new Error("Necesita la base de datos compartida (sesión iniciada).");
   const name = info.supplierName.trim();
   if (!name) throw new Error("Falta el nombre del proveedor.");
-  const { error } = await sb.rpc("catalogo_publicar_verificado", {
+  await rpc("catalogo_publicar_verificado", {
     p_tipo: "excel",
     p_proveedor: supplierKey(name),
     p_nombre: name,
     p_huella: info.fingerprint,
     p_formato: shareablePart(mapping),
   });
-  if (error) throw new Error(error.message);
 }
 
 export interface AdminFormat {
@@ -154,10 +161,8 @@ export interface AdminFormat {
 
 /** Todos los formatos del catálogo, para que un admin los revise */
 export async function listAllFormats(): Promise<AdminFormat[]> {
-  const sb = getClient();
-  if (!sb || !isReady()) return [];
-  const { data, error } = await sb.rpc("catalogo_lista_admin");
-  if (error) throw new Error(error.message);
+  if (!isReady()) return [];
+  const data = await rpc("catalogo_lista_admin");
   return ((data ?? []) as { id: string; tipo: FormatKind; nombre: string; formato: Partial<ExcelMapping>; verificado: boolean; retirado: boolean; confirmaciones: number; rechazos: number; creado: string }[]).map((r) => ({
     id: r.id,
     kind: r.tipo,
@@ -172,9 +177,4 @@ export async function listAllFormats(): Promise<AdminFormat[]> {
 }
 
 /** Retirar un formato malo (o volver a ponerlo). No se borra: se puede deshacer. */
-export async function retireFormat(id: string, retired: boolean): Promise<void> {
-  const sb = getClient();
-  if (!sb || !isReady()) throw new Error("Necesita la base de datos compartida (sesión iniciada).");
-  const { error } = await sb.rpc("catalogo_retirar", { p_id: id, p_retirado: retired });
-  if (error) throw new Error(error.message);
-}
+export const retireFormat = (id: string, retired: boolean) => rpc("catalogo_retirar", { p_id: id, p_retirado: retired });

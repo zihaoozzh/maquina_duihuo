@@ -29,7 +29,7 @@ import { hasShortageNotice } from "../lib/home";
 import { useHoldReload } from "../lib/appReload";
 import { formatDate, formatEur, formatQty } from "../lib/num";
 import { docTotalWithTax, pricingOf } from "../lib/pricing";
-import { t } from "../lib/i18n";
+import { saveError, t } from "../lib/i18n";
 import Icon from "../components/Icon";
 import { exportDocToExcel } from "../lib/export";
 import { originalFileUrl, syncNow } from "../lib/sync";
@@ -115,7 +115,7 @@ export default function DocDetailPage() {
       await action();
     } catch (e) {
       console.error(e);
-      setError(`${t("No se pudo guardar. Inténtalo de nuevo.")} ${e instanceof Error ? e.message : ""}`);
+      setError(saveError(e));
     }
   }
 
@@ -297,7 +297,13 @@ export default function DocDetailPage() {
     });
   }
 
-  const list = "divide-y divide-slate-100 overflow-hidden rounded-2xl bg-white";
+  const rows = (shown: DocLine[], className = "divide-y divide-slate-100 overflow-hidden rounded-2xl bg-white") => (
+    <ul className={className}>
+      {shown.map((l) => (
+        <LineRow key={l.id} line={l} onClick={() => openLine(l)} />
+      ))}
+    </ul>
+  );
   const todoShown = todo.filter(matchesTyped);
   const doneShown = done.filter((l) => (finished ? !isDiff(l) : !short.includes(l)));
   const flashStyle = { ok: "bg-emerald-50 text-emerald-900", diff: "bg-amber-50 text-amber-900" };
@@ -426,11 +432,7 @@ export default function DocDetailPage() {
         <section className="space-y-2">
           <h2 className="sr-only">{t("Falta por comprobar")}</h2>
           {todoShown.length > 0 ? (
-            <ul className={list}>
-              {todoShown.map((l) => (
-                <LineRow key={l.id} line={l} onClick={() => openLine(l)} />
-              ))}
-            </ul>
+            rows(todoShown)
           ) : (
             <p className="px-1 text-base text-slate-600">{t("Ningún producto pendiente con ese código o nombre")}</p>
           )}
@@ -440,22 +442,14 @@ export default function DocDetailPage() {
       {!finished && short.length > 0 && (
         <section className="space-y-2">
           <h2 className="px-1 text-lg text-slate-600">{t("Han llegado, pero faltan unidades")}</h2>
-          <ul className={list}>
-            {short.map((l) => (
-              <LineRow key={l.id} line={l} onClick={() => openLine(l)} />
-            ))}
-          </ul>
+          {rows(short)}
         </section>
       )}
 
       {issues.length > 0 && finished && (
         <section className="space-y-2">
           <h2 className="sr-only">{t("No coinciden")}</h2>
-          <ul className={list}>
-            {issues.map((l) => (
-              <LineRow key={l.id} line={l} onClick={() => openLine(l)} />
-            ))}
-          </ul>
+          {rows(issues)}
         </section>
       )}
 
@@ -466,11 +460,7 @@ export default function DocDetailPage() {
         {doneShown.length > 0 && (
           <div className="pb-2">
             <h2 className="text-lg font-bold text-slate-900">{t("Ya comprobados")}</h2>
-            <ul className="-mx-4 divide-y divide-slate-100">
-              {doneShown.map((l) => (
-                <LineRow key={l.id} line={l} onClick={() => openLine(l)} />
-              ))}
-            </ul>
+            {rows(doneShown, "-mx-4 divide-y divide-slate-100")}
           </div>
         )}
         <p className="text-base text-slate-700">

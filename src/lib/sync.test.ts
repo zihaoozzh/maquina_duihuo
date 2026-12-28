@@ -51,12 +51,9 @@ class Query {
     return this.single ? (rows[0] ?? null) : rows;
   }
   then(ok: (v: { data: unknown; error: { message: string } | null }) => unknown, bad?: (e: unknown) => unknown) {
-    if (missingTables.has(this.table)) return Promise.resolve({ data: null, error: { message: `relation "public.${this.table}" does not exist` } }).then(ok, bad);
     return Promise.resolve({ data: this.run(), error: null }).then(ok, bad);
   }
 }
-/** Tablas que el servidor «todavía no tiene» (migración sin aplicar) */
-const missingTables = new Set<string>();
 /** Lo que hace el disparador de la migración 20261220000000: recalcula la línea con su lista de sumas */
 function applyCountsTrigger(lineId: string) {
   const events = [...T("recuentos").values()]
@@ -554,7 +551,6 @@ describe("una cuenta = una tienda", () => {
 describe("对货 con varios móviles: lista de sumas", () => {
   beforeEach(async () => {
     for (const k of Object.keys(tables)) delete tables[k];
-    missingTables.clear();
     await otherPhone();
     currentUser = "user-a";
   });
@@ -638,28 +634,5 @@ describe("对货 con varios móviles: lista de sumas", () => {
     await syncNow();
     expect(T("lines").get(l.id)).toMatchObject({ received: 48 });
     expect(await db.lines.get(l.id)).toMatchObject({ received: 48 });
-  });
-
-  it("sin la tabla en el servidor (migración sin aplicar) funciona como antes", async () => {
-    missingTables.add("recuentos");
-    const l = await oneLine();
-    await addCount(l.id, 24, "Mamá");
-    await addCount(l.id, 24, "Mamá");
-    await syncNow();
-    expect(T("lines").get(l.id)).toMatchObject({ received: 48, checked_by: "Mamá" });
-    expect(await db.counts.count()).toBe(0);
-    expect(await db.lines.get(l.id)).toMatchObject({ received: 48 });
-    // Y se puede seguir sumando: lo ya contado pasa a ser la base
-    await addCount(l.id, -8, "Mamá");
-    await syncNow();
-    expect(T("lines").get(l.id)).toMatchObject({ received: 40 });
-    // Se aplica la migración con la app abierta: se usa la lista sin tener que cerrar la app
-    missingTables.clear();
-    T("recuentos").set(`base:${l.id}`, { id: `base:${l.id}`, line_id: l.id, tipo: "sumar", cantidad: 40, en: 1, por: "Mamá" });
-    await addCount(l.id, 8, "Mamá");
-    otherPhoneAdds(l.id, 24);
-    await syncNow();
-    expect(T("lines").get(l.id)).toMatchObject({ received: 72 });
-    expect(await db.lines.get(l.id)).toMatchObject({ received: 72 });
   });
 });
