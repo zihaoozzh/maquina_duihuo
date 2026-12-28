@@ -271,12 +271,6 @@ export async function askAiDocumentPages(files: File[], kind: "pdf" | "photo", o
   }
 }
 
-/** Una sola foto o un PDF (compatibilidad). */
-export async function askAiDocument(file: File, kind: "pdf" | "photo"): Promise<AiDocument | null> {
-  const r = await askAiDocumentPages([file], kind);
-  return r && "doc" in r ? r.doc : null;
-}
-
 export interface PhotoAiStatus {
   enabled: boolean;
   limit: number;

@@ -67,11 +67,6 @@ export function parseDiscount(raw: unknown): number | null {
   return round((1 - (parts as number[]).reduce((acc, d) => acc * (1 - d / 100), 1)) * 100, 2);
 }
 
-/** ¿El texto parece un número (cantidad, precio, importe)? */
-export function looksNumeric(raw: string): boolean {
-  return parseNumber(raw) !== null;
-}
-
 export function round(n: number, decimals = 2): number {
   const f = 10 ** decimals;
   return Math.round((n + Number.EPSILON) * f) / f;

@@ -34,9 +34,6 @@ export const IVA_RATES = [0, 4, 10, 21];
 
 export const rateOf = (p: Pricing): number => p.ivaRate ?? DEFAULT_IVA_RATE;
 
-/** ¿Hay que mostrar importes con IVA aparte? (con 0 % no se añade nada). */
-export const showsIva = (p: Pricing): boolean => rateOf(p) > 0;
-
 /** Precio unitario neto (con el descuento aplicado): el importe de la línea entre la cantidad. */
 export function netUnit(l: PricedLine): number | null {
   if (l.total != null && l.qty) return l.total / l.qty;
@@ -109,6 +106,3 @@ export function docTotalWithTax(lines: PricedLine[], p: Pricing): number {
   if (p.pricesWithIva) return discountIsIva(lines) ? round(lines.reduce((s, l) => s + (l.qty ?? 0) * (l.price ?? 0), 0), 2) : docTotal(lines, p);
   return round(lines.reduce((s, l) => s + lineAmount(l, p) * (1 + (lineIva(l, p) + (l.recargo ?? 0)) / 100), 0), 2);
 }
-
-/** ¿Alguna línea lleva IVA o recargo distinto del general? (para mostrarlo bien en pantalla) */
-export const hasLineTaxes = (lines: PricedLine[], p: Pricing): boolean => lines.some((l) => (l.iva != null && l.iva !== rateOf(p)) || (l.recargo ?? 0) > 0);

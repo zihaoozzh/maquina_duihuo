@@ -156,17 +156,6 @@ Las pruebas (`npm test`, `typecheck` y `lint`) se ejecutan en cada pull request 
 Cada push a `main` publica la app en GitHub Pages
 (`Settings → Pages → Source: GitHub Actions`). Dirección: `https://zihaoozzh.github.io/maquina_duihuo/`.
 
-## Pendiente: actualizar la librería de Excel (`xlsx`)
-
-La versión de npm (`0.18.5`) tiene fallos de seguridad conocidos y sus autores ya no publican en npm.
-Para cambiarla por la oficial (mira antes en https://cdn.sheetjs.com si hay una versión más nueva):
-
-```bash
-npm install https://cdn.sheetjs.com/xlsx-0.20.3/xlsx-0.20.3.tgz
-npm test && npm run build
-```
-
-
 ## Crear y gestionar tiendas desde la app (admin)
 
 Una tienda = una cuenta de Supabase Auth (email + contraseña). En **Ajustes → Administración → Tiendas** un admin

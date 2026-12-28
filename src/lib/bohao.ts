@@ -4,8 +4,6 @@
  * Estados: pendiente → simulado (el agente dice qué haría) → aprobado → hecho | error | cancelado.
  */
 import { getClient } from "./cloud";
-import { barcodeKey } from "./ean";
-import { round } from "./num";
 
 export type BohaoStatus = "pendiente" | "simulado" | "aprobado" | "hecho" | "error" | "cancelado";
 
@@ -40,20 +38,6 @@ export interface BohaoJob {
   updated_at: string;
 }
 
-/** Coste unitario sin IVA a partir del precio unitario del albarán (ya con el ajuste de descuento). */
-export function costNoIva(price: number | null, pricesWithIva: boolean, ivaRate = 21): number | null {
-  if (price == null) return null;
-  return round(pricesWithIva ? price / (1 + ivaRate / 100) : price, 4);
-}
-
-/** PVP (con IVA) sugerido para un producto nuevo: coste sin IVA + margen %, más IVA, a céntimos. */
-export function suggestedPvp(price: number | null, pricesWithIva: boolean, marginPct: number | null, ivaRate = 21): number | null {
-  const c = costNoIva(price, pricesWithIva, ivaRate);
-  return c == null || marginPct == null || marginPct <= 0 ? null : round(c * (1 + marginPct / 100) * (1 + ivaRate / 100), 2);
-}
-
-export const lineKey = (ean: string) => barcodeKey(ean);
-
 function client() {
   const c = getClient();
   if (!c) throw new Error("Falta configurar la base de datos.");
@@ -79,14 +63,8 @@ export async function enqueue(docId: string, options: BohaoOptions): Promise<voi
   if (error) throw error;
 }
 
-/** El usuario da el visto bueno a lo que dijo la simulación. */
-export async function approve(jobId: string): Promise<void> {
-  const { error } = await client().from("bohao_queue").update({ status: "aprobado" }).eq("id", jobId).eq("status", "simulado");
-  if (error) throw error;
-}
-
 import type { BohaoSupplier } from "./bohaoSuppliers";
-export { suggestBohaoSuppliers, bestBohaoSupplier, type BohaoSupplier } from "./bohaoSuppliers";
+export { bestBohaoSupplier, type BohaoSupplier } from "./bohaoSuppliers";
 
 const SUPPLIERS_KEY = "bohao-suppliers";
 
@@ -111,23 +89,6 @@ export async function loadBohaoSuppliers(): Promise<BohaoSupplier[]> {
   }
   return list;
 }
-
-const ALTA_KEY = "bohao-alta-al-comprobar";
-/** ¿Dar de alta en Bohao los productos nuevos según se comprueba cada línea? (apagado por defecto) */
-export const loadAltaAlComprobar = (): boolean => {
-  try {
-    return localStorage.getItem(ALTA_KEY) === "1";
-  } catch {
-    return false;
-  }
-};
-export const saveAltaAlComprobar = (v: boolean) => {
-  try {
-    localStorage.setItem(ALTA_KEY, v ? "1" : "0");
-  } catch {
-    /* ignorar */
-  }
-};
 
 export interface BohaoProductJob {
   kind: "producto";
