@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { signOut, useCloud } from "../lib/cloud";
 import { syncNow, useSyncState } from "../lib/sync";
 import { getLang, setLang, t, type Lang } from "../lib/i18n";
@@ -12,7 +12,7 @@ import { Link } from "react-router-dom";
 import { setWorkerName, useWorkerName } from "../lib/worker";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db } from "../lib/db";
-import { isAdmin } from "../lib/sharedFormats";
+import { useAdmin } from "../lib/sharedFormats";
 import { deviceName } from "../lib/device";
 import { setTextSize, setVoice, useTextSize, useVoice, type TextSize } from "../lib/prefs";
 import { canSpeak, say } from "../lib/voice";
@@ -27,7 +27,7 @@ const SIZES: { id: TextSize; label: string; sample: string }[] = [
 ];
 
 export default function SettingsPage() {
-  const { session, device } = useCloud();
+  const { session } = useCloud();
   const sync = useSyncState();
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
@@ -41,15 +41,7 @@ export default function SettingsPage() {
   const worker = useWorkerName();
   const [name, setName] = useState(worker);
   const [nameSaved, setNameSaved] = useState(false);
-  const [admin, setAdmin] = useState(false);
-  useEffect(() => {
-    let alive = true;
-    if (session && device.status === "ok") void isAdmin().then((a) => alive && setAdmin(a));
-    else setAdmin(false);
-    return () => {
-      alive = false;
-    };
-  }, [session, device.status]);
+  const admin = useAdmin();
 
   const lang = getLang();
   const size = useTextSize();

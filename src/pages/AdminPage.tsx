@@ -3,15 +3,14 @@
  * formatos con «Retirar», y cuentas con sus dispositivos.
  */
 import { useEffect, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import Row, { Group } from "../components/Row";
 import ColumnMapper from "../components/ColumnMapper";
 import Icon from "../components/Icon";
 import PageTitle from "../components/PageTitle";
 import { t } from "../lib/i18n";
-import { useCloud } from "../lib/cloud";
 import { canPublish, fingerprintOf, isSpreadsheetName, prepareBulkItem, scoreItem, type BulkItem, type BulkStatus } from "../lib/adminCatalog";
-import { isAdmin, listAllFormats, publishVerified, retireFormat, type AdminFormat } from "../lib/sharedFormats";
+import { listAllFormats, publishVerified, retireFormat, type AdminFormat } from "../lib/sharedFormats";
 import { columnLetter } from "../lib/excelMapping";
 import MoreOptions from "../components/MoreOptions";
 import { ask } from "../components/ConfirmDialog";
@@ -36,31 +35,9 @@ function columnsSummary(columns: Record<string, number | undefined> | undefined)
 }
 
 export default function AdminPage() {
-  const { session } = useCloud();
-  const [admin, setAdmin] = useState<boolean | null>(null);
   const [params] = useSearchParams();
   const section = params.get("ver");
 
-  useEffect(() => {
-    let alive = true;
-    setAdmin(null);
-    void isAdmin().then((a) => alive && setAdmin(a));
-    return () => {
-      alive = false;
-    };
-  }, [session?.user.id]);
-
-  if (admin === null) return <div className="card text-slate-600">…</div>;
-  if (!admin)
-    return (
-      <div className="card space-y-2 text-center text-slate-600">
-        <Icon name="shield" className="mx-auto h-10 w-10 text-slate-300" />
-        <p className="font-semibold">{t("Solo para las cuentas de administración.")}</p>
-        <Link to="/ajustes" className="inline-flex min-h-12 items-center text-base underline">
-          {t("Volver")}
-        </Link>
-      </div>
-    );
   if (section === "formatos")
     return (
       <div className="space-y-6">

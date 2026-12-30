@@ -6,6 +6,7 @@
 import { createClient, type SupabaseClient, type Session } from "@supabase/supabase-js";
 import { useSyncExternalStore } from "react";
 import { readStoredSession } from "./authSession";
+import { readLocal } from "./storage";
 import { deviceName, getDeviceId, interpretRegistration, lastKnownStatus, rememberStatus, type DeviceCheck } from "./device";
 
 export interface CloudConfig {
@@ -27,7 +28,6 @@ try {
 } catch {
   /* ignorar */
 }
-let client: SupabaseClient | null = null;
 let session: Session | null = null;
 
 const listeners = new Set<() => void>();
@@ -45,13 +45,12 @@ let checking: Promise<void> | null = null;
 /** Registra este dispositivo en la cuenta (al iniciar sesión y al volver a la app) */
 export function checkDevice(): Promise<void> {
   if (checking) return checking;
-  const sb = client;
   const userId = session?.user.id;
-  if (!sb || !userId) return Promise.resolve();
+  if (!userId) return Promise.resolve();
   checking = (async () => {
     let next: DeviceCheck;
     try {
-      const { data, error } = await sb.rpc("dispositivo_registrar", { p_dispositivo: getDeviceId(), p_nombre: deviceName() });
+      const { data, error } = await client.rpc("dispositivo_registrar", { p_dispositivo: getDeviceId(), p_nombre: deviceName() });
       next = interpretRegistration(data, error, lastKnownStatus(userId));
     } catch {
       next = { status: lastKnownStatus(userId), others: [] };
@@ -74,56 +73,33 @@ function setSession(s: Session | null) {
   if (s && changed) void checkDevice();
 }
 
-function makeClient() {
-  client = createClient(config.url, config.anonKey, {
-    auth: { persistSession: true, autoRefreshToken: true, storageKey: "tienda-auth", storage: window.localStorage },
+const STORAGE_KEY = "tienda-auth";
+const client: SupabaseClient = createClient(config.url, config.anonKey, {
+  auth: { persistSession: true, autoRefreshToken: true, storageKey: STORAGE_KEY, storage: window.localStorage },
+});
+client.auth
+  .getSession()
+  .then(({ data }) => data.session)
+  .catch(() => null)
+  .then((s) => {
+    loaded = true;
+    // Sin internet no se puede renovar el token y getSession no devuelve nada, pero la sesión sigue guardada
+    // (si el servidor la hubiera rechazado, Supabase la habría borrado). Se abre con los datos locales.
+    setSession(s ?? (readStoredSession(readLocal(STORAGE_KEY)) as Session | null));
   });
-  session = null;
-  if (client) {
-    const STORAGE_KEY = "tienda-auth";
-    const finish = (s: Session | null) => {
-      loaded = true;
-      setSession(s);
-    };
-    client.auth
-      .getSession()
-      .then(({ data }) => {
-        if (data.session) return finish(data.session);
-        // Sin internet no se puede renovar el token y getSession no devuelve nada, pero la sesión sigue guardada
-        // (si el servidor la hubiera rechazado, Supabase la habría borrado). Se abre con los datos locales.
-        let raw: string | null = null;
-        try {
-          raw = localStorage.getItem(STORAGE_KEY);
-        } catch {
-          /* ignorar */
-        }
-        finish(readStoredSession(raw) as Session | null);
-      })
-      .catch(() => {
-        let raw: string | null = null;
-        try {
-          raw = localStorage.getItem(STORAGE_KEY);
-        } catch {
-          /* ignorar */
-        }
-        finish(readStoredSession(raw) as Session | null);
-      });
-    // La sesión solo se cierra con "Cerrar sesión" (SIGNED_OUT); cualquier otro evento
-    // (refresco de token, falta de red al arrancar...) no debe sacar al usuario.
-    client.auth.onAuthStateChange((event, s) => {
-      if (!s && event !== "SIGNED_OUT") return;
-      // Iniciar sesión de nuevo en el mismo móvil = sesión nueva: hay que volver a registrarla
-      if (event === "SIGNED_IN" && s && session?.user.id === s.user.id && s.access_token !== session.access_token) {
-        session = s;
-        emit();
-        void checkDevice();
-        return;
-      }
-      setSession(s);
-    });
+// La sesión solo se cierra con "Cerrar sesión" (SIGNED_OUT); cualquier otro evento
+// (refresco de token, falta de red al arrancar...) no debe sacar al usuario.
+client.auth.onAuthStateChange((event, s) => {
+  if (!s && event !== "SIGNED_OUT") return;
+  // Iniciar sesión de nuevo en el mismo móvil = sesión nueva: hay que volver a registrarla
+  if (event === "SIGNED_IN" && s && session?.user.id === s.user.id && s.access_token !== session.access_token) {
+    session = s;
+    emit();
+    void checkDevice();
+    return;
   }
-}
-makeClient();
+  setSession(s);
+});
 
 // Pedir al navegador que no borre los datos guardados (incluida la sesión) y renovar el token al volver a la app.
 try {
@@ -132,7 +108,7 @@ try {
   /* ignorar */
 }
 document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible" && client) {
+  if (document.visibilityState === "visible") {
     client.auth.getSession().catch(() => {});
     // Por si un admin ha quitado o añadido este dispositivo mientras tanto
     void checkDevice();
@@ -143,12 +119,10 @@ window.addEventListener("online", () => {
   if (device.status === "pendiente") void checkDevice();
 });
 
-export function getClient(): SupabaseClient | null {
-  return client;
-}
+export const getClient = (): SupabaseClient => client;
 
 export function isReady(): boolean {
-  return !!client && !!session && device.status === "ok";
+  return !!session && device.status === "ok";
 }
 
 /** Id de la cuenta con la sesión iniciada (cada cuenta es una tienda). */
@@ -157,13 +131,12 @@ export function getUserId(): string | null {
 }
 
 export async function signIn(email: string, password: string) {
-  if (!client) throw new Error("Falta configurar la base de datos.");
   const { error } = await client.auth.signInWithPassword({ email: email.trim(), password });
   if (error) throw error;
 }
 
 export async function signOut() {
-  await client?.auth.signOut();
+  await client.auth.signOut();
 }
 
 export function subscribeCloud(cb: () => void) {
@@ -172,11 +145,5 @@ export function subscribeCloud(cb: () => void) {
 }
 
 export function useCloud() {
-  return useSyncExternalStore(
-    (cb) => {
-      listeners.add(cb);
-      return () => listeners.delete(cb);
-    },
-    () => snapshot,
-  );
+  return useSyncExternalStore(subscribeCloud, () => snapshot);
 }

@@ -2,10 +2,10 @@
  * «Mis proveedores»: la lista sencilla de nombres de proveedor de la tienda, para que coincidan con
  * los que tiene en Bohao. Solo nombres: las columnas, el IVA y las plantillas están en administración.
  */
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { forgetSupplier, listSuppliers, setBohaoLink, updateSupplier, type Supplier } from "../lib/suppliers";
-import { loadBohaoSuppliers, type BohaoSupplier } from "../lib/bohao";
+import { useBohaoSuppliers } from "../lib/bohao";
 import { supplierKey } from "../lib/excelMapping";
 import { t } from "../lib/i18n";
 import Icon from "../components/Icon";
@@ -22,18 +22,13 @@ export default function MySuppliersPage() {
   const [editing, setEditing] = useState<{ id: string; value: string } | null>(null);
   const shown = (suppliers ?? []).filter((s) => s.id === editing?.id || normalizeText(s.name).includes(normalizeText(q)));
   const [error, setError] = useState("");
-  const [bohao, setBohao] = useState<BohaoSupplier[]>([]);
-  useEffect(() => {
-    void loadBohaoSuppliers().then(setBohao).catch(() => {});
-  }, []);
+  const bohao = useBohaoSuppliers();
 
   const exists = (n: string, exceptId?: string) => (suppliers ?? []).some((s) => s.id !== exceptId && supplierKey(s.name) === supplierKey(n));
 
-  async function rename(s: Supplier, value: string) {
-    setError("");
-    if (exists(value, s.id)) return setError(t("Ese proveedor ya está en la lista."));
+  async function change(action: () => Promise<unknown>) {
     try {
-      await updateSupplier(s, { name: value });
+      await action();
       setEditing(null);
     } catch (e) {
       console.error(e);
@@ -41,17 +36,16 @@ export default function MySuppliersPage() {
     }
   }
 
+  async function rename(s: Supplier, value: string) {
+    setError("");
+    if (exists(value, s.id)) return setError(t("Ese proveedor ya está en la lista."));
+    await change(() => updateSupplier(s, { name: value }));
+  }
+
   async function remove(s: Supplier) {
     setError("");
     const detail = [s.name, s.docCount > 0 && t("Sus albaranes no se borran: se quedan como están.")].filter(Boolean).join("\n");
-    if (!(await ask({ text: t("¿Quitar este proveedor de la lista?"), detail, yes: t("Sí, quitar"), danger: true }))) return;
-    try {
-      await forgetSupplier(s);
-      setEditing(null);
-    } catch (e) {
-      console.error(e);
-      setError(t("No se ha podido guardar. Inténtalo de nuevo."));
-    }
+    if (await ask({ text: t("¿Quitar este proveedor de la lista?"), detail, yes: t("Sí, quitar"), danger: true })) await change(() => forgetSupplier(s));
   }
 
   return (

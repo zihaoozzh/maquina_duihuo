@@ -2,10 +2,10 @@ import { useEffect, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db, notifyLocalChange, touched, type DeliveryDoc, type DocLine } from "../lib/db";
 import { isReturn } from "../lib/returns";
-import { bestBohaoSupplier, enqueueSupplierChange, latestJob, loadBohaoSuppliers, type BohaoJob, type BohaoSupplier } from "../lib/bohao";
+import { bestBohaoSupplier, enqueueSupplierChange, latestJob, useBohaoSuppliers, type BohaoJob } from "../lib/bohao";
 import { reintentarEnvio } from "../lib/bohaoAuto";
 import { esAlbaranNuevo } from "../lib/bohaoAlta";
-import { createSupplier, listSuppliers, setBohaoLink } from "../lib/suppliers";
+import { linkSupplier, listSuppliers } from "../lib/suppliers";
 import { supplierKey } from "../lib/excelMapping";
 import { useCloud } from "../lib/cloud";
 import { ask } from "./ConfirmDialog";
@@ -20,7 +20,7 @@ import { t } from "../lib/i18n";
 export default function BohaoEstado({ doc, lines, full, waiting }: { doc: DeliveryDoc; lines: DocLine[]; full?: boolean; waiting?: boolean }) {
   const { session } = useCloud();
   const [job, setJob] = useState<BohaoJob | null>(null);
-  const [list, setList] = useState<BohaoSupplier[]>([]);
+  const list = useBohaoSuppliers();
   const [busy, setBusy] = useState(false);
   const [choosing, setChoosing] = useState(false);
   const mine = useLiveQuery(listSuppliers, []);
@@ -36,9 +36,6 @@ export default function BohaoEstado({ doc, lines, full, waiting }: { doc: Delive
       clearInterval(timer);
     };
   }, [doc.id, session]);
-  useEffect(() => {
-    void loadBohaoSuppliers().then(setList).catch(() => {});
-  }, []);
 
   if (!session || list.length === 0 || mine === undefined) return null;
 
@@ -58,14 +55,7 @@ export default function BohaoEstado({ doc, lines, full, waiting }: { doc: Delive
       const p = list.find((x) => x.id === id);
       await db.docs.update(doc.id, { bohaoId: id, ...touched() });
       notifyLocalChange();
-      if (p && supplierKey(doc.supplier)) {
-        let s = (await listSuppliers()).find((x) => supplierKey(x.name) === supplierKey(doc.supplier));
-        if (!s) {
-          await createSupplier(doc.supplier);
-          s = (await listSuppliers()).find((x) => supplierKey(x.name) === supplierKey(doc.supplier));
-        }
-        if (s) await setBohaoLink(s, { id: p.id, name: p.name || p.nameCn });
-      }
+      if (p && supplierKey(doc.supplier)) await linkSupplier(doc.supplier, { id: p.id, name: p.name || p.nameCn });
       if (hecho) await enqueueSupplierChange(doc.id, id); // ya estaba escrito en Bohao: se corrige allí
       else await reintentarEnvio({ ...doc, bohaoId: id }, lines, id);
       setJob(await latestJob(doc.id));

@@ -42,7 +42,7 @@ export interface ExcelRead {
   shared?: SharedFormat;
 }
 
-const today = () => localDate();
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** Cuánto se fía uno de unas columnas: 3 = cuadra con el total, 2 = no hay total, 1 = no cuadra, 0 = no sale nada */
 export function scoreMapping(matrix: string[][], mapping: ExcelMapping, footerTotals: number[]): number {
@@ -78,7 +78,7 @@ export async function prepareExcel(
   const { s: sheet, doc } = sheets.map((s) => ({ s, doc: parseDocument(toRows(s.matrix)) })).sort((a, b) => b.doc.lines.length - a.doc.lines.length)[0];
   const guess = guessMapping(sheet);
   const fromCols = metaFromColumns(sheet.matrix, guess.headerRow, doc.supplier);
-  const meta: ImportMeta = { supplier: fromCols.supplier, number: doc.number || fromCols.number, date: fromCols.date || doc.date || today() };
+  const meta: ImportMeta = { supplier: fromCols.supplier, number: doc.number || fromCols.number, date: fromCols.date || doc.date || localDate() };
   const base = { sheets, auto: guess, footerTotals: doc.footerTotals };
 
   const names = sheets.map((x) => x.name);
@@ -118,7 +118,7 @@ export async function prepareExcel(
         meta: {
           supplier: withName.supplier || ai.meta.supplier,
           number: meta.number || ai.meta.number,
-          date: doc.date || (/^\d{4}-\d{2}-\d{2}$/.test(ai.meta.date) ? ai.meta.date : today()),
+          date: doc.date || (ISO_DATE.test(ai.meta.date) ? ai.meta.date : localDate()),
         },
       };
     }
@@ -132,18 +132,19 @@ export async function prepareAiDocument(doc: AiDocument, supplierName = "", find
   const meta: ImportMeta = {
     supplier: supplierName || doc.supplier || "",
     number: doc.number ?? "",
-    date: /^\d{4}-\d{2}-\d{2}$/.test(doc.date ?? "") ? doc.date : today(),
+    date: ISO_DATE.test(doc.date ?? "") ? doc.date : localDate(),
   };
+  const base = { sheets: [sheet], auto: mapping, meta, footerTotals, fromDocument: true, absurd };
   const saved = await findSavedDocChoice(meta.supplier);
   if (saved) {
     const remembered: ExcelMapping = { ...mapping, ivaMode: saved.mapping.ivaMode ?? "auto", ivaRate: saved.mapping.ivaRate ?? mapping.ivaRate, excluded: saved.mapping.excluded ?? [] };
-    return { sheets: [sheet], mapping: remembered, auto: mapping, source: "recordado", meta, footerTotals, fromDocument: true, absurd };
+    return { ...base, mapping: remembered, source: "recordado" };
   }
   // Catálogo común: la regla de IVA que usan otras tiendas con este proveedor
   const [f] = await findShared("doc", "", supplierKey(meta.supplier));
   if (f) {
     const common: ExcelMapping = { ...mapping, ivaMode: f.mapping.ivaMode ?? "auto", ivaRate: f.mapping.ivaRate ?? mapping.ivaRate };
-    return { sheets: [sheet], mapping: common, auto: mapping, source: "comun", shared: { ...f, mapping: common }, meta, footerTotals, fromDocument: true, absurd };
+    return { ...base, mapping: common, source: "comun", shared: { ...f, mapping: common } };
   }
-  return { sheets: [sheet], mapping, auto: mapping, source: "ia", meta, footerTotals, fromDocument: true, absurd };
+  return { ...base, mapping, source: "ia" };
 }

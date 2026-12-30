@@ -1,6 +1,6 @@
 /** Inicio: arriba, siempre en el mismo sitio, las dos cosas que se hacen cada día; debajo, lo que queda por comprobar. */
 import { Link } from "react-router-dom";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import type { DeliveryDoc } from "../lib/db";
 import { useHomeSummary, type ShortageDoc } from "../lib/home";
 import { supplierKey } from "../lib/excelMapping";
@@ -18,6 +18,16 @@ const missingText = ({ missing }: ShortageDoc) =>
   missing.length === 1
     ? `${missing[0].missing === 1 ? t("Falta") : t("Faltan")} ${formatQty(missing[0].missing)} · ${missing[0].description || t("Sin nombre")}`
     : t("Faltan unidades de {n} productos").replace("{n}", String(missing.length));
+
+const DocLink = ({ doc, children }: { doc: DeliveryDoc; children: ReactNode }) => (
+  <Link to={`/albaranes/${doc.id}`} className="flex min-h-22 items-center gap-3 px-4 py-3 active:bg-slate-50">
+    <span className="min-w-0 flex-1">
+      <span className="line-clamp-2 text-xl font-bold leading-snug text-slate-900">{doc.supplier || doc.fileName}</span>
+      {children}
+    </span>
+    <Icon name="chevron" className="h-6 w-6 text-slate-400" />
+  </Link>
+);
 
 export default function HomePage() {
   const summary = useHomeSummary();
@@ -71,19 +81,13 @@ export default function HomePage() {
             <>
               <h2 className="px-1 text-lg text-slate-600">{t("Falta por comprobar")}</h2>
               <Group>
-                {shown.map(({ doc: d, total, left }) => {
-                  return (
-                    <Link key={d.id} to={`/albaranes/${d.id}`} className="flex min-h-22 items-center gap-3 px-4 py-3 active:bg-slate-50">
-                      <span className="min-w-0 flex-1">
-                        <span className="line-clamp-2 text-xl font-bold leading-snug text-slate-900">{d.supplier || d.fileName}</span>
-                        <span className="block text-lg text-slate-600">
-                          {total === 0 ? t("Sin productos todavía") : `${left === 1 ? t("Queda") : t("Quedan")} ${left}`}{twin(d) && ` · ${friendlyDate(d.date)}`}
-                        </span>
-                      </span>
-                      <Icon name="chevron" className="h-6 w-6 text-slate-400" />
-                    </Link>
-                  );
-                })}
+                {shown.map(({ doc: d, total, left }) => (
+                  <DocLink key={d.id} doc={d}>
+                    <span className="block text-lg text-slate-600">
+                      {total === 0 ? t("Sin productos todavía") : `${left === 1 ? t("Queda") : t("Quedan")} ${left}`}{twin(d) && ` · ${friendlyDate(d.date)}`}
+                    </span>
+                  </DocLink>
+                ))}
                 {pending.length > shown.length && <Row title={`${t("Ver todos")} (${pending.length})`} to="/albaranes" />}
               </Group>
             </>
@@ -96,13 +100,9 @@ export default function HomePage() {
           <h2 className="px-1 text-lg text-slate-600">{t("No llegó todo")}</h2>
           <Group>
             {shownShortages.map((s) => (
-              <Link key={s.doc.id} to={`/albaranes/${s.doc.id}`} className="flex min-h-22 items-center gap-3 px-4 py-3 active:bg-slate-50">
-                <span className="min-w-0 flex-1">
-                  <span className="line-clamp-2 text-xl font-bold leading-snug text-slate-900">{s.doc.supplier || s.doc.fileName}</span>
-                  <span className="line-clamp-2 text-lg leading-snug text-amber-800">{missingText(s)}</span>
-                </span>
-                <Icon name="chevron" className="h-6 w-6 text-slate-400" />
-              </Link>
+              <DocLink key={s.doc.id} doc={s.doc}>
+                <span className="line-clamp-2 text-lg leading-snug text-amber-800">{missingText(s)}</span>
+              </DocLink>
             ))}
             {shortages.length > shownShortages.length && <Row title={`${t("Ver todos")} (${shortages.length})`} onClick={() => setAllShortages(true)} />}
           </Group>

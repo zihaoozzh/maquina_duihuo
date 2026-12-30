@@ -72,14 +72,17 @@ export async function saveMapping(
   );
 }
 
-/** «Olvidar lo recordado de este proveedor»: en este móvil y en los demás. */
-export async function forgetMapping(keys: string[]): Promise<void> {
-  const now = Date.now();
+/** Cambia lo recordado con esas claves y lo deja pendiente de subir (null = esa no se toca). */
+export async function patchMappings(keys: string[], patch: (cur: SavedMapping) => Partial<SavedMapping> | null): Promise<void> {
+  const updatedAt = Date.now();
   await db.transaction("rw", db.mappings, async () => {
-    for (const key of keys) {
-      const cur = await db.mappings.get(key);
-      if (cur) await db.mappings.put({ ...cur, forgotten: true, updatedAt: now, dirty: 1 });
+    for (const cur of await db.mappings.bulkGet(keys)) {
+      const p = cur && patch(cur);
+      if (p) await db.mappings.put({ ...cur, ...p, updatedAt, dirty: 1 });
     }
   });
   notifyLocalChange();
 }
+
+/** «Olvidar lo recordado de este proveedor»: en este móvil y en los demás. */
+export const forgetMapping = (keys: string[]) => patchMappings(keys, () => ({ forgotten: true }));

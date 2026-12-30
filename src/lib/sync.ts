@@ -9,7 +9,7 @@
  */
 import { useSyncExternalStore } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { db, getMeta, onLocalChange, recomputeFromCounts, touched, type CatalogMeta, type DeliveryDoc, type DocLine, type SavedMapping } from "./db";
+import { db, getMeta, onLocalChange, recomputeFromCounts, type CatalogMeta, type DeliveryDoc, type DocLine, type SavedMapping } from "./db";
 import type { CountEvent } from "./counts";
 import { BOX_PREFIX, type BoxCode } from "./boxCodes";
 import { getClient, getUserId, isReady, subscribeCloud } from "./cloud";
@@ -38,7 +38,7 @@ type RemoteDoc = {
   created_at: number;
   line_count: number;
   total: number;
-  /** Ruta del archivo original en Storage (ausente si la base de datos todavía no tiene la columna) */
+  /** Ruta del archivo original en Storage */
   file_path?: string;
   deleted: boolean;
   updated_at?: string;
@@ -59,11 +59,11 @@ type RemoteLine = {
   received?: number;
   checked_at?: number | null;
   checked_by?: string | null;
-  /** PVP (columna nueva: puede no existir todavía en el servidor) */
+  /** PVP */
   precio_venta?: number | null;
   iva?: number | null;
   recargo?: number | null;
-  /** true = lo comprobado lo calcula el servidor con la lista de sumas (columna nueva: puede no existir) */
+  /** true = lo comprobado lo calcula el servidor con la lista de sumas */
   con_lista?: boolean;
   deleted: boolean;
   updated_at?: string;
@@ -135,22 +135,7 @@ export const docFromRemote = (r: RemoteDoc): DeliveryDoc => ({
  * en este móvil (checkDirty): si no, editar la descripción aquí pisaría el recuento que otro
  * móvil acaba de hacer. En una línea nueva, el servidor pone sus valores por defecto (0 / null).
  */
-/** ¿Existe la columna precio_venta en el servidor? Se desactiva sola si el servidor responde que no. */
-let pvpColumn = true;
-/** Idem para las columnas iva y recargo (impuestos por línea) */
-let taxColumns = true;
-
-export const lineToRemote = (l: DocLine): RemoteLine => {
-  const r = lineToRemoteFull(l);
-  if (!l.checkDirty) {
-    delete r.received;
-    delete r.checked_at;
-    delete r.checked_by;
-  }
-  return r;
-};
-
-const lineToRemoteFull = (l: DocLine): RemoteLine => ({
+export const lineToRemote = (l: DocLine): RemoteLine => ({
   id: l.id,
   doc_id: l.docId,
   pos: l.pos,
@@ -162,17 +147,17 @@ const lineToRemoteFull = (l: DocLine): RemoteLine => ({
   price: l.price,
   discount: l.discount,
   total: l.total,
-  received: l.received,
-  checked_at: l.checkedAt ?? null,
-  checked_by: l.checkedBy ?? null,
-  ...(pvpColumn ? { precio_venta: l.salePrice ?? null } : {}),
-  ...(taxColumns ? { iva: l.iva ?? null, recargo: l.recargo ?? null } : {}),
+  ...(l.checkDirty ? { received: l.received, checked_at: l.checkedAt ?? null, checked_by: l.checkedBy ?? null } : {}),
+  precio_venta: l.salePrice ?? null,
+  iva: l.iva ?? null,
+  recargo: l.recargo ?? null,
   deleted: false,
 });
 
 export const lineFromRemote = (r: RemoteLine): DocLine => ({
-  ...(r.precio_venta !== undefined ? { salePrice: num(r.precio_venta) } : {}),
-  ...(r.iva !== undefined ? { iva: num(r.iva), recargo: num(r.recargo) } : {}),
+  salePrice: num(r.precio_venta),
+  iva: num(r.iva),
+  recargo: num(r.recargo),
   id: r.id,
   docId: r.doc_id,
   pos: r.pos,
@@ -219,19 +204,21 @@ function check<T>(res: { data: T; error: { message: string } | null }): T {
   return res.data;
 }
 
-/** Sube líneas; si el servidor aún no tiene la columna del PVP, sube lo demás sin ella. */
-async function upsertLines(sb: SupabaseClient, rows: DocLine[]) {
-  let res = await sb.from("lines").upsert(rows.map(lineToRemote));
-  if (res.error && pvpColumn && /precio_venta/i.test(res.error.message)) {
-    pvpColumn = false;
-    res = await sb.from("lines").upsert(rows.map(lineToRemote));
+/** Trae todas las filas de una consulta, página a página */
+async function allPages<T>(page: (from: number, to: number) => PromiseLike<{ data: unknown; error: { message: string } | null }>): Promise<T[]> {
+  const out: T[] = [];
+  for (let from = 0; ; from += PAGE) {
+    const rows = check(await page(from, from + PAGE - 1)) as T[];
+    out.push(...rows);
+    if (rows.length < PAGE) return out;
   }
-  if (res.error && taxColumns && /\b(iva|recargo)\b/i.test(res.error.message)) {
-    taxColumns = false;
-    res = await sb.from("lines").upsert(rows.map(lineToRemote));
-  }
-  check(res);
 }
+
+/** Filas de la tabla `meta` cuya clave empieza por `prefix` */
+const pullMeta = <T>(sb: SupabaseClient, prefix: string) =>
+  allPages<{ key: string; value: T }>((from, to) => sb.from("meta").select("key,value").like("key", `${prefix}%`).order("key", { ascending: true }).range(from, to));
+
+const pushMeta = async (sb: SupabaseClient, rows: { key: string; value: unknown }[]) => check(await sb.from("meta").upsert(rows, { onConflict: "shop_id,key" }));
 
 /** Quita la marca de pendiente solo si el registro no ha vuelto a cambiar mientras se subía. */
 async function clearDirty(table: typeof db.docs | typeof db.lines, sent: { id: string; rev?: number }[]) {
@@ -260,63 +247,32 @@ async function pushDocsAndLines(sb: SupabaseClient) {
   for (let i = 0; i < docs.length; i += BATCH) {
     const chunk = docs.slice(i, i + BATCH);
     check(await sb.from("docs").upsert(chunk.map(docToRemote)));
-    check(await sb.from("meta").upsert(chunk.map((d) => ({ key: OPTS_PREFIX + d.id, value: docOptsOf(d) })), { onConflict: "shop_id,key" }));
+    await pushMeta(sb, chunk.map((d) => ({ key: OPTS_PREFIX + d.id, value: docOptsOf(d) })));
     await clearDirty(db.docs, chunk);
   }
 
-  await pushLines(sb);
-}
-
-async function pushLines(sb: SupabaseClient) {
   const lines = await db.lines.where("dirty").equals(1).toArray();
   for (let i = 0; i < lines.length; i += BATCH) {
     const chunk = lines.slice(i, i + BATCH);
     // Se suben por separado las que llevan recuento y las que no: en una misma petición todas
     // las filas deben tener las mismas columnas.
-    const withCheck = chunk.filter((l) => l.checkDirty);
-    const withoutCheck = chunk.filter((l) => !l.checkDirty);
-    if (withCheck.length) await upsertLines(sb, withCheck);
-    if (withoutCheck.length) await upsertLines(sb, withoutCheck);
+    for (const rows of [chunk.filter((l) => l.checkDirty), chunk.filter((l) => !l.checkDirty)])
+      if (rows.length) check(await sb.from("lines").upsert(rows.map(lineToRemote)));
     await clearDirty(db.lines, chunk);
   }
 }
 
 /**
- * ¿Existe la tabla de la lista de sumas en el servidor? Se desactiva sola si el servidor responde que no, y se vuelve a
- * mirar en cada sincronización: al aplicar la migración, los móviles que tengan la app abierta empiezan a usarla solos.
- */
-let countsTable = true;
-const missingCountsTable = (msg: string) => /recuentos/i.test(msg) && /(does not exist|not find|schema cache|no existe)/i.test(msg);
-
-/**
  * Sube la lista de sumas de 对货 (después de las líneas). Cada fila tiene su identificador: si se
  * reintenta tras un corte, el servidor la ignora (no suma dos veces).
- * Si el servidor todavía no tiene la tabla (migración sin aplicar), la app funciona como antes:
- * el total de cada línea se sube como siempre y la lista de este móvil se descarta.
  */
 async function pushCounts(sb: SupabaseClient) {
   const pending = await db.counts.where("dirty").equals(1).toArray();
-  if (pending.length === 0) return;
-  if (countsTable) {
-    for (let i = 0; i < pending.length; i += BATCH) {
-      const chunk = pending.slice(i, i + BATCH);
-      const res = await sb.from("recuentos").upsert(chunk.map(countToRemote), { onConflict: "id", ignoreDuplicates: true });
-      if (res.error && missingCountsTable(res.error.message)) {
-        countsTable = false;
-        break;
-      }
-      check(res);
-      await db.counts.bulkUpdate(chunk.map((c) => ({ key: c.id, changes: { dirty: 0 } })));
-    }
-    if (countsTable) return;
+  for (let i = 0; i < pending.length; i += BATCH) {
+    const chunk = pending.slice(i, i + BATCH);
+    check(await sb.from("recuentos").upsert(chunk.map(countToRemote), { onConflict: "id", ignoreDuplicates: true }));
+    await db.counts.bulkUpdate(chunk.map((c) => ({ key: c.id, changes: { dirty: 0 } })));
   }
-  // Sin tabla: se sube el total de cada línea (como antes) y se olvida la lista de este móvil
-  const lineIds = [...new Set(pending.map((c) => c.lineId))];
-  await db.transaction("rw", db.lines, db.counts, async () => {
-    await db.counts.where("lineId").anyOf(lineIds).delete();
-    for (const id of lineIds) if (await db.lines.get(id)) await db.lines.update(id, { checkDirty: 1, ...touched() });
-  });
-  await pushLines(sb);
 }
 
 async function push(sb: SupabaseClient) {
@@ -337,7 +293,7 @@ async function push(sb: SupabaseClient) {
     check(await sb.from("catalog").delete().neq("import_id", cat.importId));
     const { pushed: _pushed, ...value } = cat;
     void _pushed;
-    check(await sb.from("meta").upsert({ key: "catalog", value }, { onConflict: "shop_id,key" }));
+    await pushMeta(sb, [{ key: "catalog", value }]);
     // Solo si sigue siendo la misma importación
     const now = await getMeta<CatalogMeta>("catalog");
     if (now?.importId === cat.importId) await db.meta.put({ key: "catalog", value: { ...cat, pushed: true } });
@@ -402,12 +358,7 @@ const MAPPING_PREFIX = "mapping:";
 async function pushMappings(sb: SupabaseClient) {
   const dirty = await db.mappings.where("dirty").equals(1).toArray();
   if (dirty.length === 0) return;
-  check(
-    await sb.from("meta").upsert(
-      dirty.map((m) => ({ key: MAPPING_PREFIX + m.key, value: { supplier: m.supplier, mapping: m.mapping, updatedAt: m.updatedAt, ...(m.forgotten ? { forgotten: true } : {}) } })),
-      { onConflict: "shop_id,key" },
-    ),
-  );
+  await pushMeta(sb, dirty.map(({ key, dirty: _dirty, ...value }) => ({ key: MAPPING_PREFIX + key, value })));
   await db.transaction("rw", db.mappings, async () => {
     for (const m of dirty) {
       const cur = await db.mappings.get(m.key);
@@ -417,19 +368,14 @@ async function pushMappings(sb: SupabaseClient) {
 }
 
 async function pullMappings(sb: SupabaseClient) {
-  const rows: { key: string; value: Omit<SavedMapping, "key" | "dirty"> }[] = [];
-  for (let from = 0; ; from += PAGE) {
-    const page = check(await sb.from("meta").select("key,value").like("key", `${MAPPING_PREFIX}%`).order("key", { ascending: true }).range(from, from + PAGE - 1)) as typeof rows;
-    rows.push(...page);
-    if (page.length < PAGE) break;
-  }
+  const rows = await pullMeta<Omit<SavedMapping, "key" | "dirty">>(sb, MAPPING_PREFIX);
   await db.transaction("rw", db.mappings, async () => {
     for (const r of rows) {
       const key = r.key.slice(MAPPING_PREFIX.length);
       const local = await db.mappings.get(key);
       // Gana el más reciente; lo cambiado aquí y sin subir no se pisa
       if (local && (local.dirty || local.updatedAt >= r.value.updatedAt)) continue;
-      await db.mappings.put({ key, supplier: r.value.supplier, mapping: r.value.mapping, updatedAt: r.value.updatedAt, ...(r.value.forgotten ? { forgotten: true } : {}), dirty: 0 });
+      await db.mappings.put({ ...r.value, key, dirty: 0 });
     }
   });
 }
@@ -452,13 +398,13 @@ async function pushBoxCodes(sb: SupabaseClient) {
   const dirty = (await db.meta.where("key").startsWith(BOX_PREFIX).toArray()).filter((r) => (r.value as BoxCode).dirty);
   for (let i = 0; i < dirty.length; i += BATCH) {
     const chunk = dirty.slice(i, i + BATCH);
-    const rows = chunk.map((r) => {
-      const { dirty: _dirty, rev: _rev, ...value } = r.value as BoxCode;
-      void _dirty;
-      void _rev;
-      return { key: r.key, value };
-    });
-    check(await sb.from("meta").upsert(rows, { onConflict: "shop_id,key" }));
+    await pushMeta(
+      sb,
+      chunk.map((r) => {
+        const { dirty: _dirty, rev: _rev, ...value } = r.value as BoxCode;
+        return { key: r.key, value };
+      }),
+    );
     await db.transaction("rw", db.meta, async () => {
       for (const r of chunk) {
         const cur = (await db.meta.get(r.key))?.value as BoxCode | undefined;
@@ -470,12 +416,7 @@ async function pushBoxCodes(sb: SupabaseClient) {
 }
 
 async function pullBoxCodes(sb: SupabaseClient) {
-  const rows: { key: string; value: BoxCode }[] = [];
-  for (let from = 0; ; from += PAGE) {
-    const page = check(await sb.from("meta").select("key,value").like("key", `${BOX_PREFIX}%`).order("key", { ascending: true }).range(from, from + PAGE - 1)) as { key: string; value: BoxCode }[];
-    rows.push(...page);
-    if (page.length < PAGE) break;
-  }
+  const rows = await pullMeta<BoxCode>(sb, BOX_PREFIX);
   if (rows.length === 0) return;
   await db.transaction("rw", db.meta, async () => {
     const local = await db.meta.bulkGet(rows.map((r) => r.key));
@@ -487,17 +428,11 @@ async function pullBoxCodes(sb: SupabaseClient) {
 // ---------------------------------------------------------------------------
 // Bajar
 
-async function fetchSince<T extends { updated_at?: string }>(sb: SupabaseClient, table: string, since: string | null): Promise<T[]> {
-  const out: T[] = [];
-  for (let from = 0; ; from += PAGE) {
-    let q = sb.from(table).select("*").order("updated_at", { ascending: true }).order("id", { ascending: true }).range(from, from + PAGE - 1);
-    if (since) q = q.gt("updated_at", new Date(new Date(since).getTime() - OVERLAP_MS).toISOString());
-    const rows = check(await q) as T[];
-    out.push(...rows);
-    if (rows.length < PAGE) break;
-  }
-  return out;
-}
+const fetchSince = <T>(sb: SupabaseClient, table: string, since: string | null) =>
+  allPages<T>((from, to) => {
+    const q = sb.from(table).select("*").order("updated_at", { ascending: true }).order("id", { ascending: true }).range(from, to);
+    return since ? q.gt("updated_at", new Date(new Date(since).getTime() - OVERLAP_MS).toISOString()) : q;
+  });
 
 const maxUpdated = (rows: { updated_at?: string }[], prev: string | null) =>
   rows.reduce<string | null>((m, r) => (r.updated_at && (!m || r.updated_at > m) ? r.updated_at : m), prev);
@@ -507,16 +442,7 @@ async function pull(sb: SupabaseClient) {
 
   const remoteDocs = await fetchSince<RemoteDoc>(sb, "docs", marks.docs);
   const remoteLines = await fetchSince<RemoteLine>(sb, "lines", marks.lines);
-  // Lista de sumas de 对货 (si el servidor ya tiene la tabla)
-  let remoteCounts: RemoteCount[] = [];
-  if (countsTable) {
-    try {
-      remoteCounts = await fetchSince<RemoteCount>(sb, "recuentos", marks.counts ?? null);
-    } catch (e) {
-      if (!(e instanceof Error && missingCountsTable(e.message))) throw e;
-      countsTable = false;
-    }
-  }
+  const remoteCounts = await fetchSince<RemoteCount>(sb, "recuentos", marks.counts ?? null);
 
   await db.transaction("rw", [db.docs, db.lines, db.tombstones], async () => {
     for (const r of remoteDocs) {
@@ -537,21 +463,11 @@ async function pull(sb: SupabaseClient) {
       }
       if (local?.dirty) continue;
       if (await db.tombstones.get(r.id)) continue;
-      const fresh = lineFromRemote(r);
-      // Si el servidor no trae el PVP (columna aún no creada), se conserva el de este móvil
-      if (r.precio_venta === undefined && local?.salePrice != null) fresh.salePrice = local.salePrice;
-      // Igual con el IVA y el recargo por línea (columnas aún no creadas)
-      if (r.iva === undefined && local?.iva != null) Object.assign(fresh, { iva: local.iva, recargo: local.recargo ?? null });
-      await db.lines.put(fresh);
+      await db.lines.put(lineFromRemote(r));
     }
   });
   // Ajustes de precios de los albaranes (IVA, descuento): se bajan todos (uno por albarán, muy pocos datos)
-  const optRows: { key: string; value: unknown }[] = [];
-  for (let from = 0; ; from += PAGE) {
-    const rows = check(await sb.from("meta").select("key,value").like("key", `${OPTS_PREFIX}%`).order("key", { ascending: true }).range(from, from + PAGE - 1)) as { key: string; value: unknown }[];
-    optRows.push(...rows);
-    if (rows.length < PAGE) break;
-  }
+  const optRows = await pullMeta<unknown>(sb, OPTS_PREFIX);
   if (optRows.length) {
     await db.transaction("rw", db.docs, async () => {
       for (const r of optRows) {
@@ -596,26 +512,25 @@ async function pull(sb: SupabaseClient) {
   }
 }
 
-const maxMark = (rows: { updated_at?: string }[], prev?: string) =>
-  rows.reduce((m, r) => (r.updated_at && (!m || r.updated_at > m) ? r.updated_at : m), prev ?? "") || undefined;
+type CatalogRow = CatalogProduct & { updated_at?: string };
+
+const toProducts = (rows: CatalogRow[]): CatalogProduct[] => rows.map(({ updated_at: _u, ...p }) => ({ ...p, pvp: num(p.pvp), cost: num(p.cost), stock: num(p.stock) }));
+
+/** Filas del catálogo de esa importación: todas o, con `since`, solo las cambiadas después */
+const fetchCatalog = (sb: SupabaseClient, importId: string, since?: string) =>
+  allPages<CatalogRow>((from, to) => {
+    const q = sb.from("catalog").select("key,ean,name,pvp,cost,stock,ref,updated_at").eq("import_id", importId);
+    return (since ? q.gt("updated_at", since).order("updated_at") : q).order("key").range(from, to);
+  });
 
 async function pullCatalogFull(sb: SupabaseClient, remoteCat: Omit<CatalogMeta, "pushed">): Promise<void> {
-  const products: CatalogProduct[] = [];
-  let mark: string | undefined;
-  for (let from = 0; ; from += PAGE) {
-    const rows = check(
-      await sb.from("catalog").select("key,ean,name,pvp,cost,stock,ref,updated_at").eq("import_id", remoteCat.importId).order("key").range(from, from + PAGE - 1),
-    ) as (CatalogProduct & { updated_at?: string })[];
-    mark = maxMark(rows, mark);
-    products.push(...rows.map(({ updated_at: _u, ...p }) => ({ ...p, pvp: num(p.pvp), cost: num(p.cost), stock: num(p.stock) })));
-    if (rows.length < PAGE) break;
-  }
+  const rows = await fetchCatalog(sb, remoteCat.importId);
   await db.transaction("rw", db.catalog, db.meta, async () => {
     const current = await getMeta<CatalogMeta>("catalog");
     if (current && current.pushed === false) return; // se ha importado otro aquí mientras tanto
     await db.catalog.clear();
-    await db.catalog.bulkPut(products);
-    await db.meta.put({ key: "catalog", value: { ...remoteCat, pushed: true, mark } });
+    await db.catalog.bulkPut(toProducts(rows));
+    await db.meta.put({ key: "catalog", value: { ...remoteCat, pushed: true, mark: maxUpdated(rows, null) ?? undefined } });
   });
 }
 
@@ -623,31 +538,16 @@ async function pullCatalogFull(sb: SupabaseClient, remoteCat: Omit<CatalogMeta, 
 async function pullCatalogChanges(sb: SupabaseClient, remoteCat: Omit<CatalogMeta, "pushed">, localCat: CatalogMeta): Promise<boolean> {
   if (!localCat.mark) return false;
   // El agente avisa en `meta` (updatedAt) solo cuando termina de subir, así que no hay filas a medias
-  const since = localCat.mark;
-  const changed: (CatalogProduct & { updated_at?: string })[] = [];
-  for (let from = 0; ; from += PAGE) {
-    const rows = check(
-      await sb.from("catalog").select("key,ean,name,pvp,cost,stock,ref,updated_at").eq("import_id", remoteCat.importId).gt("updated_at", since).order("updated_at").order("key").range(from, from + PAGE - 1),
-    ) as (CatalogProduct & { updated_at?: string })[];
-    changed.push(...rows);
-    if (rows.length < PAGE) break;
-  }
-  let result = true;
-  await db.transaction("rw", db.catalog, db.meta, async () => {
+  const changed = await fetchCatalog(sb, remoteCat.importId, localCat.mark);
+  return db.transaction("rw", db.catalog, db.meta, async () => {
     const current = await getMeta<CatalogMeta>("catalog");
-    if (!current || current.pushed === false || current.importId !== remoteCat.importId) {
-      result = true; // ha cambiado algo mientras tanto: no tocar
-      return;
-    }
-    await db.catalog.bulkPut(changed.map(({ updated_at: _u, ...p }) => ({ ...p, pvp: num(p.pvp), cost: num(p.cost), stock: num(p.stock) })));
+    if (!current || current.pushed === false || current.importId !== remoteCat.importId) return true; // ha cambiado algo mientras tanto: no tocar
+    await db.catalog.bulkPut(toProducts(changed));
     // Si el número de productos no coincide con el de la tienda, hubo borrados o altas que no se ven así: bajar todo
-    if ((await db.catalog.count()) !== remoteCat.count) {
-      result = false;
-      return;
-    }
-    await db.meta.put({ key: "catalog", value: { ...remoteCat, pushed: true, mark: maxMark(changed, current.mark) } });
+    if ((await db.catalog.count()) !== remoteCat.count) return false;
+    await db.meta.put({ key: "catalog", value: { ...remoteCat, pushed: true, mark: maxUpdated(changed, current.mark ?? null) ?? undefined } });
+    return true;
   });
-  return result;
 }
 
 // ---------------------------------------------------------------------------
@@ -698,7 +598,6 @@ export function syncNow(): Promise<void> {
       setState({ status: "syncing", error: "" });
       try {
         await ensureAccount();
-        countsTable = true;
         await push(sb);
         await pull(sb);
         // Lo último: si un archivo no se puede subir, los albaranes ya han subido y bajado igual

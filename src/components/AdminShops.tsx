@@ -41,7 +41,7 @@ export default function AdminShops() {
     void load();
   }, []);
 
-  async function run(action: () => Promise<void>) {
+  async function run(action: () => Promise<unknown>) {
     setBusy(true);
     setError("");
     try {
@@ -167,7 +167,7 @@ function ShopDetail(props: {
   busy: boolean;
   /** Es la cuenta con la que se ha entrado: no se puede desactivar a sí misma */
   self: boolean;
-  run: (action: () => Promise<void>) => Promise<boolean>;
+  run: (action: () => Promise<unknown>) => Promise<boolean>;
   onPassword: (password: string) => void;
 }) {
   const { shop: s, account: a, busy, self, run, onPassword } = props;

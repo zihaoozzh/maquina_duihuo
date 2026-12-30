@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import LinesEditor, { emptyLine, fromEditable, toEditable, type EditableLine } from "../components/LinesEditor";
 import { parseDocument, type ParsedDocument, type Row } from "../lib/parse";
@@ -7,9 +7,9 @@ import { formatDate, formatEur } from "../lib/num";
 import { checkTotals, type TotalsCheck } from "../lib/totals";
 import { totalsProveIt } from "../lib/autoSave";
 import PricingControls from "../components/PricingControls";
-import { db, saveDocument, type DocSource } from "../lib/db";
+import { db, saveDocument, type DeliveryDoc, type DocSource, type NewLine } from "../lib/db";
 import { docTotalWithTax, type Pricing } from "../lib/pricing";
-import { t } from "../lib/i18n";
+import { saveError, t } from "../lib/i18n";
 import Icon from "../components/Icon";
 import { ask } from "../components/ConfirmDialog";
 import { getReviewDraft, setReviewDraft } from "../lib/reviewDraft";
@@ -30,10 +30,47 @@ import { takePendingPhotos } from "../lib/pendingPhotos";
 import type { ParsedLine } from "../lib/parse";
 import { takeSharedFile } from "../lib/shared";
 import SupplierPicker from "../components/SupplierPicker";
-import { bestBohaoSupplier, loadBohaoSuppliers, type BohaoSupplier } from "../lib/bohao";
-import { createSupplier, listSuppliers, type Supplier } from "../lib/suppliers";
+import { bestBohaoSupplier, useBohaoSuppliers } from "../lib/bohao";
+import { createSupplier, listSuppliers, supplierNamed, type Supplier } from "../lib/suppliers";
 import type { SharedFormat } from "../lib/sharedFormats";
 import { useLiveQuery } from "dexie-react-hooks";
+
+/** Todo lo leído de un archivo: es también lo que se guarda si se sale sin terminar, para seguir después */
+interface Reading {
+  step: Step;
+  files: File[];
+  notice: string;
+  footer: { totals: number[]; adjustments: number };
+  lines: EditableLine[];
+  meta: MapperMeta;
+  /** Lectura del Excel de la pantalla de revisión: para volver a «Cambiar columnas» */
+  excelRead: ExcelRead | null;
+  /** Excel importado con columnas elegidas: su IVA y el mapeo para recordarlo al guardar */
+  excelChoice: { mapping: ExcelMapping; matrix: string[][]; original: ParsedLine[]; fromDocument?: boolean; shared?: SharedFormat } | null;
+  /** Proveedor confirmado por la persona. Lo que pone el papel a veces es el nombre del cliente: si no es conocido, se pregunta. */
+  confirmedSupplier: string;
+  /** Proveedor recordado por las columnas del Excel, pero que no sale en él: dos proveedores pueden usar el mismo formato */
+  guessed: boolean;
+  /** Excel sin totales para saber si lleva IVA, o que contradice lo recordado: se pregunta aquí mismo */
+  ivaQuestion: IvaQuestion | null;
+  /** Ajustes de precios cambiados a mano */
+  pricingEdit: Pricing | null;
+}
+
+const NOTHING: Reading = {
+  step: { kind: "pick" },
+  files: [],
+  notice: "",
+  footer: { totals: [], adjustments: 0 },
+  lines: [],
+  meta: { supplier: "", number: "", date: "" },
+  excelRead: null,
+  excelChoice: null,
+  confirmedSupplier: "",
+  guessed: false,
+  ivaQuestion: null,
+  pricingEdit: null,
+};
 
 type Step =
   | { kind: "pick" }
@@ -64,6 +101,8 @@ function kindOf(file: File): DocSource {
 
 const EMPTY: ParsedDocument = { lines: [], supplier: "", number: "", date: "", mode: "heuristic", footerTotals: [], adjustments: 0, dropped: 0 };
 
+const droppedNotice = (doc: ParsedDocument) => (doc.dropped > 0 ? `${t("Filas sin código de barras descartadas (revísalas en el documento)")}: ${doc.dropped}` : "");
+
 interface ReadResult {
   doc: ParsedDocument;
   notice: string;
@@ -72,21 +111,24 @@ interface ReadResult {
 const OCR_FAILED = "No se ha podido leer la foto. Añade las líneas a mano.";
 
 /** Fotos y PDF escaneados: OCR (lee las letras de la imagen). Todas las líneas quedan para revisar. */
-async function readWithOcr(images: (Blob | HTMLCanvasElement)[], onProgress: (f: number) => void): Promise<ParsedDocument> {
-  const { ocrImages, OCR_WARNING } = await import("../lib/ocr");
-  const doc = parseDocument(await ocrImages(images, onProgress));
-  return { ...doc, lines: doc.lines.map((l) => ({ ...l, warnings: [OCR_WARNING, ...l.warnings.filter((w) => w !== OCR_WARNING)] })) };
+async function readWithOcr(load: () => Promise<(Blob | HTMLCanvasElement)[]>, onProgress: (f: number) => void): Promise<ReadResult> {
+  try {
+    const { ocrImages, OCR_WARNING } = await import("../lib/ocr");
+    const doc = parseDocument(await ocrImages(await load(), onProgress));
+    const lines = doc.lines.map((l) => ({ ...l, warnings: [OCR_WARNING, ...l.warnings.filter((w) => w !== OCR_WARNING)] }));
+    return { doc: { ...doc, lines }, notice: t(lines.length ? "Leído de una foto: revisa bien cada línea antes de guardar." : OCR_FAILED) };
+  } catch (e) {
+    console.error(e);
+    return { doc: EMPTY, notice: t(OCR_FAILED) };
+  }
 }
 
 /** Lectura automática (sin IA): PDF con texto o Excel; fotos y escaneados con OCR. */
 async function readFiles(files: File[], onProgress: (f: number) => void): Promise<ReadResult> {
   const file = files[0];
   const kind = kindOf(file);
-  if (kind === "photo") {
-    // Varias fotos = páginas del mismo albarán
-    const doc = await readWithOcr(files.filter((f) => kindOf(f) === "photo"), onProgress).catch((e) => (console.error(e), EMPTY));
-    return { doc, notice: doc.lines.length ? t("Leído de una foto: revisa bien cada línea antes de guardar.") : t(OCR_FAILED) };
-  }
+  // Varias fotos = páginas del mismo albarán
+  if (kind === "photo") return readWithOcr(async () => files.filter((f) => kindOf(f) === "photo"), onProgress);
   const data = await file.arrayBuffer();
   let doc: ParsedDocument;
   if (kind === "excel") {
@@ -94,19 +136,12 @@ async function readFiles(files: File[], onProgress: (f: number) => void): Promis
     // La hoja con más líneas de producto
     doc = readSpreadsheet(data).map((s) => parseDocument(s.rows)).sort((a, b) => b.lines.length - a.lines.length)[0] ?? EMPTY;
   } else {
-    const { readPdf } = await import("../lib/pdf");
+    const { readPdf, renderPdfPages } = await import("../lib/pdf");
     const pdf = await readPdf(data.slice(0)); // copia: el lector de PDF se queda con el original
-    if (pdf.scanned) {
-      const { renderPdfPages } = await import("../lib/pdf");
-      const doc = await renderPdfPages(data)
-        .then((pages) => readWithOcr(pages, onProgress))
-        .catch((e) => (console.error(e), EMPTY));
-      return { doc, notice: doc.lines.length ? t("Leído de una foto: revisa bien cada línea antes de guardar.") : t(OCR_FAILED) };
-    }
+    if (pdf.scanned) return readWithOcr(() => renderPdfPages(data), onProgress);
     doc = parseDocument(pdf.rows);
   }
-  const dropped = doc.dropped > 0 ? `${t("Filas sin código de barras descartadas (revísalas en el documento)")}: ${doc.dropped}` : "";
-  return { doc, notice: doc.lines.length ? dropped : t("No se ha encontrado ninguna línea de producto.") };
+  return { doc, notice: doc.lines.length ? droppedNotice(doc) : t("No se ha encontrado ninguna línea de producto.") };
 }
 
 /** ¿Sale el nombre del proveedor en el Excel (o en el nombre del archivo)? */
@@ -125,45 +160,27 @@ export default function UploadPage() {
   const fileRef = useRef<HTMLInputElement>(null);
   const [params, setParams] = useSearchParams();
   const [dragging, setDragging] = useState(false);
-  const [step, setStep] = useState<Step>({ kind: "pick" });
-  const [files, setFiles] = useState<File[]>([]);
-  const [notice, setNotice] = useState("");
-  const [footer, setFooter] = useState<{ totals: number[]; adjustments: number }>({ totals: [], adjustments: 0 });
-  const [lines, setLines] = useState<EditableLine[]>([]);
-  const [meta, setMeta] = useState({ supplier: "", number: "", date: "" });
+  const [reading, setReading] = useState(NOTHING);
+  const { step, files, notice, footer, lines, meta, excelRead, excelChoice, confirmedSupplier, guessed, ivaQuestion, pricingEdit } = reading;
+  const patch = (p: Partial<Reading>) => setReading((r) => ({ ...r, ...p }));
+  const setStep = (step: Step) => patch({ step });
+  const setNotice = (notice: string) => patch({ notice });
+  const setPricingEdit = (pricingEdit: Pricing) => patch({ pricingEdit });
   const [saving, setSaving] = useState(false);
   /** Dos toques seguidos en «Guardar» no deben guardar dos albaranes */
   const savingRef = useRef(false);
-  /** Excel importado con columnas elegidas: su IVA y el mapeo para recordarlo al guardar */
-  /** Lectura del Excel de la pantalla de revisión: para volver a «Cambiar columnas» */
-  const [excelRead, setExcelRead] = useState<ExcelRead | null>(null);
-  const [excelChoice, setExcelChoice] = useState<{ mapping: ExcelMapping; matrix: string[][]; original: ParsedLine[]; fromDocument?: boolean; shared?: SharedFormat } | null>(null);
   /** Proveedor elegido antes de abrir el archivo (si ya está guardado, se usan sus columnas sin IA) */
   const suppliers = useLiveQuery(listSuppliers, []);
   const [supplierId] = useState(() => params.get("proveedor") ?? "");
   const chosen = suppliers?.find((s) => s.id === supplierId);
-  const [bohaoList, setBohaoList] = useState<BohaoSupplier[]>([]);
-  useEffect(() => {
-    void loadBohaoSuppliers().then(setBohaoList).catch(() => {});
-  }, []);
-  /** Proveedor confirmado por la persona. Lo que pone el papel a veces es el nombre del cliente: si no es conocido, se pregunta. */
-  const [confirmedSupplier, setConfirmedSupplier] = useState("");
-  /** Proveedor recordado por las columnas del Excel, pero que no sale en él: dos proveedores pueden usar el mismo formato */
-  const [guessed, setGuessed] = useState(false);
+  const bohaoList = useBohaoSuppliers();
   const [choosing, setChoosing] = useState(false);
-  /** Excel sin totales para saber si lleva IVA, o que contradice lo recordado: se pregunta aquí mismo */
-  const [ivaQuestion, setIvaQuestion] = useState<IvaQuestion | null>(null);
   /** Recién leído: si todo cuadra y no hay nada que preguntar, se guarda solo, sin pasar por la revisión */
   const [fresh, setFresh] = useState(false);
   /** Buscando lo que se recuerda del proveedor que se acaba de elegir */
   const [settling, setSettling] = useState(false);
   /** Proveedor con el que se está leyendo ahora (el elegido en la revisión o el de la dirección) */
   const supplierRef = useRef<Supplier | undefined>(undefined);
-  /** ¿Se puede usar la IA? (activada en Ajustes, con sesión e internet) */
-  async function allowAi(): Promise<boolean> {
-    return aiAvailable();
-  }
-
   /** Por qué no se ha usado la IA en fotos/PDF (extra de pago no activado o lecturas del mes gastadas) */
   const blockedRef = useRef<AiBlock | null>(null);
   /** Lo ya leído del archivo: al elegir proveedor en la revisión no se vuelve a leer ni a llamar a la IA */
@@ -175,7 +192,7 @@ export default function UploadPage() {
   /** `rows`: texto del PDF (si lo tiene): de lo que lea la IA se aprende una plantilla para leer este proveedor sin IA la próxima vez */
   async function tryAiDocument(picked: File[], kind: "pdf" | "photo", rows?: Row[]): Promise<boolean> {
     blockedRef.current = null;
-    if (!(await allowAi())) return false;
+    if (!aiAvailable()) return false;
     const key = fileKey(picked, kind);
     // Si ya se leyó con IA este mismo archivo, se reutiliza: ni espera ni otra lectura de pago
     if (!aiDocCache.current.get(key)) setStep({ kind: "reading", progress: 0, ai: true });
@@ -194,6 +211,7 @@ export default function UploadPage() {
     return true;
   }
 
+  const cleanLines = lines.map(fromEditable).filter((l) => l.description || l.ean || l.ref);
   const check = useMemo(
     () => checkTotals(lines.map(fromEditable), footer.totals, footer.adjustments),
     [lines, footer],
@@ -202,21 +220,22 @@ export default function UploadPage() {
   // Ajustes de precios del albarán. Punto de partida: en un Excel, lo que dijo la persona al elegir las
   // columnas; si no, si la suma cuadra tal cual con el total del documento, se propone que los precios
   // ya llevan IVA. Se puede cambiar aquí o después en el albarán.
-  const [pricingEdit, setPricingEdit] = useState<Pricing | null>(null);
   // Si la suma no cuadra (falta alguna fila o hay algo mal leído), no se suma el IVA por adivinar.
   const suggestedWithIva = excelChoice ? !!excelChoice.mapping.pricesWithIva : check?.kind === "mismatch" || (check?.kind === "final" && !check.withIva);
   const pricing: Pricing = pricingEdit ?? { pricesWithIva: suggestedWithIva, ivaRate: excelChoice?.mapping.ivaRate ?? 21, discountOff: false };
 
   /** Pantalla de revisión común (Excel, PDF y foto) con un documento ya leído */
   function showReview(doc: ParsedDocument, notice = "") {
-    if (notice) setNotice(notice);
-    setFooter({ totals: doc.footerTotals, adjustments: doc.adjustments });
-    setLines(doc.lines.length ? doc.lines.map(toEditable) : [emptyLine()]);
-    setMeta({ supplier: supplierRef.current?.name || doc.supplier, number: doc.number, date: doc.date || localDate() });
-    setPricingEdit(null);
-    setIvaQuestion(null);
+    patch({
+      ...(notice ? { notice } : {}),
+      footer: { totals: doc.footerTotals, adjustments: doc.adjustments },
+      lines: doc.lines.length ? doc.lines.map(toEditable) : [emptyLine()],
+      meta: { supplier: supplierRef.current?.name || doc.supplier, number: doc.number, date: doc.date || localDate() },
+      pricingEdit: null,
+      ivaQuestion: null,
+      step: { kind: "review" },
+    });
     setFresh(true);
-    setStep({ kind: "review" });
   }
 
   async function onFiles(list: FileList | File[] | null | undefined, supplier?: Supplier) {
@@ -224,12 +243,7 @@ export default function UploadPage() {
     if (picked.length === 0) return;
     supplierRef.current = supplier ?? chosen;
     const chosenNow = supplierRef.current;
-    setFiles(picked);
-    setConfirmedSupplier(supplier?.name ?? "");
-    setExcelChoice(null);
-    setExcelRead(null);
-    setGuessed(false);
-    setStep({ kind: "reading", progress: 0 });
+    patch({ files: picked, confirmedSupplier: supplier?.name ?? "", excelChoice: null, excelRead: null, guessed: false, step: { kind: "reading", progress: 0 } });
     try {
       const kind = kindOf(picked[0]);
       if (kind === "excel") {
@@ -237,7 +251,7 @@ export default function UploadPage() {
         // Proveedor elegido con columnas guardadas: no hace falta la IA
         const key = fileKey(picked, "excel");
         const ask: typeof askAiExcel = (sheet) => aiExcelCache.current.getOrLoad(key, () => askAiExcel(sheet));
-        setStep({ kind: "map", excel: await readExcel(picked[0], chosenNow?.excel ? false : await allowAi(), chosenNow, ask) });
+        setStep({ kind: "map", excel: await readExcel(picked[0], chosenNow?.excel ? false : aiAvailable(), chosenNow, ask) });
         return;
       }
       if (kind === "photo" && (await tryAiDocument(picked.filter((f) => kindOf(f) === "photo"), "photo"))) return;
@@ -248,7 +262,7 @@ export default function UploadPage() {
         if (rows) {
           const plan = await planPdf(rows, chosenNow?.name);
           if (plan.kind === "local") {
-            showReview(plan.doc, plan.doc.dropped > 0 ? `${t("Filas sin código de barras descartadas (revísalas en el documento)")}: ${plan.doc.dropped}` : "");
+            showReview(plan.doc, droppedNotice(plan.doc));
             return;
           }
           if (await tryAiDocument([picked[0]], "pdf", rows)) return;
@@ -272,26 +286,22 @@ export default function UploadPage() {
     }
   }
 
-  // Archivo compartido desde otra app (Weixin → 用其他应用打开 → 对货): se lee sin más pasos
-  const shared = params.get("compartido") === "1";
+  // Se llega con algo pendiente: un archivo compartido desde otra app (Weixin → 用其他应用打开 → 对货), las fotos hechas en
+  // «Foto de albarán» o lo que se dejó sin guardar
+  const pending = ["compartido", "fotos", "seguir"].find((k) => params.get(k) === "1");
   useEffect(() => {
-    if (!shared) return;
+    if (!pending) return;
     setParams({}, { replace: true });
-    void takeSharedFile().then((file) => {
-      if (file) void onFiles([file]);
-    });
+    if (pending === "compartido") void takeSharedFile().then((file) => file && onFiles([file]));
+    else if (pending === "fotos") void onFiles(takePendingPhotos());
+    else {
+      const draft = getReviewDraft()?.state as Reading | undefined;
+      if (!draft) return;
+      setReading(draft);
+      setReviewDraft(null);
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shared]);
-
-  // Fotos hechas en «Foto de albarán» (una o varias páginas)
-  const fromPhotos = params.get("fotos") === "1";
-  useEffect(() => {
-    if (!fromPhotos) return;
-    setParams({}, { replace: true });
-    const photos = takePendingPhotos();
-    if (photos.length) void onFiles(photos);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fromPhotos]);
+  }, [pending]);
 
   // También se puede pegar un archivo copiado (ordenador o tableta)
   useEffect(() => {
@@ -310,33 +320,31 @@ export default function UploadPage() {
     setChoosing(false);
     setSettling(true);
     const before = supplierKey(meta.supplier);
-    setConfirmedSupplier(name);
-    setMeta({ ...meta, supplier: name });
-    const sup = (await listSuppliers()).find((s) => supplierKey(s.name) === supplierKey(name));
+    patch({ confirmedSupplier: name, meta: { ...meta, supplier: name } });
+    const sup = await supplierNamed(name);
     const knows = !!sup && (!!sup.doc || Object.keys(sup.excel?.mapping.columns ?? {}).length > 0);
     // Columnas recordadas de otro proveedor: su IVA no vale para este. Si los totales no lo aclaran, se pregunta
     // (si lo dice el título de la columna del precio, vale para cualquier proveedor y no se pregunta)
     const byTitle = !!excelChoice && /^header_/.test(decideIva(excelChoice.matrix, excelChoice.mapping, []).reason);
     if (excelChoice && guessed && !knows && !byTitle && before !== supplierKey(name) && check?.kind !== "final" && check?.kind !== "base") {
-      setPricingEdit(null);
-      setIvaQuestion("ask");
+      patch({ pricingEdit: null, ivaQuestion: "ask" });
     }
     if (sup && knows && before !== supplierKey(name) && files.length && kindOf(files[0]) !== "photo") void onFiles(files, sup);
     setSettling(false);
   }
 
-  const supplierKnown =
-    !!meta.supplier.trim() &&
-    (supplierKey(confirmedSupplier) === supplierKey(meta.supplier) ||
-      (!guessed && (!!suppliers?.some((s) => supplierKey(s.name) === supplierKey(meta.supplier)) || !!bestBohaoSupplier(meta.supplier, bohaoList))));
+  const key = supplierKey(meta.supplier);
+  const confirmed = supplierKey(confirmedSupplier) === key;
+  const saved = !!suppliers?.some((s) => supplierKey(s.name) === key);
+  const supplierKnown = !!meta.supplier.trim() && (confirmed || (!guessed && (saved || !!bestBohaoSupplier(meta.supplier, bohaoList))));
   const ivaPending = !!ivaQuestion && !pricingEdit;
   // Nada que mirar: proveedor ya guardado o recién contestado, ninguna línea dudosa y el total igual que el del papel.
   // Sin total no se sabe si se ha cogido la columna que es (un Excel puede traer dos precios), así que se mira. Las
   // fotos y los PDF escaneados siempre se revisan.
-  const supplierSure = supplierKnown && (supplierKey(confirmedSupplier) === supplierKey(meta.supplier) || !!suppliers?.some((s) => supplierKey(s.name) === supplierKey(meta.supplier)));
   const source = files[0] ? kindOf(files[0]) : null;
   const nothingToCheck =
-    supplierSure &&
+    supplierKnown &&
+    (confirmed || saved) &&
     !ivaPending &&
     !notice &&
     lines.every((l) => l.warnings.length === 0) &&
@@ -363,38 +371,16 @@ export default function UploadPage() {
 
   // Si se sale de la revisión sin guardar, lo leído queda en Inicio para seguir
   const savedRef = useRef(false);
-  const reviewState = { step, files, notice, footer, lines, meta, excelRead, excelChoice, confirmedSupplier, guessed, ivaQuestion, pricingEdit };
   useHoldReload("leyendo", step.kind !== "pick");
-  const latest = useRef({ reviewing: false, state: reviewState });
-  latest.current = { reviewing: step.kind === "review" || step.kind === "map", state: reviewState };
+  const latest = useRef(reading);
+  latest.current = reading;
   useEffect(
     () => () => {
-      const { reviewing, state } = latest.current;
-      if (reviewing && !savedRef.current) setReviewDraft({ supplier: state.confirmedSupplier, count: state.lines.length, state });
+      const state = latest.current;
+      if ((state.step.kind === "review" || state.step.kind === "map") && !savedRef.current) setReviewDraft({ supplier: state.confirmedSupplier, count: state.lines.length, state });
     },
     [],
   );
-  const resume = params.get("seguir") === "1";
-  useEffect(() => {
-    if (!resume) return;
-    setParams({}, { replace: true });
-    const d = getReviewDraft()?.state as typeof reviewState | undefined;
-    if (!d) return;
-    setFiles(d.files);
-    setNotice(d.notice);
-    setFooter(d.footer);
-    setLines(d.lines);
-    setMeta(d.meta);
-    setExcelRead(d.excelRead);
-    setExcelChoice(d.excelChoice);
-    setConfirmedSupplier(d.confirmedSupplier);
-    setGuessed(d.guessed);
-    setIvaQuestion(d.ivaQuestion);
-    setPricingEdit(d.pricingEdit);
-    setStep(d.step);
-    setReviewDraft(null);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [resume]);
 
   /** ¿Ya se ha subido este albarán? (mismo proveedor y número; sin número: misma fecha y los mismos productos y cantidades): dos veces sumaría el stock dos veces */
   async function alreadyUploaded(m: { supplier: string; number: string; date: string }, read: { ean: string; qty: number | null }[]): Promise<string | null> {
@@ -417,81 +403,66 @@ export default function UploadPage() {
 
   const fileMeta = () => ({ fileName: files.map((f) => f.name).join(", "), source: kindOf(files[0]) === "photo" ? ("manual" as const) : kindOf(files[0]) });
 
-  /** Excel con las columnas elegidas: se guarda directamente (y se recuerdan las columnas) */
-  async function importExcel(mapping: ExcelMapping, parsed: ParsedLine[], m: MapperMeta, matrix: string[][], fromDocument?: boolean, shared?: SharedFormat) {
+  /** Guarda el albarán y lo abre. `before`: lo que hay que recordar antes; si devuelve false, no se guarda. */
+  async function store(m: MapperMeta, read: NewLine[], iva: Pick<DeliveryDoc, "pricesWithIva" | "ivaRate" | "discountOff">, before: () => Promise<boolean | void>) {
     if (savingRef.current) return;
     savingRef.current = true;
-    setSaving(true);
     try {
-      if (!(await notRepeated(m, parsed))) return;
-      await saveMapping(matrix, mapping, m.supplier, fromDocument, shared);
-      const id = await saveDocument(
-        { ...m, ...fileMeta(), ...(mapping.pricesWithIva ? { pricesWithIva: true } : {}), ivaRate: mapping.ivaRate },
-        parsed.map(({ warnings: _w, ...l }) => (void _w, l)),
-        files[0],
-      );
+      if (!(await notRepeated(m, read)) || (await before()) === false) return;
+      const id = await saveDocument({ ...m, ...fileMeta(), ...iva }, read, files[0]);
       savedRef.current = true;
       setReviewDraft(null);
       navigate(`/albaranes/${id}`, { replace: true, state: { nuevo: true } });
     } catch (e) {
       console.error(e);
-      setNotice(`${t("No se pudo guardar. Inténtalo de nuevo.")} ${e instanceof Error ? e.message : ""}`);
+      setNotice(saveError(e));
     } finally {
       savingRef.current = false;
       setSaving(false);
     }
   }
 
+  /** Excel con las columnas elegidas: se guarda directamente (y se recuerdan las columnas) */
+  function importExcel(mapping: ExcelMapping, parsed: ParsedLine[], m: MapperMeta, matrix: string[][], fromDocument?: boolean, shared?: SharedFormat) {
+    if (!savingRef.current) setSaving(true);
+    const iva = { ...(mapping.pricesWithIva ? { pricesWithIva: true } : {}), ivaRate: mapping.ivaRate };
+    return store(m, parsed.map(({ warnings: _w, ...l }) => (void _w, l)), iva, () => saveMapping(matrix, mapping, m.supplier, fromDocument, shared));
+  }
+
   async function save() {
-    const clean = lines.map(fromEditable).filter((l) => l.description || l.ean || l.ref);
-    if (clean.length === 0 || files.length === 0) return;
-    if (asking) return;
-    if (savingRef.current) return;
-    savingRef.current = true;
-    try {
-      if (!(await notRepeated(meta, clean))) return;
-      if (check?.kind === "mismatch" && !(await ask({ text: t("Las cuentas no cuadran con el papel"), detail: t("Mira si falta algún producto o hay algún precio mal."), yes: t("Guardar igualmente"), no: t("Volver a mirarlo"), preferNo: true }))) return;
+    if (cleanLines.length === 0 || files.length === 0 || asking) return;
+    await store(meta, cleanLines, { pricesWithIva: !!pricing.pricesWithIva, ivaRate: pricing.ivaRate ?? 21, discountOff: false }, async () => {
+      if (check?.kind === "mismatch" && !(await ask({ text: t("Las cuentas no cuadran con el papel"), detail: t("Mira si falta algún producto o hay algún precio mal."), yes: t("Guardar igualmente"), no: t("Volver a mirarlo"), preferNo: true }))) return false;
       setSaving(true);
       if (excelChoice) {
         // Las filas que se han quitado a mano se recuerdan: la próxima vez de este proveedor se quitan solas
-        const kept = new Set(clean.map((l) => lineKey(l)));
-        const removed = excelChoice.original.map((l) => lineKey(l)).filter((k) => !kept.has(k));
+        const kept = new Set(cleanLines.map(lineKey));
+        const removed = excelChoice.original.map(lineKey).filter((k) => !kept.has(k));
         const excluded = [...new Set([...(excelChoice.mapping.excluded ?? []), ...removed])];
         // Si se ha cambiado el IVA aquí, también se recuerda para la próxima vez
         const iva = pricingEdit ? { pricesWithIva: !!pricingEdit.pricesWithIva, ivaRate: pricingEdit.ivaRate ?? 21, ivaMode: pricingEdit.pricesWithIva ? ("no" as const) : ("si" as const) } : {};
         await saveMapping(excelChoice.matrix, { ...excelChoice.mapping, excluded, ...iva }, meta.supplier, excelChoice.fromDocument, excelChoice.shared);
       }
       // Queda en «Mis proveedores»: la próxima vez ya no se pregunta
-      if (supplierKey(meta.supplier) && !(await listSuppliers()).some((s) => supplierKey(s.name) === supplierKey(meta.supplier))) await createSupplier(meta.supplier);
-      const id = await saveDocument({ ...meta, ...fileMeta(), pricesWithIva: !!pricing.pricesWithIva, ivaRate: pricing.ivaRate ?? 21, discountOff: false }, clean, files[0]);
-      savedRef.current = true;
-      setReviewDraft(null);
-      navigate(`/albaranes/${id}`, { replace: true, state: { nuevo: true } });
-    } catch (e) {
-      console.error(e);
-      setNotice(`${t("No se pudo guardar. Inténtalo de nuevo.")} ${e instanceof Error ? e.message : ""}`);
-    } finally {
-      savingRef.current = false;
-      setSaving(false);
-    }
+      if (key && !(await supplierNamed(meta.supplier))) await createSupplier(meta.supplier);
+    });
   }
 
   if (step.kind === "reading") {
     return (
       <div className="space-y-4">
-        <div className="card flex flex-col items-center gap-4 py-12 text-center">
-        <span className="h-10 w-10 animate-spin rounded-full border-4 border-blue-100 border-t-[var(--brand)]" />
-        <p className="text-lg font-semibold text-slate-700">{t("Leyendo el albarán…")}</p>
-        {step.ai && <p className="-mt-2 text-sm text-slate-600">{t("Suele tardar entre 10 y 40 segundos")}</p>}
-        {step.progress > 0 && (
-          <div className="w-full max-w-xs">
-            <div className="h-2 overflow-hidden rounded-full bg-slate-100">
-              <div className="h-full rounded-full bg-[var(--brand)] transition-all" style={{ width: `${Math.round(step.progress * 100)}%` }} />
+        <Working>
+          <p className="text-lg font-semibold text-slate-700">{t("Leyendo el albarán…")}</p>
+          {step.ai && <p className="-mt-2 text-sm text-slate-600">{t("Suele tardar entre 10 y 40 segundos")}</p>}
+          {step.progress > 0 && (
+            <div className="w-full max-w-xs">
+              <div className="h-2 overflow-hidden rounded-full bg-slate-100">
+                <div className="h-full rounded-full bg-[var(--brand)] transition-all" style={{ width: `${Math.round(step.progress * 100)}%` }} />
+              </div>
+              <p className="mt-1 text-sm text-slate-600">{Math.round(step.progress * 100)}%</p>
             </div>
-            <p className="mt-1 text-sm text-slate-600">{Math.round(step.progress * 100)}%</p>
-          </div>
-        )}
-        </div>
+          )}
+        </Working>
       </div>
     );
   }
@@ -524,17 +495,19 @@ export default function UploadPage() {
           shared={excel.shared}
           onImport={(mp, parsed, m) => void importExcel(mp, parsed, m, matrixOf(mp), excel.fromDocument, excel.shared)}
           onReview={(mp, parsed, m, question) => {
-            setExcelChoice({ mapping: mp, matrix: matrixOf(mp), original: parsed, fromDocument: excel.fromDocument, shared: excel.shared });
-            setFooter({ totals: excel.footerTotals, adjustments: 0 });
-            setLines(parsed.length ? parsed.map(toEditable) : [emptyLine()]);
-            setMeta(m);
-            setPricingEdit(null);
-            setIvaQuestion(question ?? null);
             setFresh(!step.manual);
-            setGuessed(!excel.fromDocument && !namedIn(m.supplier, matrixOf(mp), files[0]?.name ?? ""));
-            setExcelRead(excel);
-            if (excel.absurd) setNotice(`${excel.absurd} ${t("línea(s) con cantidades o precios raros.")}`);
-            setStep({ kind: "review" });
+            patch({
+              excelChoice: { mapping: mp, matrix: matrixOf(mp), original: parsed, fromDocument: excel.fromDocument, shared: excel.shared },
+              footer: { totals: excel.footerTotals, adjustments: 0 },
+              lines: parsed.length ? parsed.map(toEditable) : [emptyLine()],
+              meta: m,
+              pricingEdit: null,
+              ivaQuestion: question ?? null,
+              guessed: !excel.fromDocument && !namedIn(m.supplier, matrixOf(mp), files[0]?.name ?? ""),
+              excelRead: excel,
+              ...(excel.absurd ? { notice: `${excel.absurd} ${t("línea(s) con cantidades o precios raros.")}` } : {}),
+              step: { kind: "review" },
+            });
           }}
         />
       </>
@@ -590,7 +563,6 @@ export default function UploadPage() {
     );
   }
 
-  const cleanLines = lines.map(fromEditable).filter((l) => l.description || l.ean || l.ref);
   const cancel = async () => {
     if (!(await ask({ text: t("¿No guardar este albarán?"), detail: t("Se borrará lo que se ha leído."), yes: t("No guardarlo"), no: t("Seguir con él"), danger: true }))) return;
     setReviewDraft(null);
@@ -601,10 +573,9 @@ export default function UploadPage() {
   // Recién leído y todavía decidiendo si hace falta revisarlo, o guardándose solo
   if ((fresh && (settling || !suppliers || !asking)) || (saving && nothingToCheck))
     return (
-      <div className="card flex flex-col items-center gap-4 py-12 text-center">
-        <span className="h-10 w-10 animate-spin rounded-full border-4 border-blue-100 border-t-[var(--brand)]" />
+      <Working>
         <p className="text-lg font-semibold">{t("Guardando el albarán…")}</p>
-      </div>
+      </Working>
     );
 
   // Una pregunta cada vez, sola en la pantalla. Al contestar la última, o se guarda solo o se pasa a revisar lo dudoso
@@ -620,7 +591,7 @@ export default function UploadPage() {
             <h1 className="px-1 text-3xl font-extrabold leading-tight text-slate-900">{proposal ? `${t("¿Es de")} ${proposal}?` : t("¿De qué proveedor es?")}</h1>
             {proposal ? (
               <>
-                <button type="button" className={`btn-primary ${answer}`} onClick={() => setConfirmedSupplier(meta.supplier)}>
+                <button type="button" className={`btn-primary ${answer}`} onClick={() => patch({ confirmedSupplier: meta.supplier })}>
                   {t("Sí")}
                 </button>
                 <button type="button" className={`btn-secondary ${answer}`} onClick={() => setChoosing(true)}>
@@ -700,17 +671,17 @@ export default function UploadPage() {
       )}
 
       {/* Sin total con el que comparar, se enseñan todos: lo que hay que mirar son las cantidades y los precios */}
-      <LinesEditor lines={lines} onChange={setLines} pricing={pricing} summary={!!check} />
+      <LinesEditor lines={lines} onChange={(lines) => patch({ lines })} pricing={pricing} summary={!!check} />
 
       <MoreOptions title="Cambiar número, fecha o IVA">
         <div className="grid grid-cols-2 gap-2">
           <div>
             <label className="label" htmlFor="doc-numero">{t("Número")}</label>
-            <input id="doc-numero" className="input" value={meta.number} onChange={(e) => setMeta({ ...meta, number: e.target.value })} />
+            <input id="doc-numero" className="input" value={meta.number} onChange={(e) => patch({ meta: { ...meta, number: e.target.value } })} />
           </div>
           <div>
             <label className="label" htmlFor="doc-fecha">{t("Fecha")}</label>
-            <input id="doc-fecha" className="input px-2" type="date" value={meta.date} onChange={(e) => setMeta({ ...meta, date: e.target.value })} />
+            <input id="doc-fecha" className="input px-2" type="date" value={meta.date} onChange={(e) => patch({ meta: { ...meta, date: e.target.value } })} />
           </div>
         </div>
         <PricingControls value={pricing} onChange={setPricingEdit} />
@@ -738,6 +709,13 @@ export default function UploadPage() {
     </div>
   );
 }
+
+const Working = ({ children }: { children: ReactNode }) => (
+  <div className="card flex flex-col items-center gap-4 py-12 text-center">
+    <span className="h-10 w-10 animate-spin rounded-full border-4 border-blue-100 border-t-[var(--brand)]" />
+    {children}
+  </div>
+);
 
 function TotalsNotice({ check, onColumns }: { check: Extract<TotalsCheck, { kind: "mismatch" }>; onColumns?: () => void }) {
   return (

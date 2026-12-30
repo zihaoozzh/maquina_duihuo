@@ -1,5 +1,5 @@
 /** Administración de cuentas: límite de dispositivos y quitar dispositivos (solo admins). */
-import { getClient, isReady } from "./cloud";
+import { readyClient, rpc } from "./rpc";
 
 export interface AdminDevice {
   id: string;
@@ -16,12 +16,6 @@ export interface AdminAccount {
   devices: AdminDevice[];
   /** Extra «IA para fotos» (null si la base de datos todavía no lo tiene) */
   photoAi: { enabled: boolean; limit: number; used: number } | null;
-}
-
-function client() {
-  const sb = getClient();
-  if (!sb || !isReady()) throw new Error("Necesita la base de datos compartida (sesión iniciada).");
-  return sb;
 }
 
 interface Row {
@@ -61,7 +55,7 @@ export function withPhotoAi(accounts: AdminAccount[], rows: IaRow[]): AdminAccou
 export const usedSlots = (a: AdminAccount) => a.devices.filter((d) => d.kind === "app").length;
 
 export async function listAccounts(): Promise<AdminAccount[]> {
-  const sb = client();
+  const sb = readyClient();
   const [{ data, error }, ia] = await Promise.all([sb.rpc("admin_cuentas"), sb.rpc("admin_ia_cuentas")]);
   if (error) throw new Error(error.message);
   const accounts = toAccounts((data ?? []) as Row[]);
@@ -69,18 +63,9 @@ export async function listAccounts(): Promise<AdminAccount[]> {
   return ia.error ? accounts : withPhotoAi(accounts, (ia.data ?? []) as IaRow[]);
 }
 
+const between = (n: number, max: number) => Math.max(0, Math.min(max, Math.round(n)));
+
 /** Activar / desactivar «IA para fotos» y su límite de lecturas al mes */
-export async function setPhotoAi(userId: string, enabled: boolean, limit: number): Promise<void> {
-  const { error } = await client().rpc("admin_ia_fotos", { p_user: userId, p_activado: enabled, p_limite: Math.max(0, Math.min(100000, Math.round(limit))) });
-  if (error) throw new Error(error.message);
-}
-
-export async function setDeviceLimit(userId: string, limit: number): Promise<void> {
-  const { error } = await client().rpc("admin_limite", { p_user: userId, p_max: Math.max(0, Math.min(100, Math.round(limit))) });
-  if (error) throw new Error(error.message);
-}
-
-export async function removeDevice(id: string): Promise<void> {
-  const { error } = await client().rpc("admin_quitar_dispositivo", { p_id: id });
-  if (error) throw new Error(error.message);
-}
+export const setPhotoAi = (userId: string, enabled: boolean, limit: number) => rpc("admin_ia_fotos", { p_user: userId, p_activado: enabled, p_limite: between(limit, 100000) });
+export const setDeviceLimit = (userId: string, limit: number) => rpc("admin_limite", { p_user: userId, p_max: between(limit, 100) });
+export const removeDevice = (id: string) => rpc("admin_quitar_dispositivo", { p_id: id });

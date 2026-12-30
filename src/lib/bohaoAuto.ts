@@ -7,17 +7,12 @@
 import { countsPending, db, type DeliveryDoc, type DocLine } from "./db";
 import { enqueue, latestJob, pvpYaEnviados, type BohaoOptions } from "./bohao";
 import { altaSiProcede, enviarPreciosAlSubir, esAlbaranNuevo, resolverProveedor } from "./bohaoAlta";
+import { readLocalJson, writeLocal } from "./storage";
 import { isReturn } from "./returns";
 import { pricingOf, rateOf, unitPrice } from "./pricing";
 
 const SENT_KEY = "bohao-final-enviados";
-const sent = (): Record<string, number> => {
-  try {
-    return JSON.parse(localStorage.getItem(SENT_KEY) ?? "{}") as Record<string, number>;
-  } catch {
-    return {};
-  }
-};
+const sent = () => readLocalJson<Record<string, number>>(SENT_KEY, {});
 
 /**
  * Albaranes terminados cuyo envío aún no ha podido salir (lo contado no había subido, sin internet…). Se apuntan en
@@ -89,7 +84,7 @@ async function sincronizar(doc: DeliveryDoc, lines: DocLine[], proveedor: number
     };
     await enqueue(doc.id, options);
     done[doc.id] = firma;
-    localStorage.setItem(SENT_KEY, JSON.stringify(done));
+    writeLocal(SENT_KEY, JSON.stringify(done));
     await apuntar(doc.id, false);
   } catch (e) {
     console.warn("Bohao: envío automático pendiente", e);
@@ -100,7 +95,7 @@ async function sincronizar(doc: DeliveryDoc, lines: DocLine[], proveedor: number
 export async function reintentarEnvio(doc: DeliveryDoc, lines: DocLine[], proveedor?: number): Promise<void> {
   const done = sent();
   delete done[doc.id];
-  localStorage.setItem(SENT_KEY, JSON.stringify(done));
+  writeLocal(SENT_KEY, JSON.stringify(done));
   await sincronizarConBohao(doc, lines, proveedor, true);
 }
 

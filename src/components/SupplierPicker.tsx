@@ -2,12 +2,12 @@
  * Elegir el proveedor de un albarán en UNA sola lista: los de la tienda y los de Bohao juntos, con buscador.
  * Al tocar uno de Bohao se añade a «Mis proveedores» ya enlazado, así no hay que elegir proveedor dos veces.
  */
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
-import { loadBohaoSuppliers, type BohaoSupplier } from "../lib/bohao";
+import { useBohaoSuppliers, type BohaoSupplier } from "../lib/bohao";
 import { supplierKey } from "../lib/excelMapping";
 import { normalizeText } from "../lib/parse";
-import { createSupplier, listSuppliers, setBohaoLink } from "../lib/suppliers";
+import { createSupplier, linkSupplier, listSuppliers, supplierNamed } from "../lib/suppliers";
 import { t } from "../lib/i18n";
 import { useBackToClose } from "../lib/backToClose";
 import Icon from "./Icon";
@@ -22,12 +22,9 @@ interface Props {
 export default function SupplierPicker({ onPick, onClose, onlyBohao }: Props) {
   useBackToClose(onClose);
   const mine = useLiveQuery(listSuppliers, []);
-  const [bohao, setBohao] = useState<BohaoSupplier[]>([]);
+  const bohao = useBohaoSuppliers();
   const [q, setQ] = useState("");
   const [error, setError] = useState("");
-  useEffect(() => {
-    void loadBohaoSuppliers().then(setBohao).catch(() => {});
-  }, []);
 
   // Primero los de la tienda (los últimos usados arriba) y después los de Bohao que aún no están
   const options = useMemo(() => {
@@ -47,10 +44,8 @@ export default function SupplierPicker({ onPick, onClose, onlyBohao }: Props) {
   async function pick(name: string, p?: BohaoSupplier) {
     setError("");
     try {
-      const find = async () => (await listSuppliers()).find((s) => supplierKey(s.name) === supplierKey(name));
-      if (!(await find())) await createSupplier(name);
-      const s = p && (await find());
-      if (p && s) await setBohaoLink(s, { id: p.id, name });
+      if (p) await linkSupplier(name, { id: p.id, name });
+      else if (!(await supplierNamed(name))) await createSupplier(name);
       onPick(name.trim());
     } catch (e) {
       console.error(e);

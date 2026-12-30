@@ -124,28 +124,20 @@ export default function PhotoPage() {
         </p>
       )}
 
-      <input
-        ref={cameraRef}
-        type="file"
-        className="hidden"
-        accept="image/*"
-        capture="environment"
-        onChange={(e) => {
-          add(e.target.files);
-          e.target.value = "";
-        }}
-      />
-      <input
-        ref={galleryRef}
-        type="file"
-        className="hidden"
-        accept="image/*"
-        multiple
-        onChange={(e) => {
-          add(e.target.files);
-          e.target.value = "";
-        }}
-      />
+      {[cameraRef, galleryRef].map((ref) => (
+        <input
+          key={ref === cameraRef ? "camara" : "galeria"}
+          ref={ref}
+          type="file"
+          className="hidden"
+          accept="image/*"
+          {...(ref === cameraRef ? { capture: "environment" as const } : { multiple: true })}
+          onChange={(e) => {
+            add(e.target.files);
+            e.target.value = "";
+          }}
+        />
+      ))}
     </div>
   );
 }

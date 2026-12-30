@@ -1,21 +1,12 @@
 /** Solo deja ver la pantalla a las cuentas de administración. */
-import { useEffect, useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { useCloud } from "../lib/cloud";
-import { isAdmin } from "../lib/sharedFormats";
+import { useAdmin } from "../lib/sharedFormats";
 import { t } from "../lib/i18n";
 import Icon from "./Icon";
 
 export default function AdminOnly({ children }: { children: ReactNode }) {
-  const { session } = useCloud();
-  const [admin, setAdmin] = useState<boolean | null>(null);
-  useEffect(() => {
-    let alive = true;
-    void isAdmin().then((a) => alive && setAdmin(a));
-    return () => {
-      alive = false;
-    };
-  }, [session?.user.id]);
+  const admin = useAdmin();
   if (admin === null) return <div className="card text-slate-600">…</div>;
   if (!admin)
     return (
