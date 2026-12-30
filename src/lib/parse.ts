@@ -12,7 +12,7 @@
  *     cuadran (o no hay cabecera) se deducen los números por esa relación.
  */
 import { parseDiscount, parseNumber, round } from "./num";
-import { cleanBarcode, looksLikeBarcode } from "./ean";
+import { cleanBarcode, isFillerCode, looksLikeBarcode } from "./ean";
 
 export interface Cell {
   text: string;
@@ -97,7 +97,8 @@ export const LINE_HEADER_MATCHERS: Record<LineField, Matcher[]> = {
   // «precio sin dto.» es el precio de tarifa (antes del descuento): sí es el precio
   price: [(h) => (/[+]|(^|[^a-z])(dto|dt|iva|final|neto)([^a-z]|$)/.test(h.replace(/sin (dto\.?|descuento)/, "")) ? 0 : kw(["precio", "€/ud", "eur/ud", "p.unit", "p. unit", "p.unidad", "p. unidad", "pr.unit", "p/u", "unitario", "price", "单价", "价格"], 3)(h)), (h) => (h === "tarifa" ? 2 : 0), (h) => (h === "pu" || h === "p.u." || h === "p.u" ? 3 : 0)],
   discount: [(h) => (/[+]/.test(h) ? 0 : kw(["dtos", "dto", "dto.", "desc.", "descuento", "% desc", "desc.%", "desc %", "%dto", "折扣"], 3)(h))],
-  total: [(h) => (/[+]/.test(h) ? 0 : kw(["importe", "imp", "total", "neto", "subtotal", "amount", "金额", "合计"], 3)(h)), kw(["tot_linea", "tot linea", "total linea", "importe linea"], 5)],
+  // «Imp.IVA» es el impuesto o el precio con él, no el importe de la línea: solo si no hay otra columna
+  total: [(h) => (/[+]/.test(h) ? 0 : /^imp(orte|\.)? ?iva$/.test(h) ? 1 : kw(["importe", "imp", "total", "neto", "subtotal", "amount", "金额", "合计"], 3)(h)), kw(["tot_linea", "tot linea", "total linea", "importe linea"], 5)],
   // Precio ya con descuento (y a veces impuestos): "Precio+DTO", "Precio IVA+DT", "Pre.F"…
   net: [kw(["precio+dto", "precio + dto", "precio dto", "precio iva+dt", "iva+dt", "pre.f", "precio final", "precio neto", "civa", "c.iva", "precio con iva", "precio c/iva", "precio iva incl"], 4), (h) => (h === "neto" ? 2 : 0)],
   // IVA y recargo de equivalencia de cada línea («IVA», «IVA R», «% IVA», «Rec.»)
@@ -160,6 +161,47 @@ export function findHeader<F extends string>(
     if (!best || score > best.score) best = { score, match: { rowIndex: r, columns } };
   }
   return best?.match ?? null;
+}
+
+/** Palabras de un título partido en varios renglones («precio» / «sin» / «dto.») */
+const TITLE_WORD_RE = /^(%|precios?|sin|con|de|dtos?\.?\d?|descuento|iva|importe|neto|bruto|total|unitario|unidad|uds?\.?|cant\.?|cantidad|base)$/;
+const isTitleRow = (row: Row) => row.length > 0 && row.every((c) => normalizeText(c.text).split(" ").every((w) => TITLE_WORD_RE.test(w)));
+
+/**
+ * Cabecera con los títulos partidos en varios renglones: «precio sin dto.», «precio sin iva» y «precio con iva» son tres
+ * columnas, pero en el renglón de «Producto / EAN / Cant…» solo se lee «sin», «sin», «con». Junta cada título con lo que
+ * tiene encima y debajo. null si la cabecera ya tiene su precio o no hay renglones que juntar.
+ */
+function stackedHeader(rows: Row[], h: HeaderMatch<LineField>): Partial<Record<LineField | `x${number}`, Cell>> | null {
+  if (h.columns.price) return null;
+  let from = h.rowIndex;
+  let to = h.rowIndex;
+  while (from > 0 && h.rowIndex - from < 3 && isTitleRow(rows[from - 1])) from--;
+  while (to < rows.length - 1 && to - h.rowIndex < 3 && isTitleRow(rows[to + 1])) to++;
+  if (from === to) return null;
+  const titles: Cell[] = [];
+  for (const row of rows.slice(from, to + 1))
+    for (const cell of row)
+      for (const c of isTitleRow([cell]) ? splitTokens([cell]) : [cell]) {
+        const over = titles.find((x) => overlap(x.x0, x.x1, c.x0, c.x1) > Math.min(x.x1 - x.x0, c.x1 - c.x0) / 2);
+        if (over) Object.assign(over, { text: `${over.text} ${c.text}`, x0: Math.min(over.x0, c.x0), x1: Math.max(over.x1, c.x1) });
+        else titles.push({ ...c });
+      }
+  const found = findHeader<LineField>([titles], LINE_HEADER_MATCHERS, { minFields: 4, required: ["price"] });
+  if (!found?.columns.price || !found.columns.qty || !found.columns.total) return null;
+  // El precio con IVA no hace falta: ya está el de lista, con su descuento
+  const { net: _net, ...columns } = found.columns;
+  void _net;
+  if (!columns.ref && columns.description) {
+    const ref = titles.find((c) => /^(producto|articulo)$/.test(normalizeText(c.text)));
+    if (ref && ref !== columns.description) columns.ref = ref;
+  }
+  const known = new Set<Cell>(Object.values(columns));
+  const out: Partial<Record<LineField | `x${number}`, Cell>> = { ...columns };
+  titles.forEach((c, i) => {
+    if (!known.has(c)) out[`x${i}`] = c;
+  });
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -277,8 +319,12 @@ const PAGE_RE = /^(page|p[aá]gina|p[aá]g\.?)\s*:?\s*\d+\s*(\/|de|of)\s*\d+\s*$
 
 const STOP_WORDS = /^(suma|total|sub ?total|base imponible|iva|i\.v\.a|recargo|portes|importe total|total albaran|total factura|forma de pago|vencimiento|observaciones|合计|总计)/;
 
+/** Letra pequeña del pie de cada página: lleva números («tomo 28, folio 9») pero nunca es un producto */
+const LEGAL_RE = /registro mercantil|proteccion de datos|^(estimad[oa]s? client|metodo de pago|fecha vencimiento)|\bley \d+\/\d{4}/;
+
 function isFooterRow(text: string): boolean {
-  return STOP_WORDS.test(normalizeText(text));
+  const n = normalizeText(text);
+  return STOP_WORDS.test(n) || (LEGAL_RE.test(n) && !text.split(/\s+/).some(looksLikeBarcode));
 }
 
 /**
@@ -301,6 +347,19 @@ export function isBankRow(text: string): boolean {
 
 export function rowText(row: Row): string {
   return row.map((c) => c.text).join(" ").trim();
+}
+
+/** «AB12M8412345678905»: la referencia no cabe en su columna y pisa el código de barras. Se separan. */
+function splitGluedCode(row: Row, ref?: Cell, ean?: Cell): Row {
+  if (!ref || !ean) return row;
+  return row.flatMap((c) => {
+    const m = overlap(c.x0, c.x1, ref.x0, ref.x1) && overlap(c.x0, c.x1, ean.x0, ean.x1) ? /^(\S*[a-z]\S*?)(\d{13})$/i.exec(c.text) : null;
+    if (!m || !looksLikeBarcode(m[2])) return c;
+    return [
+      { text: m[1], x0: c.x0, x1: ref.x1 },
+      { text: m[2], x0: ean.x0, x1: c.x1 },
+    ];
+  });
 }
 
 /** Divide una celda en palabras manteniendo una posición aproximada para cada una. */
@@ -340,9 +399,13 @@ function findSplitBarcode(tokens: Cell[]): { code: string; used: string[] } | nu
   return null;
 }
 
-function finishLine(fields: Partial<Record<LineField, string>>, fallbackTokens: Cell[]): ParsedLine | null {
+export const AMOUNT_MISMATCH = "Cantidad × precio no coincide con el importe";
+
+/** `listPrice`: la cabecera dice que el precio es el de antes del descuento; si no cuadra, falta contar otro descuento */
+function finishLine(fields: Partial<Record<LineField, string>>, fallbackTokens: Cell[], listPrice = false): ParsedLine | null {
   const warnings: string[] = [];
   let ean = cleanBarcode(fields.ean ?? "");
+  if (isFillerCode(ean)) ean = "";
   let ref = (fields.ref ?? "").trim();
   const rawDescription = (fields.description ?? "").trim();
   // Sin caracteres chinos; si el nombre es solo chino, se conserva para no dejarlo vacío
@@ -376,10 +439,12 @@ function finishLine(fields: Partial<Record<LineField, string>>, fallbackTokens: 
     }
   }
 
-  let qty = parseNumber(fields.qty);
-  let price = parseNumber(fields.price);
+  // Un código de barras que cae en la columna del importe no es un importe
+  const amount = (v?: string) => (v && v.length >= 12 && looksLikeBarcode(v) ? null : parseNumber(v));
+  let qty = amount(fields.qty);
+  let price = amount(fields.price);
   let discount = parseDiscount(fields.discount);
-  let total = parseNumber(fields.total);
+  let total = amount(fields.total);
   // Si el documento no trae columna de importe pero sí "Precio+DTO", el importe es cantidad × ese precio
   const net = parseNumber(fields.net);
   const totalFromNet = total == null && net != null && qty != null;
@@ -387,6 +452,10 @@ function finishLine(fields: Partial<Record<LineField, string>>, fallbackTokens: 
 
   const consistent = (q: number | null, p: number | null, d: number | null, t: number | null) =>
     q != null && p != null && t != null && close(q * p * (1 - (d ?? 0) / 100), t);
+
+  // «-15%» es un descuento del 15 %, si así cuadra
+  if (discount != null && discount < 0 && consistent(qty, price, -discount, total)) discount = -discount;
+  if (listPrice && qty && price && total != null && total >= 0 && total < qty * price && !consistent(qty, price, discount, total)) discount = round((1 - total / (qty * price)) * 100, 2);
 
   const netMatchesTotal = net != null && qty != null && total != null && close(qty * net, total);
   // «Precio» y «CIVA» (precio con IVA y descuentos) con el importe en base: cantidad × CIVA = importe × (1 + IVA)
@@ -412,7 +481,7 @@ function finishLine(fields: Partial<Record<LineField, string>>, fallbackTokens: 
       qty ??= g.qty;
       price ??= g.price;
       total ??= g.total;
-      if (qty != null && price != null && total != null) warnings.push("Cantidad × precio no coincide con el importe");
+      if (qty != null && price != null && total != null) warnings.push(AMOUNT_MISMATCH);
     }
   }
 
@@ -506,18 +575,26 @@ function parseRowsRaw(rows: Row[], forced?: ForcedColumns): { lines: ParsedLine[
     return cols;
   };
   let columnsWithSinks: Partial<Record<LineField | `x${number}`, Cell>> = { ...(header?.columns ?? {}) };
+  let stacked = false;
+  const setHeader = (h: HeaderMatch<LineField>) => {
+    const joined = stackedHeader(rows, h);
+    stacked = !!joined;
+    columnsWithSinks = joined ?? withSinks(h);
+  };
   if (forced) {
     for (const [k, c] of Object.entries(forced)) if (/^x\d+$/.test(k)) columnsWithSinks[k as `x${number}`] = c;
   } else if (header) {
-    columnsWithSinks = withSinks(header);
+    setHeader(header);
   }
   let last: ParsedLine | null = null;
+  /** Línea con la referencia pegada al código de barras: lo que no cabía sigue en el renglón de abajo */
+  let glued: ParsedLine | null = null;
   let inFooter = false;
 
   for (let r = start; r < rows.length; r++) {
-    const row = rows[r];
+    const row = splitGluedCode(rows[r], columnsWithSinks.ref, columnsWithSinks.ean);
     const text = rowText(row);
-    if (!text) continue;
+    if (!text || (stacked && isTitleRow(row))) continue;
     if (isBankRow(text)) {
       last = null;
       continue;
@@ -537,7 +614,7 @@ function parseRowsRaw(rows: Row[], forced?: ForcedColumns): { lines: ParsedLine[
       if (!forced) {
         const h: HeaderMatch<LineField> = { rowIndex: r, columns: again.columns };
         fixArticulo(h);
-        columnsWithSinks = withSinks(h);
+        setHeader(h);
       }
       last = null;
       inFooter = false;
@@ -575,10 +652,18 @@ function parseRowsRaw(rows: Row[], forced?: ForcedColumns): { lines: ParsedLine[
       continue;
     }
 
+    if (last && last === glued && /^[a-z0-9-]{1,6}$/i.test(fields.ref ?? "") && !fields.ean && !fields.qty && !fields.price && !fields.total) {
+      last.ref += fields.ref;
+      last.description = `${last.description} ${stripCjk(fields.description ?? "")}`.trim();
+      glued = null;
+      continue;
+    }
+
     // Con plantilla, solo es una línea si hay cantidad e importe/precio en sus zonas (nada de títulos ni cabeceras del documento)
     const looksLikeLine = !forced || (parseNumber(fields.qty ?? "") != null && (parseNumber(fields.price ?? "") != null || parseNumber(fields.total ?? "") != null));
-    const line = hasNumber && looksLikeLine ? finishLine(fields, tokens) : null;
+    const line = hasNumber && looksLikeLine ? finishLine(fields, tokens, stacked) : null;
     if (line) {
+      if (row.length > rows[r].length) glued = line;
       lines.push(line);
       last = line;
     } else if (last && !hasNumber && (fields.description || fields.ref) && text.length < 80 && /[a-záéíóúñ]{3,}/i.test(text) && !/albar[aá]n|factura|pedido|fecha|p[aá]gina|\d+\s+de\s+\d+/i.test(text)) {
@@ -628,13 +713,23 @@ export function findDate(text: string): string {
   return `${y}-${String(mm).padStart(2, "0")}-${String(dd).padStart(2, "0")}`;
 }
 
+const MONTH_NAMES = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+
+/** «28 de diciembre de 2026» → 2026-12-28 */
+export function findWrittenDate(text: string): string {
+  const m = new RegExp(`(?<!\\d)(\\d{1,2}) (?:de )?(${MONTH_NAMES.join("|")}|setiembre),? (?:del? )?(\\d{4})(?!\\d)`).exec(normalizeText(text));
+  if (!m || Number(m[1]) < 1 || Number(m[1]) > 31) return "";
+  const month = m[2] === "setiembre" ? 9 : MONTH_NAMES.indexOf(m[2]) + 1;
+  return `${m[3]}-${String(month).padStart(2, "0")}-${m[1].padStart(2, "0")}`;
+}
+
 export function findDocNumber(text: string): string {
-  const re = /(albar[aá]n|factura|n[ºo°]\s*(de)?\s*(albar[aá]n|factura|documento|doc\.?)|documento|pedido)\s*(n[ºo°.]*|num\.?|número|numero)?\s*[:#]?\s*([A-Z0-9][A-Z0-9/-]{2,})/gi;
+  const re = /(albar[aá]n|factura(?:\s+proforma)?|proforma|n[ºo°]\s*(de)?\s*(albar[aá]n|factura|documento|doc\.?)|documento|pedido)\s*(n[ºo°.]*|num\.?|número|numero)?\s*[:#]?\s*([A-Z0-9][A-Z0-9/-]{2,})/gi;
   for (const m of text.matchAll(re)) if (/\d/.test(m[5])) return m[5];
   return "";
 }
 
-const CUSTOMER_LABEL_RE = /^(direccion de facturacion|direccion de entrega|lugar de entrega|cliente|cliente id\s*:?\s*\w+|nombre( de(l)?)? cliente|datos del cliente|facturar a|enviar a|destinatario)\s*:?$/;
+const CUSTOMER_LABEL_RE = /^(direccion de facturacion|direccion de entrega|lugar de entrega|cliente|cliente id\s*:?\s*\w+|nombre( de(l)?)? cliente|datos (del )?cliente|direccion envio factura|facturar a|enviar a|destinatario)\s*:?$/;
 // «S.L.», «SL» y también «S,L» (hay facturas que escriben la coma en vez del punto)
 const COMPANY_RE = /\b(S[.,]?\s?L[.,]?\s?U?|S\.?\s?A\.?\s?U?|S[.,]?\s?L[.,]?\s?L|S\.?\s?C\.?|C\.?\s?B\.?)\.?(?=\s|,|$)/i;
 const DOC_TITLE_RE = /^(factura|albaran|albarán|pedido|presupuesto|duplicado|original|hoja)\b/i;
@@ -665,13 +760,31 @@ export function findSupplier(rows: Row[]): string {
   // Bloque del cliente («DIRECCIÓN DE FACTURACIÓN», «LUGAR DE ENTREGA», «Cliente»…): lo que va debajo
   // del título, en la misma columna, es la tienda que compra, no el proveedor.
   const customer = new Set<Cell>();
+  let onlyCustomer = false;
   rows.slice(0, 25).forEach((row, r) => {
     for (const label of row.filter((c) => CUSTOMER_LABEL_RE.test(normalizeText(c.text))))
     {
-      for (const next of rows.slice(r + 1, r + 6)) for (const c of next) if (Math.abs(c.x0 - label.x0) < 0.5) customer.add(c);
+      for (const next of rows.slice(r + 1, r + 6)) for (const c of next) {
+        if (Math.abs(c.x0 - label.x0) < 0.5) customer.add(c);
+        // En un PDF el nombre puede no empezar justo donde el título
+        else if (COMPANY_RE.test(c.text) && overlap(c.x0, c.x1, label.x0, label.x1) > 0) {
+          customer.add(c);
+          onlyCustomer = true;
+        }
+      }
       // «Nombre de Cliente: | NING JIE ZHOU S.L» (el nombre a la derecha)
       const right = row.filter((c) => c.x0 >= label.x1).sort((a, b) => a.x0 - b.x0)[0];
       if (right) customer.add(right);
+    }
+  });
+  // El nombre sin título, con «Nº Cliente» debajo en la misma columna: también es el bloque del cliente
+  rows.slice(0, 25).forEach((row, r) => {
+    for (const c of row) {
+      if (customer.has(c) || !COMPANY_RE.test(c.text) || c.text.length > 80) continue;
+      const below = rows.slice(r + 1, r + 5).flat().filter((x) => Math.abs(x.x0 - c.x0) < 0.5);
+      if (!below.some((x) => /^(n[ºo°.]*|numero|num\.?|cod(igo|\.)?) ?(de(l)? )?cliente\s*:?$/.test(normalizeText(x.text)))) continue;
+      customer.add(c);
+      onlyCustomer = true;
     }
   });
   const customerNames = [...customer].map((c) => normalizeText(c.text)).filter((t) => COMPANY_RE.test(t) && t.length >= 6);
@@ -686,6 +799,8 @@ export function findSupplier(rows: Row[]): string {
     .filter((t) => !customerNames.some((n) => t !== n && normalizeText(t).includes(n)));
   // Albarán que solo trae el bloque del cliente ("Cliente ID: …"): el proveedor no consta
   if (!cells.some((t) => COMPANY_RE.test(t) && t.length <= 80 && !/^[\d\s]+$/.test(t)) && cells.some((t) => /^cliente\b/i.test(t))) return "";
+  // Solo sale el nombre del cliente (el del proveedor va en el logo, que es una imagen): no consta y se pregunta
+  if (onlyCustomer && !cells.some((t) => COMPANY_RE.test(t) && t.length <= 80)) return "";
   const company = cells.find((t) => COMPANY_RE.test(t) && t.length <= 80 && !/^[\d\s]+$/.test(t));
   // Presupuesto/albarán que solo trae el bloque del cliente («Código del Cliente : …»)
   if (!company && cells.some((t) => /^c[oó]digo del cliente/i.test(t))) return "";
@@ -838,7 +953,8 @@ export function parseDocument(rows: Row[], forced?: ForcedColumns): ParsedDocume
     lines,
     supplier: findSupplier(rows),
     number: labelled ?? order ?? (findNumberUnderHeader(rows) || findDocNumber(allText)),
-    date: iso ? `${iso[1]}-${iso[2]}-${iso[3]}` : findDate(allText),
+    // La fecha escrita con letras solo se busca encima de la tabla: en el pie suele ser la de una ley
+    date: iso ? `${iso[1]}-${iso[2]}-${iso[3]}` : findDate(allText) || findWrittenDate(rows.slice(0, header?.rowIndex ?? 15).map(rowText).join("\n")),
     mode: header ? "header" : "heuristic",
     footerTotals,
     adjustments,

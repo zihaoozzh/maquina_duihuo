@@ -8,6 +8,7 @@ import type { DocLine } from "../lib/db";
 import { canRemember, knownProductName } from "../lib/boxCodes";
 import { useBackToClose } from "../lib/backToClose";
 import { normalizeText } from "../lib/parse";
+import { refKey } from "../lib/ean";
 import { t } from "../lib/i18n";
 import LineRow from "./LineRow";
 
@@ -44,8 +45,8 @@ export function PickProduct({ code, lines, onPick, onClose }: { code: string; li
   const [search, setSearch] = useState("");
   const words = normalizeText(search).split(/\s+/).filter(Boolean);
   const found = lines.filter((l) => {
-    const text = normalizeText(`${l.description} ${l.ref} ${l.ean}`);
-    return words.every((w) => text.includes(w));
+    const text = normalizeText(`${l.description} ${l.ref} ${refKey(l.ref)} ${l.ean}`);
+    return words.every((w) => text.includes(w) || (/\d/.test(w) && text.includes(refKey(w))));
   });
   // Primero lo que falta por comprobar
   const shown = [...found.filter((l) => !l.checkedAt), ...found.filter((l) => l.checkedAt)];

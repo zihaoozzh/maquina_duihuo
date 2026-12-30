@@ -7,6 +7,7 @@
 import { countsPending, db, type DeliveryDoc, type DocLine } from "./db";
 import { enqueue, latestJob, pvpYaEnviados, type BohaoOptions } from "./bohao";
 import { altaSiProcede, enviarPreciosAlSubir, esAlbaranNuevo, resolverProveedor } from "./bohaoAlta";
+import { isReturn } from "./returns";
 import { pricingOf, rateOf, unitPrice } from "./pricing";
 
 const SENT_KEY = "bohao-final-enviados";
@@ -45,15 +46,17 @@ export async function sincronizarConBohao(doc: DeliveryDoc, lines: DocLine[], pr
 
 async function sincronizar(doc: DeliveryDoc, lines: DocLine[], proveedor: number | undefined, reintento: boolean, contando: boolean): Promise<void> {
   try {
-    if (lines.length === 0 || !esAlbaranNuevo(doc)) return;
+    // Lo que se devuelve no entra en la caja: ni se da de alta ni cambia su precio de compra
+    const goods = lines.filter((l) => !isReturn(l));
+    if (goods.length === 0 || !esAlbaranNuevo(doc)) return;
     // Sin el catálogo de Bohao en este móvil, todo parecería nuevo: se espera a que baje
     if (await db.meta.get("catalog")) {
-      for (const l of lines) await altaSiProcede(doc, l, l.salePrice ?? null);
-      await enviarPreciosAlSubir(doc, lines);
+      for (const l of goods) await altaSiProcede(doc, l, l.salePrice ?? null);
+      await enviarPreciosAlSubir(doc, goods);
     }
     if (!lines.every((l) => l.checkedAt)) return;
     // 24 de 48: puede venir otra caja. El envío es uno solo, así que espera a «Terminar de comprobar» (o a salir)
-    if (contando && lines.some((l) => l.qty != null && l.received < l.qty)) return await apuntar(doc.id, false);
+    if (contando && goods.some((l) => l.qty != null && l.received < l.qty)) return await apuntar(doc.id, false);
     await apuntar(doc.id, true); // hasta que salga
     // Esperar a que lo comprobado esté ya subido: el agente lo lee de la base de datos compartida
     if (lines.some((l) => l.checkDirty) || (await countsPending(lines.map((l) => l.id)))) return;

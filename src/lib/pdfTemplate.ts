@@ -12,7 +12,7 @@
  * Solo se guarda geometría (zonas de columnas) y los títulos de la cabecera: nunca precios ni artículos.
  * Fotos y PDF escaneados no usan plantillas: sus posiciones dependen de cada foto, así que la IA sigue siendo su lectura.
  */
-import { findHeader, findSupplier, LINE_HEADER_MATCHERS, normalizeText, parseDocument, type Cell, type ForcedColumns, type LineField, type ParsedDocument, type Row } from "./parse";
+import { AMOUNT_MISMATCH, findHeader, findSupplier, LINE_HEADER_MATCHERS, normalizeText, parseDocument, type Cell, type ForcedColumns, type LineField, type ParsedDocument, type Row } from "./parse";
 import type { AiDocLine } from "./ai";
 import { findSavedDocLayout } from "./mappings";
 import { cleanBarcode } from "./ean";
@@ -24,9 +24,12 @@ import { checkTotals } from "./totals";
 const FIELDS = ["ean", "ref", "description", "qty", "price", "discount", "total"] as const;
 type LF = (typeof FIELDS)[number];
 
-/** ¿Se ha leído bien? Saca líneas y los totales cuadran (si no hay totales en el documento, vale). */
+/**
+ * ¿Se ha leído bien? Saca líneas y los totales cuadran (si no hay totales en el documento, vale). La suma de los importes
+ * puede cuadrar con cantidades mal leídas: entonces en esa línea cantidad × precio no da su importe.
+ */
 export function readsWell(doc: ParsedDocument): boolean {
-  if (doc.lines.length === 0) return false;
+  if (doc.lines.length === 0 || doc.lines.some((l) => l.warnings.includes(AMOUNT_MISMATCH))) return false;
   return checkTotals(doc.lines, doc.footerTotals, doc.adjustments)?.kind !== "mismatch";
 }
 

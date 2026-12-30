@@ -6,13 +6,14 @@
 import { db, type DeliveryDoc, type DocLine } from "./db";
 import { costLabel, t } from "./i18n";
 import { localDate } from "./localDate";
+import { isReturn } from "./returns";
 import { lineAmount, linePricing, pricingOf, unitPrice, withVat, type Pricing } from "./pricing";
 
 /** Nombre de archivo sin caracteres raros */
 const safe = (s: string) => s.replace(/[\\/:*?"<>|]+/g, "-").trim() || "albaran";
 
 function lineRow(l: DocLine, pricing: Pricing) {
-  const diff = l.checkedAt && l.qty != null ? l.received - l.qty : null;
+  const diff = l.checkedAt && l.qty != null && !isReturn(l) ? l.received - l.qty : null;
   return {
     [t("Código de barras")]: l.ean,
     [t("Referencia")]: l.ref,

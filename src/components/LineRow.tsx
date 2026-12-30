@@ -2,9 +2,20 @@
 import type { DocLine } from "../lib/db";
 import { formatEur, formatQty } from "../lib/num";
 import { t } from "../lib/i18n";
+import { isReturn } from "../lib/returns";
 import Icon from "./Icon";
 
 export default function LineRow({ line: l, onClick }: { line: DocLine; onClick: () => void }) {
+  if (isReturn(l))
+    return (
+      <li className="flex min-h-[72px] items-center gap-3 px-4 py-3">
+        <span className="min-w-0 flex-1">
+          <span className="line-clamp-2 text-lg font-semibold leading-snug text-slate-900">{l.description || "—"}</span>
+          <span className="block truncate text-base text-slate-600">{l.ean || l.ref || t("Sin código")}</span>
+        </span>
+        <span className="shrink-0 text-2xl font-bold leading-tight text-slate-900">{(l.qty ?? 0) < 0 ? formatQty(l.qty) : formatEur(l.price)}</span>
+      </li>
+    );
   const diff = l.qty == null ? 0 : l.received - l.qty;
   return (
     <li>

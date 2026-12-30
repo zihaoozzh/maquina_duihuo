@@ -13,6 +13,12 @@ export function cleanBarcode(raw: unknown): string {
   return s.replace(/[\s-]/g, "");
 }
 
+/** «0», «1» o «0000»: relleno que ponen algunas tiendas cuando el producto no tiene código */
+export const isFillerCode = (code: string): boolean => /^(0+|\d)$/.test(code.trim());
+
+/** Referencia para comparar: «BT-1505», «bt 1505» y «BT1505» son la misma */
+export const refKey = (ref: string): string => ref.replace(/[\s-]/g, "").toLowerCase();
+
 export function isGtinChecksumValid(code: string): boolean {
   if (!/^\d+$/.test(code) || ![8, 12, 13, 14].includes(code.length)) return false;
   const digits = code.split("").map(Number);

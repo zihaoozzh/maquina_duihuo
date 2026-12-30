@@ -2,10 +2,11 @@
 import type { DeliveryDoc, DocLine } from "./db";
 import { formatDate, formatQty } from "./num";
 import { t } from "./i18n";
+import { isReturn } from "./returns";
 
-export const isDiff = (l: Pick<DocLine, "qty" | "received">) => l.qty != null && l.received !== l.qty;
+export const isDiff = (l: Pick<DocLine, "qty" | "received"> & { price?: number | null }) => l.qty != null && !isReturn(l) && l.received !== l.qty;
 
-export function shortageText(doc: Pick<DeliveryDoc, "supplier" | "number" | "date">, lines: Pick<DocLine, "description" | "ean" | "ref" | "qty" | "received">[]): string {
+export function shortageText(doc: Pick<DeliveryDoc, "supplier" | "number" | "date">, lines: (Pick<DocLine, "description" | "ean" | "ref" | "qty" | "received"> & { price?: number | null })[]): string {
   const head = [`${t("Albarán")} ${doc.number}`.trim(), doc.supplier, formatDate(doc.date)].filter(Boolean).join(" · ");
   const rows = lines.filter(isDiff).map((l) => {
     const d = l.received - (l.qty ?? 0);

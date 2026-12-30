@@ -7,10 +7,11 @@
  */
 import { useLiveQuery } from "dexie-react-hooks";
 import { db, type DeliveryDoc, type DocLine } from "./db";
+import { isReturn } from "./returns";
 
 export const SHORTAGE_DAYS = 30;
 
-type CountedLine = Pick<DocLine, "docId" | "description" | "qty" | "received" | "checkedAt">;
+type CountedLine = Pick<DocLine, "docId" | "description" | "qty" | "received" | "checkedAt"> & { price?: number | null };
 
 interface MissingLine {
   description: string;
@@ -49,8 +50,8 @@ export function tallyLine(tallies: Tallies, l: CountedLine): void {
   const entry = tallies.get(l.docId) ?? { total: 0, done: 0, missing: [] };
   tallies.set(l.docId, entry);
   entry.total++;
-  if (!l.checkedAt) return;
-  entry.done++;
+  if (l.checkedAt || isReturn(l)) entry.done++;
+  if (!l.checkedAt || isReturn(l)) return;
   if (l.qty != null && l.received < l.qty) {
     // Redondeo: 0,3 − 0,1 no debe salir como 0,19999…
     entry.missing.push({ description: l.description, missing: Math.round((l.qty - l.received) * 1000) / 1000, checkedAt: l.checkedAt });
