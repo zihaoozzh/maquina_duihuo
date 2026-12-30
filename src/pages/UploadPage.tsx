@@ -22,6 +22,7 @@ import PageTitle from "../components/PageTitle";
 import MoreOptions from "../components/MoreOptions";
 import ColumnMapper, { type IvaQuestion, type MapperMeta } from "../components/ColumnMapper";
 import { decideIva, lineKey, supplierKey, type ExcelMapping } from "../lib/excelMapping";
+import { applyPriceRule, getPriceRule, withPriceRule } from "../lib/priceRule";
 import { forgetMapping, mappingKeys, saveMapping } from "../lib/mappings";
 import { prepareAiDocument, prepareExcel, type ExcelRead } from "../lib/importer";
 import { aiAvailable, askAiDocumentPages, askAiExcel, type AiBlock, type AiDocResult } from "../lib/ai";
@@ -44,7 +45,10 @@ type Step =
 /** Excel: se usa lo recordado del proveedor; si es nuevo, la IA propone las columnas. */
 async function readExcel(file: File, useAi: boolean, supplier?: Supplier, ask?: typeof askAiExcel): Promise<ExcelRead> {
   const { readSheets } = await import("../lib/excel");
-  return prepareExcel(readSheets(await file.arrayBuffer()), { useAi, supplier, ask });
+  const excel = await prepareExcel(readSheets(await file.arrayBuffer()), { useAi, supplier, ask });
+  // La regla de precios de la tienda se aplica al final, vengan de donde vengan las columnas
+  const rule = await getPriceRule();
+  return { ...excel, rule, mapping: withPriceRule(excel.sheets, excel.mapping, rule), auto: withPriceRule(excel.sheets, excel.auto, rule) };
 }
 
 /** Texto de un PDF con sus posiciones (null si es escaneado: no tiene texto) */
@@ -425,9 +429,10 @@ export default function UploadPage() {
     try {
       if (!(await notRepeated(m, parsed))) return;
       await saveMapping(matrix, mapping, m.supplier, fromDocument, shared);
+      const stored = applyPriceRule(parsed, { pricesWithIva: mapping.pricesWithIva, ivaRate: mapping.ivaRate }, await getPriceRule());
       const id = await saveDocument(
-        { ...m, ...fileMeta(), ...(mapping.pricesWithIva ? { pricesWithIva: true } : {}), ivaRate: mapping.ivaRate },
-        parsed.map(({ warnings: _w, ...l }) => (void _w, l)),
+        { ...m, ...fileMeta(), ...(stored.pricing.pricesWithIva ? { pricesWithIva: true } : {}), ivaRate: mapping.ivaRate },
+        stored.lines.map(({ warnings: _w, ...l }) => (void _w, l)),
         files[0],
       );
       savedRef.current = true;
@@ -458,12 +463,13 @@ export default function UploadPage() {
         const removed = excelChoice.original.map((l) => lineKey(l)).filter((k) => !kept.has(k));
         const excluded = [...new Set([...(excelChoice.mapping.excluded ?? []), ...removed])];
         // Si se ha cambiado el IVA aquí, también se recuerda para la próxima vez
-        const iva = pricingEdit ? { pricesWithIva: !!pricingEdit.pricesWithIva, ivaRate: pricingEdit.ivaRate ?? 21, ivaMode: pricingEdit.pricesWithIva ? ("no" as const) : ("si" as const) } : {};
+        const iva = pricingEdit && excelChoice.mapping.taxedUnit == null ? { pricesWithIva: !!pricingEdit.pricesWithIva, ivaRate: pricingEdit.ivaRate ?? 21, ivaMode: pricingEdit.pricesWithIva ? ("no" as const) : ("si" as const) } : {};
         await saveMapping(excelChoice.matrix, { ...excelChoice.mapping, excluded, ...iva }, meta.supplier, excelChoice.fromDocument, excelChoice.shared);
       }
       // Queda en «Mis proveedores»: la próxima vez ya no se pregunta
       if (supplierKey(meta.supplier) && !(await listSuppliers()).some((s) => supplierKey(s.name) === supplierKey(meta.supplier))) await createSupplier(meta.supplier);
-      const id = await saveDocument({ ...meta, ...fileMeta(), pricesWithIva: !!pricing.pricesWithIva, ivaRate: pricing.ivaRate ?? 21, discountOff: false }, clean, files[0]);
+      const stored = applyPriceRule(clean, pricing, await getPriceRule());
+      const id = await saveDocument({ ...meta, ...fileMeta(), pricesWithIva: !!stored.pricing.pricesWithIva, ivaRate: pricing.ivaRate ?? 21, discountOff: false }, stored.lines, files[0]);
       savedRef.current = true;
       setReviewDraft(null);
       navigate(`/albaranes/${id}`, { replace: true, state: { nuevo: true } });
@@ -512,6 +518,7 @@ export default function UploadPage() {
           initial={step.manual && excelChoice ? excelChoice.mapping : excel.mapping}
           autoReview={!step.manual}
           auto={excel.auto}
+          prepare={(mp) => withPriceRule(excel.sheets, mp, excel.rule ?? "papel")}
           source={excel.source}
           fromDocument={excel.fromDocument}
           absurd={excel.absurd ?? 0}

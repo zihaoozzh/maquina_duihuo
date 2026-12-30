@@ -409,6 +409,8 @@ const ZH: Record<string, string> = {
   "Leído de una foto: revisa bien cada línea antes de guardar.": "从照片识别：保存前请仔细检查每一行。",
   "No se ha podido leer la foto. Añade las líneas a mano.": "无法识别照片，请手动添加。",
   "Con IVA": "含税",
+  "Como en el papel": "按单子上的",
+  "Con IVA: si el albarán trae los precios sin IVA, se suma al guardar. Vale para los albaranes nuevos y para todos los móviles de la tienda.": "含税：如果送货单上的价格不含税，保存时会自动加上。只用于新的送货单，店里所有手机都一样。",
   "Borrar albarán": "删除送货单",
   "Columnas recordadas de este proveedor. Si todo está bien, pulsa «Importar».": "已记住这个供应商的列设置。没问题就点「导入」。",
   "Cuadra con el total del documento": "与单据总额一致",

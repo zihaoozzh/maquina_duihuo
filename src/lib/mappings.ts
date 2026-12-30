@@ -54,11 +54,14 @@ export const mappingKeys = (matrix: string[][], mapping: ExcelMapping, supplier:
  */
 export async function saveMapping(
   matrix: string[][],
-  mapping: ExcelMapping,
+  used: ExcelMapping,
   supplier: string,
   fromDocument = false,
   fromShared?: { id: string; mapping: ExcelMapping },
 ): Promise<void> {
+  // Si la tienda guarda los precios con IVA no se recuerda con las columnas: es de la tienda, no del proveedor
+  const { taxedUnit, ...paper } = used;
+  const mapping: ExcelMapping = taxedUnit == null ? paper : { ...paper, pricesWithIva: false };
   const keys = mappingKeys(matrix, mapping, supplier, fromDocument);
   if (keys.length === 0) return;
   const now = Date.now();

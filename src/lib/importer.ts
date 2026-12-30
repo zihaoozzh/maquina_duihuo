@@ -11,6 +11,7 @@ import { applyMapping, guessMapping, headerFingerprint, metaFromColumns, supplie
 import { findSavedDocChoice, findSavedMapping } from "./mappings";
 import { applySupplierMapping, type Supplier } from "./suppliers";
 import { findSharedFormats, type SharedFormat } from "./sharedFormats";
+import type { PriceRule } from "./priceRule";
 import { parseDocument } from "./parse";
 import { checkTotals } from "./totals";
 import { localDate } from "./localDate";
@@ -40,6 +41,8 @@ export interface ExcelRead {
   absurd?: number;
   /** Formato tomado del catálogo común (para confirmarlo o corregirlo al importar) */
   shared?: SharedFormat;
+  /** Cómo guarda la tienda el precio de compra (lo pone la pantalla de subir) */
+  rule?: PriceRule;
 }
 
 const today = () => localDate();

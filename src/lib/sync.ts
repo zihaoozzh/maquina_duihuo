@@ -12,6 +12,7 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import { db, getMeta, onLocalChange, recomputeFromCounts, touched, type CatalogMeta, type DeliveryDoc, type DocLine, type SavedMapping } from "./db";
 import type { CountEvent } from "./counts";
 import { BOX_PREFIX, type BoxCode } from "./boxCodes";
+import { PRICE_RULE_KEY, type SavedPriceRule } from "./priceRule";
 import { getClient, getUserId, isReady, subscribeCloud } from "./cloud";
 import type { CatalogProduct } from "./catalog";
 import { syncCommonSuppliers } from "./commonSuppliers";
@@ -325,6 +326,7 @@ async function push(sb: SupabaseClient) {
 
   await pushMappings(sb);
   await pushBoxCodes(sb);
+  await pushPriceRule(sb);
 
   // Productos de la caja (importación de Bohao hecha en este móvil)
   const cat = await getMeta<CatalogMeta>("catalog");
@@ -485,6 +487,29 @@ async function pullBoxCodes(sb: SupabaseClient) {
 }
 
 // ---------------------------------------------------------------------------
+// Cómo guarda la tienda el precio de compra (tabla meta, «precio_compra»; ver priceRule.ts)
+
+async function pushPriceRule(sb: SupabaseClient) {
+  const saved = await getMeta<SavedPriceRule>(PRICE_RULE_KEY);
+  if (!saved?.dirty) return;
+  check(await sb.from("meta").upsert([{ key: PRICE_RULE_KEY, value: { rule: saved.rule } }], { onConflict: "shop_id,key" }));
+  await db.transaction("rw", db.meta, async () => {
+    const cur = await getMeta<SavedPriceRule>(PRICE_RULE_KEY);
+    // Solo si no ha vuelto a cambiar mientras se subía
+    if (cur?.rev === saved.rev) await db.meta.put({ key: PRICE_RULE_KEY, value: { rule: saved.rule } });
+  });
+}
+
+async function pullPriceRule(sb: SupabaseClient) {
+  const row = check(await sb.from("meta").select("value").eq("key", PRICE_RULE_KEY).maybeSingle()) as { value: SavedPriceRule } | null;
+  if (!row) return;
+  await db.transaction("rw", db.meta, async () => {
+    // Lo cambiado aquí y sin subir no se pisa: se subirá y ganará
+    if (!(await getMeta<SavedPriceRule>(PRICE_RULE_KEY))?.dirty) await db.meta.put({ key: PRICE_RULE_KEY, value: { rule: row.value.rule } });
+  });
+}
+
+// ---------------------------------------------------------------------------
 // Bajar
 
 async function fetchSince<T extends { updated_at?: string }>(sb: SupabaseClient, table: string, since: string | null): Promise<T[]> {
@@ -580,6 +605,7 @@ async function pull(sb: SupabaseClient) {
   await pullBohaoSuppliers(sb); // después de lo recordado, para no repetir los que ya están
   await syncCommonSuppliers(sb); // nombres de proveedor de las demás tiendas
   await pullBoxCodes(sb);
+  await pullPriceRule(sb);
 
   // Productos de la caja: si otro móvil (o el agente de Bohao) ha subido un catálogo más nuevo, bajarlo
   const metaRow = check(await sb.from("meta").select("value").eq("key", "catalog").maybeSingle()) as { value: Omit<CatalogMeta, "pushed"> } | null;
