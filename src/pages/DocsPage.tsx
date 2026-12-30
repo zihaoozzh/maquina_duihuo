@@ -4,6 +4,7 @@ import { useLiveQuery } from "dexie-react-hooks";
 import { db, mergeDocuments, type DeliveryDoc } from "../lib/db";
 import { formatEur, friendlyDate } from "../lib/num";
 import { normalizeText } from "../lib/parse";
+import { refKey } from "../lib/ean";
 import { docMatches } from "../lib/lookups";
 import { supplierKey } from "../lib/excelMapping";
 import { t } from "../lib/i18n";
@@ -48,7 +49,7 @@ export default function DocsPage() {
     if (n.length < 2) return null;
     // Recorre las líneas una a una y para en cuanto tiene 50, sin cargarlas todas en memoria
     return db.lines
-      .filter((l) => l.ean.includes(n) || normalizeText(l.ref).includes(n) || normalizeText(l.description).includes(n))
+      .filter((l) => l.ean.includes(n) || normalizeText(l.ref).includes(n) || (refKey(n).length >= 2 && refKey(l.ref).includes(refKey(n))) || normalizeText(l.description).includes(n))
       .limit(50)
       .toArray();
   }, [query]);

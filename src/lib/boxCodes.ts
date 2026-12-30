@@ -9,7 +9,7 @@
  * comparte entre móviles (ver sync.ts), así que no hace falta cambiar la base de datos.
  */
 import { db, notifyLocalChange, touched, type DocLine } from "./db";
-import { barcodeKey } from "./ean";
+import { barcodeKey, refKey, unitBarcode } from "./ean";
 import { supplierKey } from "./excelMapping";
 import { normalizeText } from "./parse";
 
@@ -85,7 +85,13 @@ export function findScannedLine<L extends Line>(
 ): { line: L; remembered: boolean } | undefined {
   const key = barcodeKey(code);
   const ref = refOf(code);
-  const own = pick(lines, (l) => (key !== "" && l.key === key) || (ref !== "" && refOf(l.ref) === ref));
+  const loose = refKey(code);
+  const own =
+    pick(lines, (l) => (key !== "" && l.key === key) || (ref !== "" && refOf(l.ref) === ref)) ??
+    // «BT-1505» en la etiqueta y «BT1505» en el albarán, o al revés
+    (loose !== "" ? pick(lines, (l) => refKey(l.ref) === loose) : undefined) ??
+    // El albarán trae el código de la caja grande y se escanea una unidad
+    (key !== "" ? pick(lines, (l) => barcodeKey(unitBarcode(l.key)) === key) : undefined);
   if (own) return { line: own, remembered: false };
   const box = remembered.get(key);
   if (!box || box.forgotten) return undefined;

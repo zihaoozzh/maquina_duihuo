@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useLiveQuery } from "dexie-react-hooks";
 import { db, notifyLocalChange, touched, type DeliveryDoc, type DocLine } from "../lib/db";
+import { isReturn } from "../lib/returns";
 import { bestBohaoSupplier, enqueueSupplierChange, latestJob, useBohaoSuppliers, type BohaoJob } from "../lib/bohao";
 import { reintentarEnvio } from "../lib/bohaoAuto";
 import { esAlbaranNuevo } from "../lib/bohaoAlta";
@@ -65,7 +66,7 @@ export default function BohaoEstado({ doc, lines, full, waiting }: { doc: Delive
     }
   }
 
-  const listo = esAlbaranNuevo(doc) && lines.length > 0 && lines.every((l) => l.checkedAt);
+  const listo = esAlbaranNuevo(doc) && lines.some((l) => !isReturn(l)) && lines.every((l) => l.checkedAt);
   const pideProveedor = full || current == null || error;
   if (!pideProveedor && !job && !listo) return null;
   return (

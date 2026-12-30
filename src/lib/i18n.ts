@@ -542,6 +542,8 @@ const ZH: Record<string, string> = {
   "Revisa esta fila: no se ha podido leer sola": "请检查这一行：没能自动读出",
   "Cantidad: cajas × unidades por caja": "数量：箱数 × 每箱件数",
   "Devolución (importe negativo)": "退货（金额为负）",
+  "Devoluciones y descuentos: no hay que contarlos": "退货和折扣：不用数",
+  "Es una devolución: no hay que contarla": "这是退货：不用数",
   "Portes o envases: cuenta en el total": "运费或包装：计入总额",
   "Descuento del albarán: resta del total": "送货单折扣：从总额中减去",
   "Sin código de barras (tiene código del proveedor)": "没有条码（有供应商编号）",
