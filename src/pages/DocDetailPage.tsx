@@ -85,11 +85,13 @@ export default function DocDetailPage() {
     if (doc && lines && porSubir === false) void sincronizarConBohao(doc, lines, undefined, false, counting);
   }, [doc, lines, hayCatalogo, porSubir, counting]);
   // Las devoluciones no se cuentan: se dan por comprobadas al abrir el albarán
-  const returnsDone = useRef(new Set<string>());
+  const returnsDone = useRef(false);
   useEffect(() => {
-    const left = (lines ?? []).filter((l) => isReturn(l) && !l.checkedAt && !returnsDone.current.has(l.id));
-    left.forEach((l) => returnsDone.current.add(l.id));
-    if (left.length) void checkReturns(left).catch(console.error);
+    if (!lines || returnsDone.current || !lines.some((l) => isReturn(l) && !l.checkedAt)) return;
+    returnsDone.current = true;
+    void checkReturns(lines)
+      .catch(console.error)
+      .finally(() => (returnsDone.current = false));
   }, [lines]);
   const onLeave = useRef<() => void>(() => {});
   onLeave.current = () => {

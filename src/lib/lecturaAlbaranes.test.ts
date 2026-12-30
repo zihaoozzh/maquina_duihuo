@@ -104,6 +104,9 @@ describe("devoluciones", () => {
     expect(after.slice(1).some(isDiff)).toBe(false);
     expect(await db.counts.count()).toBe(2); // una vez cada una
     expect((await pending()).shortages).toEqual([]);
+    // Albarán antiguo con todo contado menos la devolución: abrirlo no lo termina (el stock ya pudo meterse a mano)
+    await checkReturns(after.map((l) => ({ ...l, checkedAt: isReturn(l) ? null : 1 })));
+    expect(await db.counts.count()).toBe(2);
   });
 });
 
