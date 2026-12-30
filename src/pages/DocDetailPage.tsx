@@ -22,6 +22,8 @@ import { addCount, catalogProduct, countsPending, db, deleteDocument, dismissSho
 import { altaSiProcede, enviarCambiosDePrecio, enviarPvpDeLinea } from "../lib/bohaoAlta";
 import { sincronizarConBohao, terminarAlSalir } from "../lib/bohaoAuto";
 import { normalizeText } from "../lib/parse";
+import { refKey } from "../lib/ean";
+import { checkReturns, isReturn } from "../lib/returns";
 import type { CatalogProduct } from "../lib/catalog";
 import { findScannedLine, forgetBoxCode, loadBoxCodes, rememberBoxCode } from "../lib/boxCodes";
 import type { CountMode } from "../lib/countInput";
@@ -74,7 +76,7 @@ export default function DocDetailPage() {
   const hayCatalogo = useLiveQuery(async () => !!(await db.meta.get("catalog")), []);
   // Lo contado aquí y aún sin subir: el agente lee el total de la base de datos compartida, así que se espera a que suba
   const porSubir = useLiveQuery(async () => countsPending((lines ?? []).map((l) => l.id)), [lines]);
-  const allChecked = !!lines?.length && lines.every((l) => l.checkedAt);
+  const allChecked = !!lines?.length && lines.every((l) => l.checkedAt || isReturn(l));
   if (lines?.length && !allChecked) wasPending.current = true;
   // Se ha estado comprobando ahora: si falta algo (24 de 48), puede venir otra caja. Bohao solo recibe un envío, así
   // que espera a que se salga de esta pantalla («Volver al inicio»)
@@ -82,6 +84,13 @@ export default function DocDetailPage() {
   useEffect(() => {
     if (doc && lines && porSubir === false) void sincronizarConBohao(doc, lines, undefined, false, counting);
   }, [doc, lines, hayCatalogo, porSubir, counting]);
+  // Las devoluciones no se cuentan: se dan por comprobadas al abrir el albarán
+  const returnsDone = useRef(new Set<string>());
+  useEffect(() => {
+    const left = (lines ?? []).filter((l) => isReturn(l) && !l.checkedAt && !returnsDone.current.has(l.id));
+    left.forEach((l) => returnsDone.current.add(l.id));
+    if (left.length) void checkReturns(left).catch(console.error);
+  }, [lines]);
   const onLeave = useRef<() => void>(() => {});
   onLeave.current = () => {
     if (counting) void terminarAlSalir(id);
@@ -130,11 +139,13 @@ export default function DocDetailPage() {
       </div>
     );
 
-  const findLine = (code: string) => findScannedLine(code, lines, doc.supplier, boxCodes);
+  const goods = lines.filter((l) => !isReturn(l));
+  const returns = lines.filter(isReturn);
+  const findLine = (code: string) => findScannedLine(code, goods, doc.supplier, boxCodes);
 
   /** Escrito a mano: también valen los últimos números del código (etiqueta rota o borrosa) o parte del nombre */
   const typedCode = typed.trim().toLowerCase();
-  const matchesTyped = (l: DocLine) => typedCode.length < 3 || l.ean.endsWith(typedCode) || l.ref.toLowerCase().endsWith(typedCode) || normalizeText(l.description).includes(normalizeText(typedCode));
+  const matchesTyped = (l: DocLine) => typedCode.length < 3 || l.ean.endsWith(typedCode) || l.ref.toLowerCase().endsWith(typedCode) || (refKey(typedCode).length >= 3 && refKey(l.ref).endsWith(refKey(typedCode))) || normalizeText(l.description).includes(normalizeText(typedCode));
 
   /** Tocar un producto ya contado es corregirlo; escanearlo otra vez es que ha llegado otra caja */
   function openLine(line: DocLine, start: CountMode = "total", via = "", notice = "") {
@@ -152,7 +163,14 @@ export default function DocDetailPage() {
   /** `typedToo`: escrito a mano, vale también una parte del código o del nombre */
   function onCode(code: string, typedToo = false) {
     const found = findLine(code);
-    const line = found?.line ?? (typedToo && code.length >= 3 ? (lines!.find((l) => matchesTyped(l) && !l.checkedAt) ?? lines!.find(matchesTyped)) : undefined);
+    const line = found?.line ?? (typedToo && code.length >= 3 ? (goods.find((l) => matchesTyped(l) && !l.checkedAt) ?? goods.find(matchesTyped)) : undefined);
+    const returned = !line && findScannedLine(code, returns, doc!.supplier, boxCodes!)?.line;
+    if (returned) {
+      beep(false);
+      setMissing(null);
+      setFlash({ kind: "diff", lineId: returned.id, text: t("Es una devolución: no hay que contarla") });
+      return;
+    }
     if (!line) {
       notHere();
       setFlash(null);
@@ -189,7 +207,7 @@ export default function DocDetailPage() {
       if (doc) void altaSiProcede(doc, line, salePrice);
       if (doc) void enviarPvpDeLinea(doc, line, salePrice);
       setOpen(null);
-      if (lines!.every((l) => l.id === line.id || l.checkedAt)) say(t("Todo comprobado"));
+      if (goods.every((l) => l.id === line.id || l.checkedAt)) say(t("Todo comprobado"));
       const d = line.qty == null ? 0 : received - line.qty;
       setFlash({
         kind: d === 0 ? "ok" : "diff",
@@ -273,9 +291,9 @@ export default function DocDetailPage() {
   }
 
   const pricing = pricingOf(doc);
-  const todo = lines.filter((l) => !l.checkedAt);
+  const todo = goods.filter((l) => !l.checkedAt);
   // Lo último comprobado arriba, para ver al momento lo que se acaba de hacer
-  const done = lines.filter((l) => l.checkedAt).sort((a, b) => (b.checkedAt ?? 0) - (a.checkedAt ?? 0));
+  const done = goods.filter((l) => l.checkedAt).sort((a, b) => (b.checkedAt ?? 0) - (a.checkedAt ?? 0));
   const issues = done.filter(isDiff);
   // Llegó una caja y falta otra (24 de 48): se ve sin tener que acabar todo el albarán
   const short = issues.filter((l) => l.qty != null && l.received < l.qty);
@@ -306,7 +324,7 @@ export default function DocDetailPage() {
     return (
       <PickProduct
         code={missing.code}
-        lines={lines}
+        lines={goods}
         onClose={() => setMissing(null)}
         onPick={(line) =>
           void attempt(async () => {
@@ -385,11 +403,11 @@ export default function DocDetailPage() {
             <MissingCode code={missing.code} onChoose={() => setMissing({ code: missing.code, picking: true })} />
           ) : flash ? (
             <button type="button" role="status" className={`flex min-h-13 w-full items-center justify-center gap-3 rounded-2xl px-3 py-2.5 text-lg font-semibold ${flashStyle[flash.kind]}`} onClick={() => {
-              const l = lines.find((x) => x.id === flash.lineId);
+              const l = goods.find((x) => x.id === flash.lineId);
               if (l) openLine(l);
             }}>
               <span>{flash.text}</span>
-              <span className="shrink-0 text-blue-700">{t("Corregir")}</span>
+              {goods.some((x) => x.id === flash.lineId) && <span className="shrink-0 text-blue-700">{t("Corregir")}</span>}
             </button>
           ) : (
             <p role="status" className="px-3 py-2 text-center text-lg text-slate-700">
@@ -417,7 +435,7 @@ export default function DocDetailPage() {
         </div>
       )}
 
-      <BohaoEstado doc={doc} lines={lines} waiting={counting && lines.some((l) => l.qty != null && l.received < l.qty)} />
+      <BohaoEstado doc={doc} lines={lines} waiting={counting && goods.some((l) => l.qty != null && l.received < l.qty)} />
       {finished && !(moreBoxes && short.length > 0) && missing && <MissingCode code={missing.code} onChoose={() => setMissing({ code: missing.code, picking: true })} />}
 
       {lines.length === 0 && <p className="card text-center text-base text-slate-600">{t("Este albarán no tiene productos. Añádelos en «Más opciones», «Editar albarán».")}</p>}
@@ -448,6 +466,17 @@ export default function DocDetailPage() {
         </section>
       )}
 
+      {!finished && returns.length > 0 && (
+        <section className="space-y-2">
+          <h2 className="px-1 text-lg text-slate-600">{t("Devoluciones y descuentos: no hay que contarlos")}</h2>
+          <ul className={list}>
+            {returns.map((l) => (
+              <LineRow key={l.id} line={l} onClick={() => {}} />
+            ))}
+          </ul>
+        </section>
+      )}
+
       {issues.length > 0 && finished && (
         <section className="space-y-2">
           <h2 className="sr-only">{t("No coinciden")}</h2>
@@ -463,11 +492,11 @@ export default function DocDetailPage() {
       {finished && <CheaperInDoc docId={doc.id} />}
 
       <MoreOptions>
-        {doneShown.length > 0 && (
+        {(doneShown.length > 0 || (finished && returns.length > 0)) && (
           <div className="pb-2">
             <h2 className="text-lg font-bold text-slate-900">{t("Ya comprobados")}</h2>
             <ul className="-mx-4 divide-y divide-slate-100">
-              {doneShown.map((l) => (
+              {[...doneShown, ...(finished ? returns : [])].map((l) => (
                 <LineRow key={l.id} line={l} onClick={() => openLine(l)} />
               ))}
             </ul>

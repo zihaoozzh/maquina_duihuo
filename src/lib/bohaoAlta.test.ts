@@ -141,6 +141,15 @@ describe("envío del albarán al terminar", () => {
     await sincronizarConBohao(nuevo(), [l]);
     expect(albaranes).toHaveBeenCalledTimes(1);
   });
+  it("lo devuelto no se da de alta ni manda su precio, y no retrasa el envío", async () => {
+    const devuelto = { ...linea("8413805256237"), qty: -7, received: 0 };
+    await sincronizarConBohao(nuevo(), [linea("8435216529809"), devuelto], undefined, false, true);
+    expect(productos).not.toHaveBeenCalled();
+    expect(albaranes).toHaveBeenCalledTimes(1);
+    albaranes.mockReset();
+    await sincronizarConBohao(nuevo(), [devuelto]);
+    expect(albaranes).not.toHaveBeenCalled();
+  });
   it("caja a caja: con 2 de 6 aún comprobando no se da por terminado; al terminar sí", async () => {
     const l = { ...linea("8435216529809"), received: 2 };
     await sincronizarConBohao(nuevo(), [l], undefined, false, true);

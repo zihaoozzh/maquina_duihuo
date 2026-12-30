@@ -5,7 +5,7 @@
  * el precio… y si los precios llevan IVA. La app propone lo que detecta sola, la persona lo
  * cambia si hace falta, y lo elegido se recuerda para la próxima vez del mismo proveedor.
  */
-import { cleanBarcode, looksLikeBarcode } from "./ean";
+import { cleanBarcode, isFillerCode, looksLikeBarcode } from "./ean";
 import { RECARGO, parseDiscount, parseNumber, round } from "./num";
 import { discountIsIva, docTotalWithTax } from "./pricing";
 import { parsePct, findDate, findHeader, LINE_HEADER_MATCHERS, normalizeText, parseDocument, stripCjk, type Cell, type LineField, type ParsedLine, type Row } from "./parse";
@@ -476,6 +476,27 @@ export interface MappedResult {
   unread: UnreadRow[];
 }
 
+/**
+ * IVA que llevan los importes cuando el precio va sin él: cantidad × precio (− descuentos) × 1,21 = importe en casi todas
+ * las filas. null si no es así. Con los importes sin IVA, como el precio, las cuentas y las líneas dicen lo mismo.
+ */
+function ivaInTotals(matrix: string[][], m: ExcelMapping, discountCols: number[]): ((r: string[]) => number) | null {
+  const { qty, price, total } = m.columns;
+  if (qty == null || price == null || total == null) return null;
+  const rateOfRow = (r: string[]) => (m.taxColumns?.iva != null ? parsePct(r[m.taxColumns.iva]) : null) ?? m.ivaRate;
+  let rows = 0;
+  let taxed = 0;
+  for (const r of matrix.slice(m.headerRow + 1)) {
+    const q = parseNumber(r[qty] ?? ""), p = parseNumber(r[price] ?? ""), t = parseNumber(r[total] ?? "");
+    if (!q || !p || !t) continue;
+    rows++;
+    const net = q * p * (1 - (cascadeDiscount(discountCols.map((c) => parseDiscount(r[c] ?? ""))) ?? 0) / 100);
+    const rate = rateOfRow(r);
+    if (rate >= 1 && Math.abs(net * (1 + rate / 100) - t) <= Math.max(0.02, Math.abs(t) * 0.005)) taxed++;
+  }
+  return rows >= 2 && taxed >= rows * 0.9 ? rateOfRow : null;
+}
+
 const rowText = (r: string[]) => r.map((c) => c.trim()).filter(Boolean).join(" · ");
 
 /**
@@ -497,6 +518,7 @@ export function applyMapping(matrix: string[][], m: ExcelMapping, include: numbe
   const mapped = new Set(Object.values(m.columns));
   // Más descuentos en cascada («Dto 2», «Dto 3»): solo si hay columna de descuento y no son otra columna elegida
   const extraDiscountCols = m.columns.discount != null ? (m.extraDiscounts ?? []).filter((c) => !mapped.has(c)) : [];
+  const totalIva = ivaInTotals(matrix, m, m.columns.discount != null ? [m.columns.discount, ...extraDiscountCols] : []);
   const headerCells = m.headerRow >= 0 ? (matrix[m.headerRow] ?? []) : [];
   const headerKey = headerCells.map((c) => normalizeText(c)).join("|");
   const perBoxCol = headerCells.findIndex((c, i) => !mapped.has(i) && PER_BOX_RE.test(c));
@@ -519,15 +541,23 @@ export function applyMapping(matrix: string[][], m: ExcelMapping, include: numbe
     }
     const rawEan = get(r, "ean");
     let ean = restoreLeadingZeros(cleanBarcode(rawEan));
+    if (isFillerCode(ean)) ean = "";
+    let ref = get(r, "ref");
+    if (/^0+$/.test(ref)) ref = "";
     let otherColumn = false;
-    if (!looksLikeBarcode(ean)) {
+    // El código de barras está en la columna de la referencia, y en la suya nada (o el código de la tienda). Solo los
+    // largos: una referencia de 8 cifras puede parecer un código corto por casualidad
+    const inRef = cleanBarcode(ref);
+    if (!looksLikeBarcode(ean) && inRef.length >= 12 && looksLikeBarcode(inRef)) {
+      ref = ean;
+      ean = inRef;
+    } else if (!looksLikeBarcode(ean)) {
       const alt = altEan.map((c) => cleanBarcode(r[c] ?? "")).find((v) => looksLikeBarcode(v));
       if (alt) {
         ean = alt;
         otherColumn = true;
       }
     }
-    let ref = get(r, "ref");
     const warnings: string[] = [];
     const barcode = looksLikeBarcode(ean);
     if (barcode) inFooter = false;
@@ -549,6 +579,7 @@ export function applyMapping(matrix: string[][], m: ExcelMapping, include: numbe
     const discountParts = [parseDiscount(get(r, "discount")), ...extraDiscountCols.map((c) => parseDiscount((r[c] ?? "").trim()))];
     let discount = cascadeDiscount(discountParts);
     let total = parseNumber(get(r, "total"));
+    if (totalIva && total != null && qty != null && price != null) total = round(total / (1 + totalIva(r) / 100));
     const texts = r.map((c) => normalizeText(c));
     const numbers = r.map((c) => parseNumber(c)).filter((n): n is number => n != null);
     const hasNumbers = qty != null || price != null || total != null;
