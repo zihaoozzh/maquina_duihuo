@@ -4,6 +4,11 @@ import { useSyncExternalStore } from "react";
 export type Lang = "es" | "zh";
 
 const ZH: Record<string, string> = {
+  "No has guardado los cambios": "修改还没有保存",
+  "Si sales sin guardar, se pierde lo que has cambiado.": "不保存就退出，刚才改的内容会丢失。",
+  "Salir sin guardar": "不保存，直接退出",
+  "Seguir editando": "继续修改",
+  "El albarán no puede quedarse sin productos.": "送货单里至少要有一个商品。",
   "Cambiar número, fecha o IVA": "修改编号、日期或增值税",
   "Este albarán no trae el total. Mira que las cantidades y los precios estén bien.": "这张单子没有写总额。请看看数量和价格对不对。",
   "Compara las cantidades y los precios con el albarán.": "把数量和价格跟送货单对一对。",
