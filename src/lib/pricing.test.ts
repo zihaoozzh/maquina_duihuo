@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { docTotal, lineAmount, realCost, unitPrice, withVat, withoutVat, pricingOf } from "./pricing";
+import { docTotal, lineAmount, realCost, unitPrice, withVat, withoutVat, pricingOf, priceChanged, sameButVat } from "./pricing";
 
 // Filas inventadas con la misma forma que un presupuesto con precio de lista, 15 % de descuento
 // y un importe neto que ya incluye otro descuento implícito (neto 0,331 € sobre lista 0,41 €).
@@ -59,4 +59,21 @@ describe("lo que cuesta de verdad una unidad, para avisar si el precio de venta 
   });
   it("un «descuento» que solo quita el IVA no abarata nada", () => expect(realCost(l({ price: 1, discount: 17.355, total: 8.26 }), { pricesWithIva: true })).toBe(1));
   it("sin precio no se sabe", () => expect(realCost({ qty: null, price: null, discount: null, total: null }, {})).toBeNull());
+});
+
+describe("¿ha cambiado el precio de compra?", () => {
+  it("el redondeo no cuenta; un céntimo sí; en lo muy barato, el 2 %", () => {
+    expect(priceChanged(1.64, 1.638)).toBe(false);
+    expect(priceChanged(1.65, 1.64)).toBe(true);
+    expect(priceChanged(0.035, 0.03)).toBe(true);
+    expect(priceChanged(1, null)).toBe(false);
+    expect(priceChanged(null, 1)).toBe(false);
+    expect(priceChanged(1, 0)).toBe(false);
+  });
+  it("Bohao con IVA y el albarán sin él (o al revés) es el mismo precio", () => {
+    expect(sameButVat(1, 1.21, {}, {})).toBe(true);
+    expect(sameButVat(1.21, 1, {}, {})).toBe(true);
+    expect(sameButVat(1, 1.1, { iva: 10 }, {})).toBe(true);
+    expect(sameButVat(1, 1.3, {}, {})).toBe(false);
+  });
 });

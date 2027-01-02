@@ -106,3 +106,20 @@ export function docTotalWithTax(lines: PricedLine[], p: Pricing): number {
   if (p.pricesWithIva) return discountIsIva(lines) ? round(lines.reduce((s, l) => s + (l.qty ?? 0) * (l.price ?? 0), 0), 2) : docTotal(lines, p);
   return round(lines.reduce((s, l) => s + lineAmount(l, p) * (1 + (lineIva(l, p) + (l.recargo ?? 0)) / 100), 0), 2);
 }
+
+/**
+ * ¿Ha cambiado el precio de compra? 1,638 → 1,64 es solo redondeo: cuenta a partir de 1 céntimo o, en lo muy barato
+ * (0,030 → 0,035), a partir del 2 %.
+ */
+export function priceChanged(now: number | null, before: number | null): boolean {
+  if (now == null || before == null || before <= 0) return false;
+  const diff = Math.abs(now - before);
+  return diff >= 0.00999 || diff / before >= 0.02;
+}
+
+/** ¿Son el mismo precio, uno con IVA y otro sin él? */
+export function sameButVat(a: number | null, b: number | null, l: Pick<PricedLine, "iva">, p: Pricing): boolean {
+  if (a == null || b == null) return false;
+  const factor = 1 + lineIva(l, p) / 100;
+  return Math.abs(a * factor - b) < 0.01 || Math.abs(b * factor - a) < 0.01;
+}
