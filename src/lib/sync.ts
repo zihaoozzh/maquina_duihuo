@@ -14,6 +14,7 @@ import type { CountEvent } from "./counts";
 import { BOX_PREFIX, type BoxCode } from "./boxCodes";
 import { getClient, getUserId, isReady, subscribeCloud } from "./cloud";
 import type { CatalogProduct } from "./catalog";
+import { FULL_PREFIX } from "./counts";
 import { syncCommonSuppliers } from "./commonSuppliers";
 import { addMissingSuppliers } from "./suppliers";
 import { enviarApuntados } from "./bohaoAuto";
@@ -564,8 +565,9 @@ async function pull(sb: SupabaseClient) {
   }
   if (remoteCounts.length) {
     await db.transaction("rw", db.counts, async () => {
-      // Las filas no cambian nunca: las que ya hay aquí se quedan como están
-      const have = new Set((await db.counts.bulkGet(remoteCounts.map((c) => c.id))).filter(Boolean).map((c) => c!.id));
+      // Las filas no cambian nunca: las que ya hay aquí se quedan como están. Menos las de «han llegado todos», que pueden
+      // haberse creado en dos móviles con el mismo identificador: vale la del servidor (si no, cada uno tendría otra hora)
+      const have = new Set((await db.counts.bulkGet(remoteCounts.map((c) => c.id))).flatMap((c) => (c && !c.id.startsWith(FULL_PREFIX) ? [c.id] : [])));
       await db.counts.bulkPut(remoteCounts.filter((c) => !have.has(c.id)).map(countFromRemote));
     });
   }
