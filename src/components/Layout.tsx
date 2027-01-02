@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
+import { leaveFirst } from "../lib/backToClose";
 import { t } from "../lib/i18n";
 import HelpButton, { helpFor } from "./Help";
 import Icon, { type IconName } from "./Icon";
@@ -47,7 +48,7 @@ export default function Layout({ children }: { children: ReactNode }) {
           <button
             type="button"
             className="-ml-2 flex h-13 shrink-0 items-center gap-0.5 rounded-xl pr-2 text-lg font-semibold text-blue-700 active:bg-slate-100"
-            onClick={() => (window.history.state?.idx > 0 ? navigate(-1) : navigate("/"))}
+            onClick={() => (window.history.state?.overlay || window.history.state?.idx > 0 ? navigate(-1) : navigate("/"))}
           >
             <Icon name="back" className="h-7 w-7" />
             {t("Volver")}
@@ -66,6 +67,10 @@ export default function Layout({ children }: { children: ReactNode }) {
               <Link
                 key={n.to}
                 to={n.to}
+                onClick={(e) => {
+                  if (e.button || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return; // se abre en otra pestaña
+                  if (leaveFirst(() => navigate(n.to, { replace: true }))) e.preventDefault();
+                }}
                 aria-current={active ? "page" : undefined}
                 className={`flex h-18 flex-col items-center justify-center gap-1 ${active ? "font-bold text-blue-800" : "font-medium text-slate-600"}`}
               >

@@ -7,7 +7,7 @@ import CheckSheet from "../components/CheckSheet";
 import MissingCode, { PickProduct } from "../components/MissingCode";
 import { CheaperInDoc } from "../components/Cheaper";
 import BohaoEstado from "../components/BohaoEstado";
-import { ask } from "../components/ConfirmDialog";
+import { ask, askOrClose, closeQuestion } from "../components/ConfirmDialog";
 import { beep } from "../lib/sound";
 import { say } from "../lib/voice";
 import { useHelp } from "../lib/help";
@@ -15,10 +15,10 @@ import { isDiff, sendShortage, shortageText } from "../lib/shortage";
 import CodeEntry from "../components/CodeEntry";
 import LineRow from "../components/LineRow";
 import SupplierPicker from "../components/SupplierPicker";
-import LinesEditor, { fromEditable, toEditable, type EditableLine } from "../components/LinesEditor";
+import LinesEditor, { fromEditable, linesContent, toEditable, type EditableLine } from "../components/LinesEditor";
 import MoreOptions from "../components/MoreOptions";
 import PricingControls from "../components/PricingControls";
-import { addCount, catalogProduct, countsPending, db, deleteDocument, dismissShortages, uncheckLine, updateDocument, updatePricing, type DocLine } from "../lib/db";
+import { addCount, catalogProduct, countsPending, db, deleteDocument, dismissShortages, uncheckLine, updateDocument, type DocLine } from "../lib/db";
 import { altaSiProcede, enviarCambiosDePrecio, enviarPvpDeLinea } from "../lib/bohaoAlta";
 import { sincronizarConBohao, terminarAlSalir } from "../lib/bohaoAuto";
 import { normalizeText } from "../lib/parse";
@@ -29,13 +29,42 @@ import { findScannedLine, forgetBoxCode, loadBoxCodes, rememberBoxCode } from ".
 import type { CountMode } from "../lib/countInput";
 import { hasShortageNotice } from "../lib/home";
 import { useHoldReload } from "../lib/appReload";
+import { useLeaveGuard } from "../lib/backToClose";
 import { formatDate, formatEur, formatQty } from "../lib/num";
-import { docTotalWithTax, pricingOf } from "../lib/pricing";
+import { docTotalWithTax, pricingOf, rateOf, type Pricing } from "../lib/pricing";
 import { t } from "../lib/i18n";
 import Icon from "../components/Icon";
 import { exportDocToExcel } from "../lib/export";
 import { originalFileUrl, syncNow } from "../lib/sync";
 import { useWorkerName } from "../lib/worker";
+
+interface Editing {
+  meta: { supplier: string; number: string; date: string };
+  pricing: Pricing;
+  lines: EditableLine[];
+}
+const pricingContent = (p: Pricing) => `${!!p.pricesWithIva} ${rateOf(p)}`;
+const editingContent = (e: Editing) => JSON.stringify([e.meta.supplier, e.meta.number, e.meta.date, pricingContent(e.pricing), linesContent(e.lines)]);
+
+/** Mientras se edita: si se intenta salir con cambios sin guardar, pregunta. `onSave` dice si se ha podido guardar. */
+function UnsavedGuard({ unsaved, onSave, onExit, leaveRef }: { unsaved: boolean; onSave: () => Promise<boolean>; onExit: () => void; leaveRef: { current: () => void } }) {
+  const asking = useRef(false);
+  async function leave(go: () => void) {
+    if (asking.current) return closeQuestion(); // «atrás» con la pregunta abierta: se sigue editando
+    if (unsaved) {
+      asking.current = true;
+      const save = await askOrClose({ text: t("No has guardado los cambios"), detail: t("Si sales sin guardar, se pierde lo que has cambiado."), yes: t("Guardar cambios"), no: t("Salir sin guardar") });
+      asking.current = false;
+      if (save === null || (save && !(await onSave()))) return;
+    }
+    go();
+    onExit();
+  }
+  useLeaveGuard(unsaved, (go) => void leave(go));
+  leaveRef.current = () => void leave(() => {});
+  useEffect(() => () => void (asking.current && closeQuestion()), []);
+  return null;
+}
 
 export default function DocDetailPage() {
   const { id = "" } = useParams();
@@ -58,7 +87,10 @@ export default function DocDetailPage() {
   /** Código escaneado que no está en el albarán; picking: se está diciendo qué producto es */
   const [missing, setMissing] = useState<{ code: string; picking: boolean } | null>(null);
   const [flash, setFlash] = useState<{ kind: "ok" | "diff"; text: string; lineId: string } | null>(null);
-  const [editing, setEditing] = useState<{ meta: { supplier: string; number: string; date: string }; lines: EditableLine[] } | null>(null);
+  const [editing, setEditing] = useState<Editing | null>(null);
+  /** Cómo estaba al empezar a editar */
+  const [before, setBefore] = useState<Editing | null>(null);
+  const leaveEdit = useRef<() => void>(() => {});
   const [saving, setSaving] = useState(false);
   const [typed, setTyped] = useState("");
   const [error, setError] = useState("");
@@ -228,22 +260,45 @@ export default function DocDetailPage() {
     });
   }
 
-  async function saveEdit() {
-    if (!editing) return;
+  function startEdit() {
+    if (!doc || !lines) return;
+    const now = { meta: { supplier: doc.supplier, number: doc.number, date: doc.date }, pricing: pricingOf(doc), lines: lines.map(toEditable) };
+    setError("");
+    setBefore(now);
+    setEditing(now);
+  }
+
+  function closeEdit() {
+    setError("");
+    setChoosing(false);
+    setEditing(null);
+  }
+
+  /** Devuelve si se ha guardado. No cierra la edición. */
+  async function saveEdit(): Promise<boolean> {
+    if (!editing || !before || saving) return false;
     const clean = editing.lines.map(fromEditable).filter((l) => l.description || l.ean || l.ref);
-    if (clean.length === 0) return;
+    if (clean.length === 0) {
+      setError(t("El albarán no puede quedarse sin productos."));
+      return false;
+    }
+    // El IVA solo si se ha cambiado aquí: otro móvil puede haberlo cambiado mientras tanto
+    const pricing = pricingContent(editing.pricing) === pricingContent(before.pricing) ? {} : editing.pricing;
+    let ok = false;
     setSaving(true);
     await attempt(async () => {
-      await updateDocument(id, editing.meta, clean);
-      if (doc && lines) await enviarCambiosDePrecio(doc, lines, clean);
-      setEditing(null);
+      await updateDocument(id, { ...editing.meta, ...pricing }, clean);
+      if (doc && lines) await enviarCambiosDePrecio({ ...doc, ...pricing }, lines, clean);
+      ok = true;
     });
     setSaving(false);
+    return ok;
   }
 
   if (editing) {
     return (
       <div className="space-y-4">
+        <UnsavedGuard unsaved={!!before && editingContent(editing) !== editingContent(before)} onSave={saveEdit} onExit={closeEdit} leaveRef={leaveEdit} />
         <div className="card space-y-3">
           <h2 className="font-bold">{t("Editar albarán")}</h2>
           <div>
@@ -273,18 +328,19 @@ export default function DocDetailPage() {
             }}
           />
         )}
-        {error && (
-          <p className="card flex gap-2 bg-red-50 font-semibold text-red-700 ring-red-200">
-            <Icon name="alert" className="mt-0.5" /> {error}
-          </p>
-        )}
-        <PricingControls value={pricingOf(doc)} onChange={(patch) => void attempt(() => updatePricing(doc.id, patch))} />
-        <LinesEditor lines={editing.lines} onChange={(l) => setEditing({ ...editing, lines: l })} pricing={pricingOf(doc)} />
-        <div className="sticky bottom-[var(--nav-h)] z-10 -mx-4 border-t border-slate-200 bg-[var(--bg)] px-4 py-2 flex gap-2">
-          <button type="button" className="btn-secondary flex-1 !min-h-12 !py-2" onClick={() => setEditing(null)}>
+        <PricingControls value={editing.pricing} onChange={(pricing) => setEditing({ ...editing, pricing })} />
+        <LinesEditor lines={editing.lines} onChange={(l) => setEditing({ ...editing, lines: l })} pricing={editing.pricing} />
+        <div className="sticky bottom-[var(--nav-h)] z-10 -mx-4 border-t border-slate-200 bg-[var(--bg)] px-4 py-2 flex flex-wrap gap-2">
+          {/* Aquí abajo se ve siempre, aunque se esté a mitad de una lista larga */}
+          {error && (
+            <p role="alert" className="card flex w-full gap-2 bg-red-50 font-semibold text-red-700 ring-red-200">
+              <Icon name="alert" className="mt-0.5" /> {error}
+            </p>
+          )}
+          <button type="button" className="btn-secondary flex-1 !min-h-12 !py-2" onClick={() => leaveEdit.current()}>
             {t("Cancelar")}
           </button>
-          <button type="button" className="btn-primary flex-[2] !min-h-[52px] !py-2" disabled={saving} onClick={saveEdit}>
+          <button type="button" className="btn-primary flex-[2] !min-h-[52px] !py-2" disabled={saving} onClick={async () => (await saveEdit()) && closeEdit()}>
             <Icon name="check" /> {t("Guardar")}
           </button>
         </div>
@@ -510,7 +566,7 @@ export default function DocDetailPage() {
             {t("Total con IVA")}: <b>{formatEur(docTotalWithTax(lines, pricing))}</b>
           </span>
         </p>
-        <button type="button" className="btn-secondary w-full" onClick={() => setEditing({ meta: { supplier: doc.supplier, number: doc.number, date: doc.date }, lines: lines.map(toEditable) })}>
+        <button type="button" className="btn-secondary w-full" onClick={startEdit}>
           {t("Editar albarán")}
         </button>
         {(doc.filePath || hasLocalFile) && (

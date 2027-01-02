@@ -413,7 +413,7 @@ export type EditedLine = NewLine & { id?: string };
  */
 export async function updateDocument(
   id: string,
-  meta: Pick<DeliveryDoc, "supplier" | "number" | "date">,
+  meta: Pick<DeliveryDoc, "supplier" | "number" | "date"> & Partial<Pick<DeliveryDoc, "pricesWithIva" | "ivaRate" | "discountOff">>,
   lines: EditedLine[],
 ): Promise<void> {
   await db.transaction("rw", [db.docs, db.lines, db.tombstones], async () => {

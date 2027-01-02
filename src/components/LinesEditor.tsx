@@ -74,6 +74,19 @@ export function fromEditable(l: EditableLine) {
   return { id: l.id, ean: cleanBarcode(l.ean), ref: l.ref.trim(), description: l.description.trim(), qty, price, discount, total, salePrice: sp.ok ? sp.value : null, iva: l.iva ?? null, recargo: l.recargo ?? null };
 }
 
+/**
+ * Lo escrito en las líneas, para saber si hay cambios sin guardar: desplegar una línea o escribir «3,50» donde
+ * ponía «3,5» no es un cambio; una línea añadida y vacía, tampoco (no se guarda).
+ */
+export function linesContent(lines: EditableLine[]): string {
+  const content = lines.map((l) => {
+    const f = fromEditable(l);
+    const total = l.total.trim() && parseNumber(l.total) == null ? l.total.trim() : f.total;
+    return [l.id, f.ean || l.ean.trim(), f.ref, f.description, f.qty ?? l.qty.trim(), f.price ?? l.price.trim(), f.discount ?? l.discount.trim(), total ?? "", f.salePrice ?? l.salePrice.trim()];
+  });
+  return JSON.stringify(content.filter((c) => c.some((v) => v != null && v !== "")));
+}
+
 /** Escrito algo que no es un número: se marca, porque al guardar se perdería */
 const notNumber = (s: string) => s.trim() !== "" && parseNumber(s) == null;
 
