@@ -14,6 +14,7 @@ import { useHelp } from "../lib/help";
 import { isDiff, sendShortage, shortageText } from "../lib/shortage";
 import CodeEntry from "../components/CodeEntry";
 import LineRow from "../components/LineRow";
+import SelectArrived from "../components/SelectArrived";
 import SupplierPicker from "../components/SupplierPicker";
 import LinesEditor, { fromEditable, toEditable, type EditableLine } from "../components/LinesEditor";
 import MoreOptions from "../components/MoreOptions";
@@ -21,6 +22,9 @@ import PricingControls from "../components/PricingControls";
 import { addCount, catalogProduct, countsPending, db, deleteDocument, dismissShortages, uncheckLine, updateDocument, updatePricing, type DocLine } from "../lib/db";
 import { altaSiProcede, enviarCambiosDePrecio, enviarPvpDeLinea } from "../lib/bohaoAlta";
 import { sincronizarConBohao, terminarAlSalir } from "../lib/bohaoAuto";
+import { canMarkArrived, markArrived, undoArrived, type ArrivedMark } from "../lib/arrived";
+import { latestJob } from "../lib/bohao";
+import { lastSalePrice } from "../lib/lookups";
 import { normalizeText } from "../lib/parse";
 import { refKey } from "../lib/ean";
 import { checkReturns, isReturn } from "../lib/returns";
@@ -68,6 +72,10 @@ export default function DocDetailPage() {
   const [sent, setSent] = useState(false);
   /** Terminado con faltas y llega otra caja: vuelve la cámara */
   const [moreBoxes, setMoreBoxes] = useState(false);
+  /** Eligiendo varios productos para marcarlos de una vez */
+  const [selecting, setSelecting] = useState(false);
+  /** Lo último marcado de una vez, mientras se puede deshacer. `text`: lo que se ha hecho */
+  const [bulk, setBulk] = useState<{ text: string; marks: ArrivedMark[] } | null>(null);
   /** Se ha entrado con productos por comprobar: al acabar se enseña «Todo comprobado» con el botón de volver */
   const wasPending = useRef(false);
 
@@ -81,9 +89,23 @@ export default function DocDetailPage() {
   // Se ha estado comprobando ahora: si falta algo (24 de 48), puede venir otra caja. Bohao solo recibe un envío, así
   // que espera a que se salga de esta pantalla («Volver al inicio»)
   const counting = wasPending.current;
+  // Marcado todo de una vez: mientras se vea «Deshacer» tampoco sale, porque lo enviado ya no se puede quitar de la caja
+  const canUndo = !!bulk?.marks.length;
+  const holdBohao = allChecked && (canUndo || selecting);
   useEffect(() => {
-    if (doc && lines && porSubir === false) void sincronizarConBohao(doc, lines, undefined, false, counting);
-  }, [doc, lines, hayCatalogo, porSubir, counting]);
+    if (doc && lines && porSubir === false && !holdBohao) void sincronizarConBohao(doc, lines, undefined, false, counting);
+  }, [doc, lines, hayCatalogo, porSubir, counting, holdBohao]);
+  // Si se cierra la app o se cambia a otra sin pulsar «Volver al inicio», se envía igual y ya no se puede deshacer
+  useEffect(() => {
+    if (!holdBohao) return;
+    const onHide = () => {
+      if (document.visibilityState !== "hidden") return;
+      void terminarAlSalir(id);
+      setBulk(null);
+    };
+    document.addEventListener("visibilitychange", onHide);
+    return () => document.removeEventListener("visibilitychange", onHide);
+  }, [holdBohao, id]);
   // Las devoluciones no se cuentan: se dan por comprobadas al abrir el albarán
   const returnsDone = useRef(false);
   useEffect(() => {
@@ -116,8 +138,8 @@ export default function DocDetailPage() {
     setOpen((now) => (now === open ? { ...open, line: live, start: live.checkedAt ? "add" : "total", notice } : now));
   }, [open, live]);
 
-  useHoldReload("albaran", !!editing || !!open);
-  useHelp(allChecked ? ["Este albarán ya está terminado. No tienes que hacer nada más.", "Si te has equivocado en algo, búscalo en «Más opciones» y corrígelo."] : null);
+  useHoldReload("albaran", !!editing || !!open || selecting);
+  useHelp(selecting ? ["Toca los productos que han llegado enteros, o pulsa «Seleccionar todos».", "Después pulsa el botón azul de abajo."] : allChecked ? ["Este albarán ya está terminado. No tienes que hacer nada más.", "Si te has equivocado en algo, búscalo en «Más opciones» y corrígelo."] : null);
 
   /** Ejecuta una acción y, si falla, lo muestra en pantalla en vez de no hacer nada. */
   async function attempt(action: () => Promise<void>) {
@@ -153,6 +175,7 @@ export default function DocDetailPage() {
   function openLine(line: DocLine, start: CountMode = "total", via = "", notice = "") {
     setFlash(null);
     setMissing(null);
+    setBulk((b) => (b?.marks.length ? b : null));
     setOpen({ line, start, via, notice });
   }
 
@@ -206,6 +229,7 @@ export default function DocDetailPage() {
     await attempt(async () => {
       // Se guarda lo que ha contado esta persona (+24); si otro móvil cuenta a la vez, se suman
       const received = await addCount(line.id, delta, worker, salePrice);
+      forgetBulk(line.id);
       if (doc) void altaSiProcede(doc, line, salePrice);
       if (doc) void enviarPvpDeLinea(doc, line, salePrice);
       setOpen(null);
@@ -218,6 +242,69 @@ export default function DocDetailPage() {
       });
     });
     savingLine.current = false;
+  }
+
+  /** Corregido a mano después de marcarlo con los demás: «Deshacer» ya no lo toca */
+  const forgetBulk = (lineId: string) => setBulk((b) => b && { ...b, marks: b.marks.filter((m) => m.lineId !== lineId) });
+
+  /** «Han llegado» varios de una vez. Lo demás (precio de venta, Bohao) va igual que con «Sí» en cada producto. */
+  async function confirmMany(ids: string[]) {
+    await attempt(async () => {
+      // Antes, lo que hayan contado los demás móviles: lo que ya esté contado no se vuelve a sumar
+      await Promise.race([syncNow(), new Promise((done) => setTimeout(done, 5000))]);
+      const chosen = (await db.lines.bulkGet(ids)).filter((l): l is DocLine => !!l && canMarkArrived(l));
+      const prices = new Map<string, number>();
+      for (const l of chosen) {
+        // Como en la ventana del producto: si no tiene precio de venta y Bohao tampoco, el último que se puso
+        const pvp = l.salePrice ?? (((await catalogProduct(l.key))?.pvp ?? 0) > 0 ? null : await lastSalePrice(l));
+        if (pvp != null) prices.set(l.id, pvp);
+      }
+      const marks = await markArrived(ids, worker, prices);
+      const marked = new Set(marks.map((m) => m.lineId));
+      const others = ids.length - marks.length;
+      setFlash(null);
+      setMissing(null);
+      setTyped("");
+      setBulk({
+        marks,
+        text: [
+          marks.length > 0 && (marks.length === 1 ? t("1 producto marcado como llegado") : t("{n} productos marcados como llegados").replace("{n}", String(marks.length))),
+          others > 0 && (others === 1 ? t("1 ya lo había contado otro móvil") : t("{n} ya los había contado otro móvil").replace("{n}", String(others))),
+        ]
+          .filter(Boolean)
+          .join(" · "),
+      });
+      setSelecting(false);
+      window.scrollTo(0, 0);
+      if (!(await db.lines.where("docId").equals(id).toArray()).some((l) => !l.checkedAt && !isReturn(l))) say(t("Todo comprobado"));
+      if (doc)
+        void (async () => {
+          for (const l of chosen) {
+            if (!marked.has(l.id)) continue;
+            await altaSiProcede(doc, l, prices.get(l.id) ?? null);
+            await enviarPvpDeLinea(doc, l, prices.get(l.id) ?? null);
+          }
+        })();
+    });
+  }
+
+  async function undoMany() {
+    if (!bulk) return;
+    await attempt(async () => {
+      const kept = await undoArrived(bulk.marks, worker);
+      // Otro móvil con este albarán abierto puede haberlo mandado ya a la caja: ahí no se puede quitar desde aquí
+      const job = allChecked ? await Promise.race([latestJob(id).catch(() => null), new Promise<null>((done) => setTimeout(() => done(null), 5000))]) : null;
+      setBulk({
+        marks: [],
+        text: [
+          t("Deshecho: vuelven a estar sin comprobar."),
+          kept > 0 && (kept === 1 ? t("1 se queda como está porque alguien lo ha contado después.") : t("{n} se quedan como están porque alguien los ha contado después.").replace("{n}", String(kept))),
+          job && job.status !== "cancelado" && job.status !== "error" && t("Ojo: ya se había mandado a Bohao. Corrígelo también allí."),
+        ]
+          .filter(Boolean)
+          .join(" "),
+      });
+    });
   }
 
   async function removeDoc() {
@@ -337,6 +424,11 @@ export default function DocDetailPage() {
       />
     );
 
+  if (selecting)
+    return (
+      <SelectArrived pending={todo} shortCount={short.length} error={error} findLine={(code) => findLine(code)?.line} onConfirm={confirmMany} onClose={() => setSelecting(false)} />
+    );
+
   return (
     <div className="space-y-4">
       {!open && <KeyboardScan onCode={onCode} />}
@@ -354,6 +446,17 @@ export default function DocDetailPage() {
           </p>
         )}
       </div>
+
+      {bulk && (
+        <div role="status" className="flex items-center gap-3 rounded-2xl bg-emerald-50 py-2 pl-4 pr-2 text-lg font-semibold text-emerald-900">
+          <span className="min-w-0 flex-1 py-1">{bulk.text}</span>
+          {canUndo && (
+            <button type="button" className="btn-secondary shrink-0" onClick={() => void undoMany()}>
+              {t("Deshacer")}
+            </button>
+          )}
+        </div>
+      )}
 
       {finished && (
         <div className="card space-y-3 py-6 text-center">
@@ -437,7 +540,7 @@ export default function DocDetailPage() {
         </div>
       )}
 
-      <BohaoEstado doc={doc} lines={lines} waiting={counting && goods.some((l) => l.qty != null && l.received < l.qty)} />
+      <BohaoEstado doc={doc} lines={lines} waiting={counting && (canUndo || goods.some((l) => l.qty != null && l.received < l.qty))} />
       {finished && !(moreBoxes && short.length > 0) && missing && <MissingCode code={missing.code} onChoose={() => setMissing({ code: missing.code, picking: true })} />}
 
       {lines.length === 0 && <p className="card text-center text-base text-slate-600">{t("Este albarán no tiene productos. Añádelos en «Más opciones», «Editar albarán».")}</p>}
@@ -445,6 +548,19 @@ export default function DocDetailPage() {
       {!finished && lines.length > 0 && (
         <section className="space-y-2">
           <h2 className="sr-only">{t("Falta por comprobar")}</h2>
+          {!typedCode && todo.filter(canMarkArrived).length > 1 && (
+            <button
+              type="button"
+              className="btn-secondary w-full"
+              onClick={() => {
+                setError("");
+                setSelecting(true);
+                window.scrollTo(0, 0);
+              }}
+            >
+              {t("Marcar varios a la vez")}
+            </button>
+          )}
           {todoShown.length > 0 ? (
             <ul className={list}>
               {todoShown.map((l) => (
@@ -556,6 +672,7 @@ export default function DocDetailPage() {
             savingLine.current = true;
             await attempt(async () => {
               await uncheckLine(open.line.id, worker);
+              forgetBulk(open.line.id);
               setOpen(null);
             });
             savingLine.current = false;

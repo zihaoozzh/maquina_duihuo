@@ -94,6 +94,7 @@ vi.mock("./cloud", () => ({ getClient: () => fakeClient, isReady: () => true, ge
 
 const { db, saveDocument, deleteDocument, checkLine, updateDocument, replaceCatalog, updatePricing, addCount, uncheckLine } = await import("./db");
 const { syncNow, ensureAccount } = await import("./sync");
+const { markArrived, undoArrived } = await import("./arrived");
 const { createSupplier, forgetSupplier, listSuppliers } = await import("./suppliers");
 
 /** Simula "otro móvil": borra la base de datos local */
@@ -589,6 +590,79 @@ describe("对货 con varios móviles: lista de sumas", () => {
     expect(T("lines").get(l.id)).toMatchObject({ received: 48 });
     expect(await db.lines.get(l.id)).toMatchObject({ received: 48 });
     expect(await db.counts.where("dirty").equals(1).count()).toBe(0);
+  });
+
+  describe("marcar varios como llegados", () => {
+    /** El otro móvil marca lo mismo sin haber visto lo de este (`id`: el que crearía la app) */
+    const otherPhoneMarks = (lineId: string, qty: number, reset = "0", at = Date.now() + 5000) => {
+      const id = `lleno:${lineId}:${reset}`;
+      if (T("recuentos").has(id)) return;
+      T("recuentos").set(id, { id, line_id: lineId, tipo: "sumar", cantidad: qty, en: at, por: "Papá", updated_at: new Date((clock += 1000)).toISOString() });
+      applyCountsTrigger(lineId);
+    };
+
+    it("cada uno con lo que pone el albarán; no toca devoluciones, lo ya contado ni lo que no dice cuántas", async () => {
+      const noQty = { ...line("4", 1, 1), qty: null as number | null };
+      await saveDocument({ supplier: "P", number: "", date: "", fileName: "", source: "manual" }, [line("1", 48, 1), line("2", 12, 1), line("3", -7, 1), noQty, line("5", 24, 1)]);
+      const ids = (await db.lines.orderBy("id").toArray()).sort((a, b) => a.pos - b.pos).map((l) => l.id);
+      await addCount(ids[4], 10, "Mamá"); // a medias
+      const marks = await markArrived(ids, "Mamá", new Map([[ids[0], 2.5]]));
+      expect(marks.map((m) => m.lineId)).toEqual([ids[0], ids[1]]);
+      await syncNow();
+      const r = (i: number) => T("lines").get(ids[i]);
+      expect(r(0)).toMatchObject({ received: 48, checked_by: "Mamá", precio_venta: 2.5 });
+      expect(r(1)).toMatchObject({ received: 12 });
+      expect(r(2)?.checked_at ?? null).toBeNull();
+      expect(r(3)?.checked_at ?? null).toBeNull();
+      expect(r(4)).toMatchObject({ received: 10 });
+    });
+
+    it("dos móviles marcan lo mismo a la vez: 48, no 96", async () => {
+      const l = await oneLine();
+      await markArrived([l.id], "Mamá");
+      otherPhoneMarks(l.id, 48);
+      await syncNow();
+      expect(T("lines").get(l.id)).toMatchObject({ received: 48, checked_by: "Papá" });
+      expect(await db.lines.get(l.id)).toMatchObject({ received: 48, checkedBy: "Papá" });
+    });
+
+    it("pulsar dos veces no suma dos veces", async () => {
+      const l = await oneLine();
+      await Promise.all([markArrived([l.id]), markArrived([l.id])]);
+      expect(await db.lines.get(l.id)).toMatchObject({ received: 48 });
+    });
+
+    it("deshacer, y volver a marcar después", async () => {
+      const l = await oneLine();
+      expect(await undoArrived(await markArrived([l.id]))).toBe(0);
+      expect(await db.lines.get(l.id)).toMatchObject({ received: 0, checkedAt: null });
+      await syncNow();
+      expect(T("lines").get(l.id)).toMatchObject({ received: 0, checked_at: null });
+      await markArrived([l.id]);
+      await syncNow();
+      expect(T("lines").get(l.id)).toMatchObject({ received: 48 });
+    });
+
+    it("deshacer no borra lo que otro ha contado después", async () => {
+      const l = await oneLine();
+      const marks = await markArrived([l.id]);
+      otherPhoneAdds(l.id, 24);
+      await syncNow();
+      expect(await undoArrived(marks)).toBe(1);
+      expect(await db.lines.get(l.id)).toMatchObject({ received: 72 });
+    });
+
+    it("el otro móvil lo marcó y lo deshizo mientras este estaba sin internet: los dos ven lo mismo", async () => {
+      const l = await oneLine();
+      const t0 = Date.now() - 10_000;
+      otherPhoneMarks(l.id, 48, "0", t0);
+      T("recuentos").set("quita", { id: "quita", line_id: l.id, tipo: "quitar", cantidad: 0, en: t0 + 1, por: "Papá", updated_at: new Date((clock += 1000)).toISOString() });
+      applyCountsTrigger(l.id);
+      await markArrived([l.id], "Mamá");
+      await syncNow();
+      expect(T("lines").get(l.id)).toMatchObject({ received: 0, checked_at: null });
+      expect(await db.lines.get(l.id)).toMatchObject({ received: 0, checkedAt: null });
+    });
   });
 
   it("reintentar la subida tras un corte no suma dos veces", async () => {

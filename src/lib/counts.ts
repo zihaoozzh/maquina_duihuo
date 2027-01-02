@@ -49,3 +49,6 @@ export function summarize(events: CountEvent[]): CountSummary {
 
 /** Identificador de la fila que recoge lo que ya estaba contado antes de usar la lista (el mismo en todos los móviles). */
 export const baseCountId = (lineId: string) => `base:${lineId}`;
+
+/** Fila de «han llegado todos» (arrived.ts): mismo identificador en todos los móviles, para que marcar lo mismo desde dos no sume el doble. */
+export const FULL_PREFIX = "lleno:";
